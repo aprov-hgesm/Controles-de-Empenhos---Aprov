@@ -20,7 +20,7 @@ export async function invoicePdfDownload(request:Request,deps:Dependencies):Prom
     const scope=await deps.authorize(request);
     requireThat(/^[a-z0-9-]{2,48}$/.test(scope.workspace)&&/^\d{6}$/.test(scope.ug),403,'Acesso à UG negado.');
     const body=await request.json().catch(()=>null);
-    requireThat(body&&typeof body.recordKey==='string'&&body.recordKey.length<=240&&!/[\/\\\x00-\x1f]/.test(body.recordKey),400,'Nota Fiscal inválida.');
+    requireThat(body&&typeof body.recordKey==='string'&&body.recordKey.length>0&&body.recordKey.length<=240&&!/[\/\\\x00-\x1f]/.test(body.recordKey),400,'Nota Fiscal inválida.');
     const invoice=await deps.readInvoice(scope,body.recordKey);
     requireThat(invoice&&(invoice.recordKey||invoice.id)===body.recordKey,404,'Nota Fiscal não localizada.');
     const doc=invoice.notaFiscalPdf, storage=doc?.storage;
@@ -33,7 +33,7 @@ export async function invoicePdfDownload(request:Request,deps:Dependencies):Prom
       meta.parents?.length===1&&meta.parents[0]===storage.folderKey&&meta.appProperties?.ownerApp==='EMPROVEX'&&
       meta.appProperties.emprovexWorkspaceId===scope.workspace&&meta.appProperties.emprovexDocumentType==='invoice'&&
       meta.appProperties.emprovexInvoiceId===invoice.id.trim().toUpperCase()&&meta.appProperties.emprovexEmpenhoId===invoice.empenhoId.trim().toUpperCase()&&
-      Array.isArray(meta.permissions)&&meta.permissions.length>0&&meta.permissions.every(p=>p.type==='user'||p.type==='group'),
+      Array.isArray(meta.permissions)&&meta.permissions.length>0&&meta.permissions.every(p=>p.type==='user'),
       403,'Documento fora do armazenamento privado autorizado.');
     const source=await deps.bytes(storage.objectKey);
     requireThat(source.ok&&source.body,503,'PDF temporariamente indisponível.');

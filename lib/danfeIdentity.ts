@@ -19,7 +19,7 @@ export function fiscalKey(identity: FiscalIdentity): string {
 export function fiscalNumberGroup(identity: FiscalIdentity): string {
   return identity.emitente + '_' + identity.numero;
 }
-export function classifyFiscalCollision(candidate: FiscalIdentity, existing: {emitente?: string | null; serie?: string | null; numero?: string | null}, seriesVerified: boolean): 'distinct'|'same'|'review' {
+export function classifyFiscalCollision(candidate: FiscalIdentity, existing: {emitente?: string | null; serie?: string | null; numero?: string | null; seriesVerified?: boolean}, seriesVerified: boolean): 'distinct'|'same'|'review' {
   const cnpj = normalizeSupplierCnpj(existing.emitente);
   const number = digits(existing.numero,9,true);
   if (number !== candidate.numero) return 'distinct';
@@ -28,5 +28,5 @@ export function classifyFiscalCollision(candidate: FiscalIdentity, existing: {em
   const old = fiscalIdentity(existing);
   if (!old) return 'review';
   if (old.serie === candidate.serie) return 'same';
-  return seriesVerified ? 'distinct' : 'review';
+  return seriesVerified && existing.seriesVerified === true ? 'distinct' : 'review';
 }
