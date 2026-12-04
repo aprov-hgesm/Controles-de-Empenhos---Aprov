@@ -49,3 +49,32 @@ Abrir PR de integração com checklist e evidência; não publicar sem autoriza�
 - [OAuth 2.0 para aplicação web e acesso offline](https://developers.google.com/identity/protocols/oauth2/web-server)
 - [Escopos do Google Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth?hl=pt-br)
 - [Agendamento de Cloud Run Jobs](https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule)
+
+## 6. Retomada manual — W05 e W00
+Esta seção prevalece sobre os prompts iniciais quanto à ordem, bases de trabalho e pendências. Os PRs existentes são a fonte de continuidade; não recomeçar e não criar PR duplicado.
+
+| Frente | PR já aberto para integração | Situação no momento do handoff |
+| --- | --- | --- |
+| W01 | #569 | Projeção entregue; produtor precisa ser ligado ao job |
+| W02 | #571 | Rascunho; OAuth, Drive e agendamento a homologar |
+| W03 | #568 | Fila/parse local com fixtures; integração e autenticidade fiscal pendentes |
+| W04 | #570 | Motor e adaptador entregues; testes reais pendentes |
+| W05 | #572 | Rascunho; painel e jornada sintética versionados; confirmação real bloqueada |
+
+O GitHub Actions concluiu o Fast CI com falha nos cinco PRs: W01 47393550155, W02 47394106651, W03 47393532193, W04 47393894120 e W05 47394571120. Esses runs são evidência histórica, não diagnóstico. Consulte o estado e os logs atuais, compare com a base e separe falhas do piloto de regressões conhecidas ou falhas da infraestrutura. Não ignore, desative, enfraqueça ou mude critérios dos testes para obter aprovação.
+
+### Prompt oficial de retomada — W05
+Continue exclusivamente da branch existente feat/prisma-consulta-drive-w05 e do PR #572. O commit publicado a8eab64 preserva a entrega original; se a branch já avançou, trabalhe da ponta atual verificada. Leia docs/consulta-drive/W05.md e os contratos e mudanças dos PRs #568 (fila), #570 (conciliação) e #571 (autorização e origem dos arquivos). Preserve o painel, o simulador e as evidências que já funcionam. Não reclone por conveniência se o checkout isolado e limpo já existir; não use checkout compartilhado.
+
+1. Diagnostique o Fast CI do seu PR e reproduza as falhas atribuíveis ao W05; corrija-as na sua branch. Registre separadamente falhas de base, limitações de ambiente e testes não executados.
+2. Feche a parte de sua propriedade: contrato e painel fundador, procedência e evidências, leitura segregada, exibição do corte e saldo por unidade/item, explicação de divergências, decisão manual e estados de falha. Não transformar o número digitado no XML em vínculo automático. Valide data/versão da sugestão, erros sem vazar dados e nenhuma alteração de saldo na importação.
+3. Valide com dados sintéticos a jornada XML → pendência única → candidatos → painel. Teste negação fora do fundador e da UG, revisão vencida, duplicatas/conflitos, ação concorrente, NF sem candidato ou com dois candidatos. Não tratar SQLite/memória ou teste mock como armazenamento real integrado. Se a transação real ou a persistência compartilhada dependerem da integração, mantenha a confirmação em fail-closed e deixe um contrato, testes e cenário de reprodução para W00. Não liberar baixa por gravações separadas.
+4. Atualize o PR #572 e docs/consulta-drive/W05.md. Informe commit, testes e seus resultados, checks do PR e o que W00 ainda deverá ligar. Não mesclar, não publicar, não usar Google real. Deixe o W00 começar após este handoff, mesmo se houver dependência externa documentada, e não mova a main.
+
+### Prompt oficial de retomada — W00
+Comece depois do handoff revisado do W05, sem esperar que ele prometa integração real. Use feat/prisma-emprovex-consulta-drive, leia o memorial integral e os cinco PRs e memoriais atuais. Verifique ponta, checks e elegibilidade de cada PR. Reaproveite as entregas existentes e consolide somente a branch de integração, em checkout isolado. Distinguir prontidão técnica local, CI, homologação sintética em ambiente integrado e qualquer etapa institucional não verificada.
+
+1. Investigue as cinco falhas de Fast CI citadas acima e os checks Application CI, W4 Five-Worker Integration Evidence e VISUAL-R2 onde aplicável. Compare logs e resultado da base no mesmo contexto. Corrija causas objetivas no escopo sem esconder regressões; registre comandos, execuções e diferenças entre CI e ambiente local. Reexecute a suíte oficial, não só testes novos.
+2. Ligue projeção W01, publicação e gestão de falhas W02, entrada W03, conciliação W04 e painel W05. Teste de ponta a ponta com fixtures e adaptadores de homologação: fonte parcial ou vencida, timeout/revogação, pasta correta, falha antes do manifesto e concorrência. Não prometer acesso a itens de terceiros no Drive sem teste; não ampliar escopo de OAuth para contornar limitação. Evidencie o que é simulado e o que requer consentimento/credenciais reais.
+3. Para habilitar a confirmação em homologação, verifique no servidor, dentro do mesmo limite de consistência, identidade e revisão da pendência, chave fiscal única por workspace, vínculo válido, saldo atualizado e atualização operacional. Teste concorrência, reenvio e rollback sem alterações parciais. Se não puder provar atomicidade e autorização, mantenha o caminho fechado. Distinguir XML recebido e parseado de assinatura, autorização e situação fiscal efetivamente confirmadas. Não consultar ou confirmar pagamento sem fonte.
+4. Rode suítes de regressão, build e CI integrado. Anexe matriz de evidências, risco residual, critérios de não liberação e rollback. Abra ou atualize o PR de integração em rascunho para a revisão do proprietário, preservando a main. Sem conexão Google real, sem deploy, sem flag ativa, sem agendamento de exportação ou vigilância e sem mudanças na Eleonor interna. Entregue links, commits, resultado dos checks e os próximos passos mínimos para homologação institucional autorizada.
