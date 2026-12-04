@@ -9,8 +9,8 @@ test('busca, estados e próximo passo não afirmam cadastro',()=>{
   assert.ok(!matches(row,'inexistente')); assert.match(status({...row,resultado:'unico'}).next,/bloqueado/);
 });
 test('valores decimais sem arredondamento e rascunhos só da mesma revisão',()=>{
-  assert.equal(decimal('12345.1234567890',true),'R$ 12.345,1234567890');
-  assert.equal(decimal('2.0000'),'2'); assert.equal(decimal('—',true),'Não informado');
+  assert.equal(decimal('12345.1234567890',true),'R$ 12.345,123456789');
+  assert.equal(decimal('2.0000'),'2'); assert.equal(decimal('2.5000000000',true),'R$ 2,50'); assert.equal(decimal('—',true),'Não informado');
   assert.equal(dateLabel('2026-01-01T01:00:00Z'),'31/12/2025');
   const drafts={[row.chave]:{revision:1,value:'análise'}};
   assert.deepEqual(keepDrafts(drafts,[row]),drafts); assert.deepEqual(keepDrafts(drafts,[{...row,revisao:2}]),{});

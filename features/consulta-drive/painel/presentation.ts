@@ -20,7 +20,7 @@ export function matches(row: Pending, query: string) {
 export function decimal(value?: string, currency=false) {
   if (!value || !/^\d+(?:[.,]\d+)?$/.test(value)) return 'Não informado';
   const [whole,fraction='']=value.replace(',','.').split('.');
-  const places=currency?fraction.padEnd(2,'0'):fraction.replace(/0+$/,'');
+  const places=currency?fraction.replace(/0+$/,'').padEnd(2,'0'):fraction.replace(/0+$/,'');
   return (currency?'R$ ':'')+whole.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+(places?','+places:'');
 }
 export function dateLabel(value?: string, time=false) {
