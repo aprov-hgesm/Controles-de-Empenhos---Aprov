@@ -4,7 +4,7 @@ import {group,status,matches,decimal,dateLabel,keepDrafts} from '../features/con
 const row={chave:'1'.repeat(44),numero:'123',emitente:'11111111000191',resultado:'multiplos',estado:'recebida',revisao:1,candidatos:[{empenho:'NE-A'}]};
 test('busca, estados e próximo passo não afirmam cadastro',()=>{
   assert.equal(group(row),'acao'); assert.equal(group({...row,resultado:'unico'}),'conferencia');
-  assert.equal(group({...row,estado:'rejeitada'}),'tratadas'); assert.equal(group({...row,justificativa:'análise'}),'conferencia');
+  assert.equal(group({...row,estado:'rejeitada'}),'tratadas'); assert.equal(group({...row,justificativa:'análise'}),'acao'); assert.equal(group({...row,estado:'em conferência'}),'conferencia');
   for(const q of ['123','NE-a','11.111.111/0001-91',row.chave]) assert.ok(matches(row,q));
   assert.ok(!matches(row,'inexistente')); assert.match(status({...row,resultado:'unico'}).next,/bloqueado/);
 });

@@ -2,7 +2,7 @@ import type { Pending } from './service';
 export type Group = 'acao' | 'conferencia' | 'tratadas';
 export function group(row: Pending): Group {
   if (['rejeitada','confirmada'].includes(row.estado)) return 'tratadas';
-  return row.justificativa || row.resultado === 'unico' ? 'conferencia' : 'acao';
+  return row.estado === 'em conferência' || row.resultado === 'unico' ? 'conferencia' : 'acao';
 }
 export function status(row: Pending) {
   if (row.estado === 'rejeitada') return {label:'Rejeitada',next:'Nenhuma ação pendente.',tone:'neutral'};
