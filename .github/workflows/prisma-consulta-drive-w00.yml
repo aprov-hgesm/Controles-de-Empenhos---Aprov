@@ -42,3 +42,32 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+  browser:
+    if: github.head_ref == 'feat/prisma-emprovex-consulta-drive' || github.ref == 'refs/heads/feat/prisma-emprovex-consulta-drive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOOGLE_CLOUD_PROJECT: demo-emprovex-security
+      PRISMA_W00_BROWSER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false @playwright/test@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Full application on local emulators only
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/prisma-w00-panel.spec.mjs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prisma-w00-synthetic-browser-evidence
+          path: test-results/**/painel-*.png
+          if-no-files-found: ignore
+          retention-days: 7
