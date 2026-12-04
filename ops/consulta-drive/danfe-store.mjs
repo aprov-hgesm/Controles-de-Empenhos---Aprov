@@ -15,6 +15,7 @@ export function openDanfeStore(path, authorize, expectedRecipient) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS danfe_documents(workspace TEXT, ug TEXT, hash TEXT, bytes BLOB NOT NULL, PRIMARY KEY(workspace,ug,hash));
     CREATE TABLE IF NOT EXISTS danfe_queue(workspace TEXT, ug TEXT, id TEXT, identity TEXT, metadata TEXT NOT NULL, hash TEXT NOT NULL, origin TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(workspace,ug,id), UNIQUE(workspace,ug,hash));
+    CREATE TABLE IF NOT EXISTS danfe_evidence(workspace TEXT, ug TEXT, queue_id TEXT, hash TEXT, origin TEXT, metadata TEXT, PRIMARY KEY(workspace,ug,hash,origin));
     CREATE TABLE IF NOT EXISTS danfe_receipts(workspace TEXT, ug TEXT, identity TEXT, metadata TEXT NOT NULL, hash TEXT, PRIMARY KEY(workspace,ug,identity));
     CREATE TABLE IF NOT EXISTS danfe_balance(workspace TEXT, ug TEXT, empenho TEXT, item TEXT, unit TEXT, price INTEGER, supplier TEXT NOT NULL, description TEXT NOT NULL, available INTEGER NOT NULL CHECK(available>=0), PRIMARY KEY(workspace,ug,empenho,item));
   `);
@@ -42,15 +43,28 @@ export function openDanfeStore(path, authorize, expectedRecipient) {
     check(['gmail-pdf','foto-pdf'].includes(origin),'Origem inválida');
     return transaction(()=>{
       const hash=saveDoc(s,bytes), old=db.prepare('SELECT * FROM danfe_queue WHERE workspace=? AND ug=? AND hash=?').get(s.workspace,s.ug,hash);
-      if(old)return {id:old.id,state:old.state,duplicate:true};
+      const seen=db.prepare('SELECT queue_id FROM danfe_evidence WHERE workspace=? AND ug=? AND hash=? LIMIT 1').get(s.workspace,s.ug,hash);
+      if(old||seen){
+        const id=old?.id||seen.queue_id;
+        db.prepare('INSERT OR IGNORE INTO danfe_evidence VALUES(?,?,?,?,?,?)').run(s.workspace,s.ug,id,hash,origin,JSON.stringify(metadata));
+        const current=db.prepare('SELECT state FROM danfe_queue WHERE workspace=? AND ug=? AND id=?').get(s.workspace,s.ug,id);
+        return {id,state:current.state,duplicate:true};
+      }
       const idn=fiscalIdentity(metadata), key=idn?fiscalKey(idn):null;
       const collisions=idn?colliding(s,idn,metadata.seriesVerified===true):[];
       const peers=idn?rows('danfe_queue',s).filter(row=>classifyFiscalCollision(idn,JSON.parse(row.metadata),metadata.seriesVerified===true)!=='distinct'):[];
       const xmlConflict=xml && (!idn || !fiscalIdentity(xml) || fiscalKey(fiscalIdentity(xml))!==key || ['destinatario','data','total'].some(k=>xml[k]!==undefined && metadata[k]!==undefined && xml[k]!==metadata[k]) || xml.itens && JSON.stringify(xml.itens)!==JSON.stringify(metadata.itens));
       // PDF original é imutável. Conteúdo distinto não substitui prova nem confirma automaticamente.
       const state=!key||!metadata.seriesVerified||xmlConflict||collisions.length||peers.length?'revisão manual':'recebida';
+      const same=key&&peers.find(row=>row.identity===key);
+      if(same){
+        db.prepare('INSERT OR IGNORE INTO danfe_evidence VALUES(?,?,?,?,?,?)').run(s.workspace,s.ug,same.id,hash,origin,JSON.stringify(metadata));
+        if(same.state!=='confirmada')db.prepare("UPDATE danfe_queue SET state='revisão manual',revision=revision+1 WHERE workspace=? AND ug=? AND id=?").run(s.workspace,s.ug,same.id);
+        return {id:same.id,state:'revisão manual',duplicate:true,existing:collisions.map(c=>c.row.identity)};
+      }
       const id=randomUUID();
       db.prepare('INSERT INTO danfe_queue(workspace,ug,id,identity,metadata,hash,origin,state) VALUES(?,?,?,?,?,?,?,?)').run(s.workspace,s.ug,id,key,JSON.stringify(metadata),hash,origin,state);
+      db.prepare('INSERT INTO danfe_evidence VALUES(?,?,?,?,?,?)').run(s.workspace,s.ug,id,hash,origin,JSON.stringify(metadata));
       for(const peer of peers)if(peer.state!=='confirmada')db.prepare("UPDATE danfe_queue SET state='revisão manual',revision=revision+1 WHERE workspace=? AND ug=? AND id=?").run(s.workspace,s.ug,peer.id);
       return {id,state,existing:collisions.map(c=>c.row.identity),duplicate:false};
     });
@@ -99,9 +113,23 @@ export function openDanfeStore(path, authorize, expectedRecipient) {
       return {state:'confirmada',identity:key};
     });
   }
-  return {ingest,register,close:()=>db.close(),
+  function review(actor,s,id,revision,metadata){
+    guard(actor,s,'review');
+    return transaction(()=>{
+      const row=db.prepare('SELECT * FROM danfe_queue WHERE workspace=? AND ug=? AND id=?').get(s.workspace,s.ug,id);
+      check(row&&row.revision===revision&&row.state!=='confirmada','Pendência alterada');
+      const identity=assertFiscal(metadata), key=fiscalKey(identity);
+      const prior=colliding(s,identity,true);
+      check(!prior.length,'Nota já registrada ou identidade em conflito');
+      const peer=rows('danfe_queue',s).find(other=>other.id!==id&&other.state!=='confirmada'&&classifyFiscalCollision(identity,JSON.parse(other.metadata),true)!=='distinct');
+      check(!peer,'Outra pendência exige conferência conjunta');
+      db.prepare("UPDATE danfe_queue SET identity=?,metadata=?,state='recebida',revision=revision+1 WHERE workspace=? AND ug=? AND id=?").run(key,JSON.stringify(metadata),s.workspace,s.ug,id);
+      return revision+1;
+    });
+  }
+  return {ingest,register,review,close:()=>db.close(),
     seedBalance(actor,s,{empenho,item,unit,price,supplier,description,available}){guard(actor,s,'seed');db.prepare('INSERT INTO danfe_balance VALUES(?,?,?,?,?,?,?,?,?)').run(s.workspace,s.ug,empenho,item,unit,price,supplier,description,available);},
-    inspect(actor,s){guard(actor,s,'read');return {queue:rows('danfe_queue',s),receipts:rows('danfe_receipts',s),balances:rows('danfe_balance',s)};},
+    inspect(actor,s){guard(actor,s,'read');return {queue:rows('danfe_queue',s),evidence:rows('danfe_evidence',s),receipts:rows('danfe_receipts',s),balances:rows('danfe_balance',s)};},
     download(actor,s,identity){guard(actor,s,'download');const row=db.prepare('SELECT hash FROM danfe_receipts WHERE workspace=? AND ug=? AND identity=?').get(s.workspace,s.ug,identity);const doc=row?.hash&&readDoc(s,row.hash);check(doc&&digest(doc.bytes)===row.hash,'PDF indisponível');return Buffer.from(doc.bytes);}
   };
 }

@@ -23,6 +23,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
+      - name: DANFE PDF and photo test dependencies
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
+      - name: DANFE shared transaction and extraction
+        run: node --test ops/consulta-drive/danfe-store.test.mjs ops/consulta-drive/danfe-extract.test.mjs
       - name: Workers and cross-contracts, synthetic only
         run: |
           node --test tests/consulta-drive/w01.test.mjs ops/consulta-drive/publication.test.mjs ops/consulta-drive/projection-adapter.test.mjs scripts/consulta-drive-w04.test.mjs scripts/prisma-painel-w05.test.mjs scripts/prisma-painel-w05-ux.test.mjs scripts/prisma-painel-w05-journey.mjs
