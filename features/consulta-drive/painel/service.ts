@@ -1,6 +1,7 @@
 export type Scope = { uid: string; workspace: string; ug: string };
-export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number };
+export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number; linha?: number };
 export type Pending = {
+  emitente?: string; emissao?: string; total?: string;
   chave: string; numero: string; origem: string; digest: string; corte: string;
   itens: { descricao: string; unidade: string; quantidade: string; preco: string }[];
   resultado: string; estado: string; revisao: number; conflitos: string[]; candidatos: Candidate[];

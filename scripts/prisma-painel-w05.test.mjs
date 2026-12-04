@@ -69,3 +69,11 @@ test('configuração vazia, chaves e revisões inválidas falham antes da fonte'
   for (const revisao of [0,-1,1.5]) assert.equal((await call('',{acao:'revisar',chave:fiscal.chave,revisao,motivo:'teste'},{source})).status,400);
   assert.equal((await call('',{acao:'rejeitar',chave:'inválida',revisao:1,motivo:'teste'},{source})).status,400);
 });
+
+test('metadados de apresentação preservam fonte fiscal e linha mapeada', () => {
+  const row=projectPending(founder,{...entry,nota:{...fiscal,data:'2026-01-01T08:00:00-03:00',total:'10.00'}},evidence,comparison,{revisao:1});
+  assert.equal(row.emitente,fiscal.emitente);
+  assert.equal(row.emissao,'2026-01-01T08:00:00-03:00');
+  assert.equal(row.total,'10.00');
+  assert.equal(row.candidatos[0].linha,1);
+});

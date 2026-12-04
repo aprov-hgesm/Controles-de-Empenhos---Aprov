@@ -1,6 +1,6 @@
 import type { Pending, Scope } from './service';
 
-type Fiscal = { chave: string; emitente: string; numero: string; itens: {
+type Fiscal = { chave: string; emitente: string; numero: string; data?: string; total?: string; itens: {
   xProd: string; uCom: string; qCom: string; vUnCom: string;
 }[] };
 type Ingress = { workspace: string; ug: string; nota: Fiscal; hash: string; estado: string };
@@ -39,7 +39,7 @@ export function projectPending(scope: Scope, entry: Ingress, evidence: Evidence[
   const resultado = !origin || entry.estado === 'revisão manual' || refs.some(e => e.resultado === 'Conflito de conteúdo')
     ? 'revisao' : comparison.resultado;
   return {
-    resultado,
+    resultado, emitente: nota.emitente, emissao: nota.data, total: nota.total,
     chave: nota.chave, numero: nota.numero, origem: origin?.origem || 'Origem indisponível', digest: entry.hash,
     corte: comparison.lidoEm, estado: entry.estado, revisao: decision.revisao, justificativa: decision.justificativa, conflitos,
     danfe: refs.some(e => e.resultado === 'PDF vinculado'),
@@ -47,7 +47,7 @@ export function projectPending(scope: Scope, entry: Ingress, evidence: Evidence[
     candidatos: comparison.candidatos.flatMap(c => {
       const shared = { empenho: c.empenhoId, situacao: c.situacao, revisao: c.revisao,
         motivo: c.motivos.join(' · ') || (c.situacao === 'compativel' ? 'Item, unidade, preço e saldo compatíveis.' : 'Evidência insuficiente.') };
-      return c.mapeamento.length ? c.mapeamento.map(m => ({ ...shared, item: m.itemId,
+      return c.mapeamento.length ? c.mapeamento.map(m => ({ ...shared, item: m.itemId, linha: m.linha,
         unidade: nota.itens[m.linha - 1]?.uCom || 'indisponível', saldo: m.saldoObservado, preco: m.precoUnitario }))
         : [{ ...shared, item: 'Sem mapeamento', unidade: '—', saldo: '—', preco: '—' }];
     })
