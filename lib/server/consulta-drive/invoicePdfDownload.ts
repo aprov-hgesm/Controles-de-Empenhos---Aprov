@@ -9,7 +9,7 @@ type Dependencies = {
   metadata(id: string): Promise<unknown>;
   bytes(id: string): Promise<Response>;
 };
-class Failure extends Error {constructor(public status:number,message:string){super(message);}}
+class Failure extends Error {readonly status:number; constructor(status:number,message:string){super(message);this.status=status;}}
 function requireThat(condition: unknown,status:number,message:string): asserts condition {
   if(!condition)throw new Failure(status,message);
 }
