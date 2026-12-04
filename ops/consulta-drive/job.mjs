@@ -31,15 +31,22 @@ export async function run(scheduledAt, deps, now = Date.now()) {
   const key = root + revision;
   let record = await journal.read(key);
   if (!record) {
-    const { projection, manifest } = await produce({ founder, workspace, ug, referenceDate: day, timezone });
+    const { projection, manifest, canonicalContent } = await produce({ founder, workspace, ug, referenceDate: day, timezone, revision, revisionReason: override?.reason });
     checked(manifest?.status === 'complete' && manifest.workspace === workspace && manifest.ug === ug &&
       manifest.referenceDate === day && manifest.timezone === timezone && manifest.schemaVersion === 1 &&
       manifest.coverage && manifest.counts && manifest.readStartedAt && manifest.readFinishedAt &&
       manifest.generatedAt && manifest.asOf && projection != null, 'PROJECAO_INCOMPLETA');
-    const content = JSON.stringify(projection);
+    const content = canonicalContent === undefined ? JSON.stringify(projection) : canonicalContent;
+    if (canonicalContent !== undefined) {
+      checked(typeof content === 'string' && manifest.sha256 === hash(content), 'DIGEST_DIVERGENTE');
+      const decoded = JSON.parse(content);
+      checked(decoded.workspaceId === workspace && decoded.ug === ug && decoded.referenceDate === day &&
+        decoded.revision === revision && decoded.timezone === timezone, 'PROJECAO_DIVERGENTE');
+    }
     const [fileId, manifestId] = await destination.ids();
+    const file = binding.slice(0, 12) + '-' + day + '-r' + revision + '.json';
     record = await journal.reserve(key, { output, fileId, manifestId, content,
-      manifest: JSON.stringify({ ...manifest, revision, ...(override && { revisionReason: override.reason }), fileId, lastCompleteFileId: fileId, sha256: hash(content) }) });
+      manifest: JSON.stringify({ ...manifest, revision, ...(override && { revisionReason: override.reason }), file, lastIntegral: file, fileId, lastCompleteFileId: fileId, sha256: hash(content) }) });
   }
   checked(record.output === output, 'DESTINO_ALTERADO');
   const prefix = binding.slice(0, 12) + '-' + day + '-r' + revision;

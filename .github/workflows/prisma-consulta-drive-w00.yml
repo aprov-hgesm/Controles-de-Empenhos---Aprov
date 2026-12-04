@@ -1,0 +1,44 @@
+name: PRISMA Consulta Drive — W00 synthetic integration
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prisma-consulta-w00-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    if: github.head_ref == 'feat/prisma-emprovex-consulta-drive' || github.ref == 'refs/heads/feat/prisma-emprovex-consulta-drive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Workers and cross-contracts, synthetic only
+        run: |
+          node --test tests/consulta-drive/w01.test.mjs ops/consulta-drive/publication.test.mjs ops/consulta-drive/projection-adapter.test.mjs scripts/consulta-drive-w04.test.mjs scripts/prisma-painel-w05.test.mjs scripts/prisma-painel-w05-ux.test.mjs scripts/prisma-painel-w05-journey.mjs
+          python3 -B -m unittest discover -s ops/consulta_drive_entrada
+      - name: Controle de Crédito regression
+        run: npm run test:controle-credito
+  build:
+    if: github.head_ref == 'feat/prisma-emprovex-consulta-drive' || github.ref == 'refs/heads/feat/prisma-emprovex-consulta-drive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
