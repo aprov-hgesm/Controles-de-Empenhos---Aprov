@@ -230,3 +230,20 @@ export async function runInvoicePdfAction(
     throw error;
   }
 }
+
+/** Download da NF registrada: servidor relê a nota pelas Rules da sessão e valida o PDF privado. */
+export async function downloadRegisteredInvoicePdf(user: User, recordKey: string, document: InvoicePdfDocument): Promise<void> {
+  const storage=resolveDocumentStorageRef(document);
+  const runtime=requireWorkspaceDriveRuntime(storage.workspaceId);
+  const token=await user.getIdToken();
+  const response=await fetch('/api/notas-fiscais/baixar-pdf',{method:'POST',cache:'no-store',headers:{
+    Authorization:'Bearer '+token,'Content-Type':'application/json','X-Emprovex-Drive-Token':runtime.session.accessToken
+  },body:JSON.stringify({recordKey})});
+  if(!response.ok){const body=await response.json().catch(()=>null);throw Error(body?.erro||'PDF indisponível.');}
+  const pdf=await response.blob();
+  await assertWorkspacePdfIsSafeForStorage(pdf);
+  const url=URL.createObjectURL(pdf);
+  const link=window.document.createElement('a');link.href=url;link.download=document.originalName;
+  window.document.body.appendChild(link);link.click();link.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+}

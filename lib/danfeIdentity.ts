@@ -1,5 +1,5 @@
 // Identidade fiscal v2. Não altera chaves históricas nem presume série ausente.
-import { isValidSupplierCnpj, normalizeSupplierCnpj } from './invoiceIdentity.ts';
+import { isValidSupplierCnpj, normalizeSupplierCnpj } from './invoiceIdentity';
 export type FiscalIdentity = { emitente: string; serie: string; numero: string };
 function digits(value: unknown, max: number, nonzero: boolean): string | null {
   if (typeof value !== 'string' || !new RegExp('^\\d{1,' + max + '}$').test(value.trim())) return null;

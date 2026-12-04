@@ -2,19 +2,21 @@
 // Manual e importação usam o MESMO limite transacional, sem liberar o endpoint operacional.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { fiscalIdentity, fiscalKey, classifyFiscalCollision } from '../../lib/danfeIdentity.ts';
+import { registerHooks } from 'node:module';
+const hooks=registerHooks({resolve(id,ctx,next){return next(id==='./invoiceIdentity'&&ctx.parentURL?.endsWith('/danfeIdentity.ts')?id+'.ts':id,ctx);}});
+const {fiscalIdentity,fiscalKey,classifyFiscalCollision}=await import('../../lib/danfeIdentity.ts').finally(()=>hooks.deregister());
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const maxBytes = 10 * 1024 * 1024;
 const scoped = s => typeof s?.workspace === 'string' && /^[a-z0-9-]{2,48}$/.test(s.workspace) && /^\d{6}$/.test(s.ug);
 function check(ok, message) { if (!ok) throw Error(message); }
-export function openDanfeStore(path, authorize) {
+export function openDanfeStore(path, authorize, expectedRecipient) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
   db.exec(`
     CREATE TABLE IF NOT EXISTS danfe_documents(workspace TEXT, ug TEXT, hash TEXT, bytes BLOB NOT NULL, PRIMARY KEY(workspace,ug,hash));
     CREATE TABLE IF NOT EXISTS danfe_queue(workspace TEXT, ug TEXT, id TEXT, identity TEXT, metadata TEXT NOT NULL, hash TEXT NOT NULL, origin TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(workspace,ug,id), UNIQUE(workspace,ug,hash));
     CREATE TABLE IF NOT EXISTS danfe_receipts(workspace TEXT, ug TEXT, identity TEXT, metadata TEXT NOT NULL, hash TEXT, PRIMARY KEY(workspace,ug,identity));
-    CREATE TABLE IF NOT EXISTS danfe_balance(workspace TEXT, ug TEXT, empenho TEXT, item TEXT, unit TEXT, price INTEGER, available INTEGER NOT NULL CHECK(available>=0), PRIMARY KEY(workspace,ug,empenho,item));
+    CREATE TABLE IF NOT EXISTS danfe_balance(workspace TEXT, ug TEXT, empenho TEXT, item TEXT, unit TEXT, price INTEGER, supplier TEXT NOT NULL, description TEXT NOT NULL, available INTEGER NOT NULL CHECK(available>=0), PRIMARY KEY(workspace,ug,empenho,item));
   `);
   const transaction = fn => { db.exec('BEGIN IMMEDIATE'); try {const out=fn();db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;} };
   function guard(actor, scope, action) {check(scoped(scope) && authorize(actor,scope,action)===true,'Acesso negado');}
@@ -30,7 +32,7 @@ export function openDanfeStore(path, authorize) {
   }
   function assertFiscal(meta) {
     const identity=fiscalIdentity(meta);
-    check(identity && meta.seriesVerified===true && typeof meta.destinatario==='string' && fiscalIdentity({emitente:meta.destinatario,serie:'0',numero:'1'}) && meta.reviewed===true &&
+    check(identity && meta.seriesVerified===true && typeof meta.destinatario==='string' && fiscalIdentity({emitente:meta.destinatario,serie:'0',numero:'1'}) && meta.reviewed===true && meta.destinatario===expectedRecipient &&
       typeof meta.data==='string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.data) && Array.isArray(meta.itens) && meta.itens.length>0,
       'Revisão documental obrigatória');
     return identity;
@@ -76,16 +78,16 @@ export function openDanfeStore(path, authorize) {
       const requested=new Map();
       for(let i=0;i<items.length;i++){
         const item=items[i], fiscal=metadata.itens[i];
-        check(item && fiscal && item.unit===fiscal.unit && item.price===fiscal.price && item.quantity===fiscal.quantity &&
+        check(item && fiscal && item.description===fiscal.description && item.unit===fiscal.unit && item.price===fiscal.price && item.quantity===fiscal.quantity &&
           Number.isSafeInteger(item.quantity)&&item.quantity>0&&Number.isSafeInteger(item.price)&&item.price>=0,'Divergência fiscal por item');
         const current=requested.get(item.id);
-        check(!current || current.unit===item.unit&&current.price===item.price,'Mapeamento ambíguo');
+        check(!current || current.unit===item.unit&&current.price===item.price&&current.description===item.description,'Mapeamento ambíguo');
         const quantity=(current?.quantity||0)+item.quantity;check(Number.isSafeInteger(quantity),'Quantidade inválida');
         requested.set(item.id,{...item,quantity});
       }
       for(const [id,item] of requested){
         const row=db.prepare('SELECT * FROM danfe_balance WHERE workspace=? AND ug=? AND empenho=? AND item=?').get(s.workspace,s.ug,empenho,id);
-        check(row && row.unit===item.unit && row.price===item.price && row.available>=item.quantity,'Saldo, unidade ou preço divergente');
+        check(row && row.supplier===identity.emitente && row.description===metadata.itens[items.findIndex(v=>v.id===id)].description && row.unit===item.unit && row.price===item.price && row.available>=item.quantity,'Saldo, unidade ou preço divergente');
       }
       if(failAt==='before-write')throw Error('Falha injetada');
       for(const [id,item] of requested)db.prepare('UPDATE danfe_balance SET available=available-? WHERE workspace=? AND ug=? AND empenho=? AND item=?').run(item.quantity,s.workspace,s.ug,empenho,id);
@@ -98,7 +100,7 @@ export function openDanfeStore(path, authorize) {
     });
   }
   return {ingest,register,close:()=>db.close(),
-    seedBalance(actor,s,{empenho,item,unit,price,available}){guard(actor,s,'seed');db.prepare('INSERT INTO danfe_balance VALUES(?,?,?,?,?,?,?)').run(s.workspace,s.ug,empenho,item,unit,price,available);},
+    seedBalance(actor,s,{empenho,item,unit,price,supplier,description,available}){guard(actor,s,'seed');db.prepare('INSERT INTO danfe_balance VALUES(?,?,?,?,?,?,?,?,?)').run(s.workspace,s.ug,empenho,item,unit,price,supplier,description,available);},
     inspect(actor,s){guard(actor,s,'read');return {queue:rows('danfe_queue',s),receipts:rows('danfe_receipts',s),balances:rows('danfe_balance',s)};},
     download(actor,s,identity){guard(actor,s,'download');const row=db.prepare('SELECT hash FROM danfe_receipts WHERE workspace=? AND ug=? AND identity=?').get(s.workspace,s.ug,identity);const doc=row?.hash&&readDoc(s,row.hash);check(doc&&digest(doc.bytes)===row.hash,'PDF indisponível');return Buffer.from(doc.bytes);}
   };
