@@ -33,6 +33,7 @@ function Queue({ user }: { user: User }) {
   const reload = useCallback(async () => {
     const response = await request();
     setRows(await response.json());
+    setReason('');
   }, [request]);
   const run = useCallback(async (operation: () => Promise<void>) => {
     setBusy(true);
@@ -72,6 +73,8 @@ function Queue({ user }: { user: User }) {
       {row.danfe ? <button className={button} disabled={busy} onClick={() => download('danfe')}>Baixar DANFE</button> : 'DANFE ausente'}
       <ul>{row.itens.map((item, index) => <li key={index}>{item.descricao} · {item.quantidade} {item.unidade} · R$ {item.preco} por unidade</li>)}</ul>
       <h3 className="font-semibold">Conciliação por empenho</h3>
+      <p>Resultado: {row.resultado === 'unico' ? 'Um empenho compatível (sugestão)' : row.resultado === 'multiplos' ? 'Múltiplos empenhos compatíveis' : row.resultado === 'nenhum' ? 'Nenhum empenho compatível' : 'Revisão manual necessária'}</p>
+      <p>Revisão da pendência: {row.revisao}. A leitura é uma sugestão, não uma reserva de saldo. Assinatura e situação fiscal não verificadas.</p>
       {row.candidatos.map((c, index) => <p key={index}><strong>{c.empenho} · {c.situacao === 'compativel' ? 'Compatível' : c.situacao === 'incompativel' ? 'Excluído' : 'Revisão'} · revisão {c.revisao}</strong><br/>{c.item} · saldo {c.saldo} {c.unidade} · R$ {c.preco} por unidade<br/>{c.motivo}</p>)}
       {row.conflitos.map(conflict => <p key={conflict}>{conflict}</p>)}
       {row.justificativa && <p>Última justificativa · {row.justificativa}</p>}

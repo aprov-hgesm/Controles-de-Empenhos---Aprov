@@ -36,3 +36,36 @@ test('detalhe, evidência e decisões concorrentes pelo manipulador HTTP', async
   const [updated] = await (await call()).json();
   assert.equal(updated.estado,'rejeitada'); assert.equal(updated.justificativa,body.motivo);
 });
+
+import { projectPending } from '../features/consulta-drive/painel/contracts.ts';
+const fiscal = {chave: '1'.repeat(44), emitente: '11111111000191', numero: '1', itens: [{xProd:'Item A', uCom:'UN', qCom:'2', vUnCom:'5.00'}]};
+const entry = {workspace:founder.workspace, ug:founder.ug, nota:fiscal, hash:'a'.repeat(64), estado:'recebida'};
+const evidence = [{workspace:founder.workspace, ug:founder.ug, chave:fiscal.chave, origem:'xml-sintetico', hash:entry.hash, resultado:'XML recebido'}];
+const comparison = {workspaceId:founder.workspace, ug:founder.ug, chave:fiscal.chave, hash:entry.hash, pendenciaRevisao:1, lidoEm:'2026-01-01T00:00:00Z', resultado:'unico', motivos:[], candidatos:[{empenhoId:'NE-A', revisao:1, situacao:'compativel', motivos:[], mapeamento:[{linha:1,itemId:'item-a',saldoObservado:'4',precoUnitario:'5.00'}]}]};
+test('projeção exige vínculo de chave, digest, escopo, revisão e corte válido', () => {
+  const project = (c, d={revisao:1}) => projectPending(founder,entry,evidence,c,d);
+  assert.equal(project(comparison).resultado,'unico');
+  for (const override of [{chave:'2'.repeat(44)},{hash:'b'.repeat(64)},{pendenciaRevisao:2},{ug:'outra'},{workspaceId:'outro'},{lidoEm:'inválido'},{lidoEm:'2999-01-01T00:00:00Z'}])
+    assert.throws(() => project({...comparison,...override}));
+  assert.throws(() => project(comparison,{revisao:2}));
+});
+test('origem ausente ou conflito força revisão; ambiguidade e ausência são explícitas', () => {
+  const project = (refs, c=comparison, e=entry) => projectPending(founder,e,refs,c,{revisao:1});
+  assert.equal(project([]).resultado,'revisao');
+  assert.equal(project([...evidence,{...evidence[0],hash:'b'.repeat(64),resultado:'Conflito de conteúdo'}]).resultado,'revisao');
+  assert.equal(project(evidence,comparison,{...entry,estado:'revisão manual'}).resultado,'revisao');
+  for (const resultado of ['multiplos','nenhum','revisao']) {
+    const row=project(evidence,{...comparison,resultado});
+    assert.equal(row.resultado,resultado);
+    assert.ok(row.conflitos.length);
+  }
+});
+test('configuração vazia, chaves e revisões inválidas falham antes da fonte', async () => {
+  const call=setup();
+  const source={list(){assert.fail('leitura indevida');},evidence(){assert.fail('download indevido');},decide(){assert.fail('gravação indevida');}};
+  const allowed={...founder,ug:''};
+  assert.equal((await call('',undefined,{allowed,identify:async()=>allowed,source})).status,403);
+  assert.equal((await call('?formato=xml&chave=../fora',undefined,{source})).status,400);
+  for (const revisao of [0,-1,1.5]) assert.equal((await call('',{acao:'revisar',chave:fiscal.chave,revisao,motivo:'teste'},{source})).status,400);
+  assert.equal((await call('',{acao:'rejeitar',chave:'inválida',revisao:1,motivo:'teste'},{source})).status,400);
+});

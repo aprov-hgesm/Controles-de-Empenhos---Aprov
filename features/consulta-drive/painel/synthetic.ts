@@ -7,7 +7,7 @@ export function syntheticPanel(): PanelSource {
   const example: Pending = {
     chave, numero: '001', origem: 'Entrada simulada / exemplo.xml', digest: createHash('sha256').update(xml).digest('hex'),
     corte: '2026-01-10T12:00:00Z', itens: [{ descricao: 'Item A', unidade: 'UN', quantidade: '2', preco: '5,00' }],
-    estado: 'revisão manual', revisao: 1, danfe: false, conflitos: ['Dois empenhos compatíveis. Identifique a evidência adicional antes do cadastro.'],
+    resultado: 'multiplos', estado: 'revisão manual', revisao: 1, danfe: false, conflitos: ['Dois empenhos compatíveis. Identifique a evidência adicional antes do cadastro.'],
     candidatos: [
       ...['NE-A','NE-B'].map(empenho => ({ empenho, item: 'Item A', unidade: 'UN', saldo: '4', preco: '5,00', situacao: 'compativel', revisao: 1, motivo: 'Item, unidade, preço e saldo compatíveis.' })),
       { empenho: 'NE-C', item: 'Item A', unidade: 'CX', saldo: '1', preco: '8,00', situacao: 'incompativel', revisao: 1, motivo: 'Unidade e preço divergentes.' }
