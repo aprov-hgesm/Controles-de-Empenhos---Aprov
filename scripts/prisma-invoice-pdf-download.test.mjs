@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {registerHooks} from 'node:module';
 const hooks=registerHooks({resolve(id,ctx,next){return next(id==='../../pdfSecurity'&&ctx.parentURL?.endsWith('/invoicePdfDownload.ts')?id+'.ts':id,ctx);}});
-const {invoicePdfDownload}=await import('../../lib/server/consulta-drive/invoicePdfDownload.ts').finally(()=>hooks.deregister());
+const {invoicePdfDownload}=await import('../lib/server/consulta-drive/invoicePdfDownload.ts').finally(()=>hooks.deregister());
 const bytes=Buffer.from('%PDF-1.4\nsintetico\n%%EOF'),sha256=createHash('sha256').update(bytes).digest('hex');
 function setup(){
  const scope={workspace:'ug-teste',ug:'000001'};
