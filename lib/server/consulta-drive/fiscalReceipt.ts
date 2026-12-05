@@ -55,10 +55,10 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
   const pdf=pdfValid(queuePath?observed?.data.pdf:input.pdf,meta,gate,db.scope.workspace,input.empenho);
   // All external storage checks precede the Firestore transaction. Inside it, bind the exact immutable digest/reference and revision.
   await verifyPdf(pdf,meta);
-  const key=fiscalKey(meta),invoicePath=db.path('invoices',key),empPath=db.path('empenhos',input.empenho),lockPath=db.path('fiscalNumberLocks',fiscalNumberGroup(meta)),deletionLock=db.path('settings','empenhoDeletionLock_'+input.empenho);
-  const hash=fingerprint(meta);
+  const key=fiscalKey(meta),invoicePath=db.path('invoices',key),empPath=db.path('empenhos',input.empenho),lockPath=db.path('fiscalNumberLocks',fiscalNumberGroup(meta)),deletionLock=db.path('settings','empenhoDelete_'+input.empenho);
+  const hash=fingerprint(meta),pdfLock=db.path('fiscalPdfLocks',pdf.storage!.sha256!);
   return db.transaction(async tx=>{
-    const [g,existing,emp,lock,deleted,queued]=await tx.getMany([gatePath,invoicePath,empPath,lockPath,deletionLock,...(queuePath?[queuePath]:[])]);
+    const [g,existing,emp,lock,deleted,pdfOwner,queued]=await tx.getMany([gatePath,invoicePath,empPath,lockPath,deletionLock,pdfLock,...(queuePath?[queuePath]:[])]);
     const currentGate=gateData(g?.data,db.scope.ug);
     requireFiscal(currentGate.recipientCnpj===gate.recipientCnpj&&currentGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração fiscal alterada.');
     if(queued){
@@ -73,6 +73,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       return {state:'existente',invoice:existing.data as Invoice};
     }
     requireFiscal(!deleted,409,'Empenho em exclusão.');
+    requireFiscal(!pdfOwner||pdfOwner.data.recordKey===key,409,'PDF já vinculado a outra identidade fiscal.');
     // Bounded transactional legacy scan: historical numbers/record keys may be padded and missing supplier/series.
     // No migration assumptions; saturation is fail-closed. Group lock serializes all series of the same number.
     const history=await tx.list('invoices');
@@ -111,6 +112,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     const invoice:Invoice={id:meta.numero,recordKey:key,empenhoId:current.id,supplier:current.supplier,supplierCnpj:meta.emitente,issueDate:meta.data,items:invoiceItems,totalValue:num(total),registeredAt:now,localizacaoAtual:'APROVISIONAMENTO',notaFiscalPdf:pdf,notaFiscalPdfVersions:[pdf],fiscalSeries:meta.serie,fiscalSeriesVerified:true,fiscalUg:db.scope.ug,fiscalFingerprint:hash,fiscalChannel:input.channel};
     tx.put(empPath,{...next,userId:db.scope.uid});
     tx.put(invoicePath,{...invoice,userId:db.scope.uid});
+    tx.put(pdfLock,{ug:db.scope.ug,recordKey:key,hash:pdf.storage!.sha256});
     tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
     if(queued)tx.put(queuePath!,{...queued.data,state:'confirmada',recordKey:key,revision:queued.data.revision+1});
     if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter

@@ -125,6 +125,18 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
   const { comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, organizationShortName, editingInvoice, empenhoClasses, empenhos, formatDateOnly, formatDateTime, handleDeleteAllComissoes, handleDeleteAllInvoices, handleDeleteInvoice, handleDownloadTermoRecebimento, handleTermoRecebimentoAction, handleDownloadLiquidacaoConsolidada, handleEditInvoice, handleEmpenhoDocumentUploaded, handleInvoiceDocumentUploaded, handleInvoiceMirrorDocumentUploaded, handleInvoiceAuthenticityUploaded, handleInvoiceOtherDocumentUploaded, handleInvoiceOtherDocumentRemoved, handleMarkComissao, handleMarkTesouraria, handleSaveSpedNup, handleUpdateInvoiceLocation, handleSaveComissao, handleSaveInvoice, invoices, setInvoices, nfDate, nfEmpenhoFilter, nfMonthFilter, nfNumber, nfQuantities, nfPdfFile, setNfPdfFile, nfSearch, nfSortOrder, nfSubTab, nfTramitacaoFilter, selectedNFCommitmentId, setActiveTab, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, setEditingEmpenhoId, setEditingInvoice, setNfDate, setNfEmpenhoFilter, setNfMonthFilter, setNfNumber, setNfQuantities, setNfSearch, setNfSortOrder, setNfSubTab, setNfTramitacaoFilter, setSelectedNFCommitmentId, showToast, uniqueNfMonths, user } = context;
   const { mode } = useVisualMode();
   const nfPdfInputRef = useRef<HTMLInputElement>(null);
+  const [fiscal,setFiscal]=useState({emitente:'',serie:'',destinatario:'',total:'',reviewed:false});
+  const [fiscalMode,setFiscalMode]=useState(false);
+  React.useEffect(()=>{
+    let alive=true;
+    if(!user)return;
+    void import('../../../lib/operationalPaths').then(async p=>{
+      const {getDoc}=await import('firebase/firestore');
+      const gate=await getDoc(p.operationalSettingsDocRef(p.getCurrentOperationalScope(user.uid),'fiscalReceiptV2'));
+      if(alive)setFiscalMode(gate.exists());
+    }).catch(()=>{if(alive)setFiscalMode(false);});
+    return()=>{alive=false;};
+  },[user]);
   const [visibleInvoiceCount, setVisibleInvoiceCount] = useState(24);
   // O PDF em rascunho pertence à sessão operacional, não à aba montada.
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
@@ -1126,6 +1138,10 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                       </div>
                     </div>
 
+                    {fiscalMode&&!editingInvoice&&<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {([['emitente','CNPJ do emitente'],['serie','Série da NF-e'],['destinatario','CNPJ do destinatário'],['total','Total do DANFE (R$)']] as const).map(([key,label])=><label key={key} className="text-xs font-bold text-gray-600">{label}<input value={fiscal[key]} onChange={e=>setFiscal(old=>({...old,[key]:e.target.value,reviewed:false}))} className="mt-1 w-full rounded-xl border p-3 text-sm" inputMode={key==='serie'?'numeric':key==='total'?'decimal':'text'}/></label>)}
+                      <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={fiscal.reviewed} onChange={e=>setFiscal(old=>({...old,reviewed:e.target.checked}))}/> Conferi a série, o destinatário, os itens e os valores no PDF.</label>
+                    </div>}
                     <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
                       <input ref={nfPdfInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handleNfPdfSelection} />
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1271,8 +1287,8 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                                   if (isSavingInvoice) return;
                                   setIsSavingInvoice(true);
                                   try {
-                                    const saved = await handleSaveInvoice(nfPdfFile);
-                                    if (saved) setNfPdfFile(null);
+                                    const saved = await handleSaveInvoice(nfPdfFile,fiscal);
+                                    if (saved) {setNfPdfFile(null);setFiscal({emitente:'',serie:'',destinatario:'',total:'',reviewed:false});}
                                   } finally {
                                     setIsSavingInvoice(false);
                                   }

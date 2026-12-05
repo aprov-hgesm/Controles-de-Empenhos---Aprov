@@ -11,7 +11,7 @@ import {
   fetchWorkspaceDrivePdf,
   uploadAndVerifyWorkspacePdf,
 } from './googleDriveFiles';
-import { requireWorkspaceDriveRuntime } from './workspaceDriveRuntime';
+import { requireWorkspaceDriveRuntime, getWorkspaceDriveRuntime } from './workspaceDriveRuntime';
 import type { InvoicePdfDocument } from './types';
 
 export const MAX_INVOICE_PDF_BYTES = MAX_WORKSPACE_PDF_UPLOAD_BYTES;
@@ -234,10 +234,11 @@ export async function runInvoicePdfAction(
 /** Download da NF registrada: servidor relê a nota pelas Rules da sessão e valida o PDF privado. */
 export async function downloadRegisteredInvoicePdf(user: User, recordKey: string, document: InvoicePdfDocument): Promise<void> {
   const storage=resolveDocumentStorageRef(document);
-  const runtime=requireWorkspaceDriveRuntime(storage.workspaceId);
+  const runtime=getWorkspaceDriveRuntime();
+  if(runtime&&runtime.session.workspaceId!==storage.workspaceId)throw Error('Drive pertence a outra UG.');
   const token=await user.getIdToken();
   const response=await fetch('/api/notas-fiscais/baixar-pdf',{method:'POST',cache:'no-store',headers:{
-    Authorization:'Bearer '+token,'Content-Type':'application/json','X-Emprovex-Drive-Token':runtime.session.accessToken
+    Authorization:'Bearer '+token,'Content-Type':'application/json',...(runtime?{'X-Emprovex-Drive-Token':runtime.session.accessToken}:{})
   },body:JSON.stringify({recordKey})});
   if(!response.ok){const body=await response.json().catch(()=>null);throw Error(body?.erro||'PDF indisponível.');}
   const pdf=await response.blob();

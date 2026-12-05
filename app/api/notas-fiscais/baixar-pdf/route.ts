@@ -2,6 +2,9 @@ import firebaseConfig from '@/firebase-applet-config.json';
 import { resolveBillingPortalSession, extractBearer, BillingPortalFailure } from '@/lib/server/billingPortalIdentity';
 import { invoicePdfDownload } from '@/lib/server/consulta-drive/invoicePdfDownload';
 import type { Invoice } from '@/lib/types';
+import {fiscalAccess,fiscalResponse} from '@/lib/server/consulta-drive/fiscalAccess';
+import {fiscalEmulator} from '@/lib/server/consulta-drive/fiscalFirestore';
+import {registeredFiscalPdf} from '@/lib/server/consulta-drive/fiscalPdf';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const root='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(firebaseConfig.projectId)+'/databases/'+encodeURIComponent(firebaseConfig.firestoreDatabaseId)+'/documents/';
@@ -18,6 +21,11 @@ function decode(value:any):any {
 function fields(input:Record<string,unknown>):Record<string,any>{return Object.fromEntries(Object.entries(input).map(([k,v])=>[k,decode(v)]));}
 export async function POST(request:Request){
   try{
+    // Local tests must never fall through to a real Firebase/Google endpoint.
+    if(fiscalEmulator()||process.env.PRISMA_FISCAL_CONFIRMATION==='1'){
+      try{return await registeredFiscalPdf(await fiscalAccess(request),request);}
+      catch(e){return fiscalResponse(e);}
+    }
     const session=await resolveBillingPortalSession(request);
     const token=extractBearer(request);
     const driveToken=request.headers.get('x-emprovex-drive-token')||'';
