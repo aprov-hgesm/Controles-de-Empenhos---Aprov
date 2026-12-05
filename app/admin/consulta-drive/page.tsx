@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
 import { auth } from '@/lib/firebase';
+import {getWorkspaceDriveRuntime} from '@/lib/workspaceDriveRuntime';
 import { FounderQueue, PanelError, PanelFrame } from '@/features/consulta-drive/painel/FounderQueue';
 
 export default function FounderPanel(){
@@ -17,7 +18,7 @@ export default function FounderPanel(){
     if(auth.currentUser!==user)throw new PanelError(401,'Sessão alterada.');
     const token=await user.getIdToken();
     if(auth.currentUser!==user)throw new PanelError(401,'Sessão alterada.');
-    const response=await fetch('/api/admin/consulta-drive'+suffix,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+    const response=await fetch('/api/admin/consulta-drive'+suffix,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(getWorkspaceDriveRuntime()?{'X-Emprovex-Drive-Token':getWorkspaceDriveRuntime()!.session.accessToken}:{})},body:body?JSON.stringify(body):undefined});
     if(auth.currentUser!==user)throw new PanelError(401,'Sessão alterada.');
     if(!response.ok){const result=await response.json().catch(()=>null);throw new PanelError(response.status,result?.erro||'Não foi possível consultar a fila.');}
     return response;

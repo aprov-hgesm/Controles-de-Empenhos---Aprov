@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+import {existsSync,readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {gate,scenario,seed,remove,supplier,metadata} from './prisma-fiscal-emulator-fixtures.mjs';
+assert.equal(process.env.GOOGLE_CLOUD_PROJECT||process.env.GCLOUD_PROJECT,'demo-emprovex-security');
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
+assert.equal(process.env.PRISMA_FISCAL_EMULATOR,'1');
+const hooks=registerHooks({
+ resolve(id,ctx,next){
+  if(id.startsWith('.')&&ctx.parentURL?.startsWith('file:')){
+   const u=new URL(id,ctx.parentURL);
+   if(!/\.(?:ts|mjs|js|json)$/.test(u.pathname)&&existsSync(fileURLToPath(u)+'.ts'))return next(u.href+'.ts',ctx);
+   if(id.endsWith('firebase-applet-config.json'))return {url:u.href,shortCircuit:true,format:'module'};
+  }return next(id,ctx);
+ },
+ load(url,ctx,next){if(url.endsWith('/firebase-applet-config.json'))return {format:'module',shortCircuit:true,source:'export default '+readFileSync(fileURLToPath(url),'utf8')};return next(url,ctx);}
+});
+const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
+const {confirmFiscalReceipt}=await import('../lib/server/consulta-drive/fiscalReceipt.ts');
+const {verifyDefinitivePdf,registeredFiscalPdf}=await import('../lib/server/consulta-drive/fiscalPdf.ts');
+const scope={uid:'fiscal-test-uid',workspace:'prisma-fiscal-demo',ug:'000001'};
+const db=await FiscalFirestore.open(scope);
+const req=new Request('http://localhost/test',{method:'POST'});
+const verify=pdf=>verifyDefinitivePdf(db,req,pdf);
+const run=(input,fail)=>confirmFiscalReceipt(db,input,verify,fail);
+const read=(c,id)=>db.get(db.path(c,id));
+const state=async s=>({emp:(await read('empenhos',s.empenho))?.data,invoice:(await read('invoices',s.key))?.data,queue:(await read('fiscalQueue',s.queueId))?.data,number:(await read('fiscalNumberLocks',supplier+'_'+s.meta.numero))?.data,pdf:(await read('fiscalPdfLocks',s.pdf.storage.sha256))?.data});
+const download=async key=>registeredFiscalPdf(db,new Request('http://localhost/pdf',{method:'POST',body:JSON.stringify({recordKey:key})}));
+await gate(scope);
+let count=0;
+async function check(name,fn){await fn();count++;console.log('PASS Firestore Emulator — '+name);}
+await check('manual/import simultâneos, replay e PDF definitivo',async()=>{
+ const s=await scenario(scope,'101','CROSS');
+ const outcomes=await Promise.allSettled([run(s.manual),run(s.imported)]);
+ assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.state==='confirmada').length,1);
+ assert.ok(outcomes.every(x=>x.status==='fulfilled'||x.reason.status===409));
+ const after=await state(s);assert.equal(after.emp.items[0].received,2);assert.equal(after.invoice.recordKey,s.key);assert.equal(after.queue.state,'confirmada');assert.equal(after.pdf.recordKey,s.key);
+ assert.equal((await run(s.manual)).state,'existente');assert.equal((await run(s.imported)).state,'existente');
+ assert.equal((await state(s)).emp.items[0].received,2);
+ await remove(scope,'fiscalQueue',s.queueId);
+ const result=await download(s.key);assert.equal(result.status,200);assert.deepEqual(Buffer.from(await result.arrayBuffer()),s.bytes);
+ assert.equal(result.headers.get('cache-control'),'private, no-store');
+ const other=await FiscalFirestore.open({...scope,workspace:'prisma-other-demo',ug:'000002'});
+ const denied=await registeredFiscalPdf(other,new Request('http://localhost/pdf',{method:'POST',body:JSON.stringify({recordKey:s.key})}));assert.equal(denied.status,404);
+ await remove(scope,'fiscalTestPdf',s.pdf.storage.objectKey);
+ assert.notEqual((await download(s.key)).status,200);assert.equal((await state(s)).invoice.recordKey,s.key);
+});
+await check('duas notas diferentes disputam o mesmo saldo',async()=>{
+ const one=await scenario(scope,'102','BALANCE',{queue:false}),two=await scenario(scope,'103','BALANCE',{queue:false});
+ const outcomes=await Promise.allSettled([run(one.manual),run(two.manual)]);
+ assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.state==='confirmada').length,1);
+ assert.ok(outcomes.every(x=>x.status==='fulfilled'||x.reason.status===409));
+ assert.equal((await read('empenhos',one.empenho)).data.items[0].received,2);
+ assert.equal(Number(!!(await read('invoices',one.key)))+Number(!!(await read('invoices',two.key))),1);
+ const failed=outcomes[0].status==='rejected'?one:two;
+ await assert.rejects(run({...failed.manual,empenhoRevision:2}),e=>e.status===409);
+});
+await check('rollback real antes do commit com todas as escritas preparadas',async()=>{
+ const s=await scenario(scope,'104','ROLLBACK');
+ const before=await state(s);
+ await assert.rejects(run(s.imported,()=>{throw Error('falha injetada após NF, baixa, fila e locks preparados');}),/falha injetada/);
+ assert.deepEqual(await state(s),before);
+ assert.equal((await run(s.imported)).state,'confirmada');
+});
+await check('revisão vencida e série histórica ambígua',async()=>{
+ const s=await scenario(scope,'105','LEGACY');
+ await assert.rejects(run({...s.imported,revision:2}),e=>e.status===409);
+ await seed(scope,'invoices','nf_legacy_105',{id:'000105',supplierCnpj:supplier,empenhoId:'LEGACY',items:[],totalValue:1});
+ await assert.rejects(run(s.manual),e=>e.status===409);
+ assert.equal((await state(s)).emp.items[0].received,0);
+});
+await check('série distinta comprovada e preço/quantidade decimais',async()=>{
+ const a=await scenario(scope,'106','SERIESA',{queue:false,available:5,qty:'1.25',price:'2.4',total:'3.00'});
+ const b=await scenario(scope,'106','SERIESB',{queue:false,series:'2'});
+ assert.equal((await run(a.manual)).state,'confirmada');assert.equal((await run(b.manual)).state,'confirmada');
+ assert.equal((await state(a)).emp.items[0].received,1.25);
+ assert.equal((await state(a)).invoice.totalValue,3);
+});
+await check('divergência de pendência, destinatário e PDF público bloqueiam',async()=>{
+ const s=await scenario(scope,'107','CONFLICT');
+ await seed(scope,'fiscalQueue',s.queueId,{ug:scope.ug,state:'recebida',revision:1,origin:'foto-pdf',metadata:{...s.meta,total:'11.00'},pdf:s.pdf});
+ await assert.rejects(run(s.manual),e=>e.status===409);
+ await assert.rejects(run({...s.manual,metadata:{...s.meta,destinatario:supplier}}),e=>e.status===422);
+ assert.equal((await state(s)).emp.items[0].received,0);
+});
+console.log('FIRESTORE FISCAL: '+count+'/'+count+' cenários aprovados. Nenhum acesso externo.');
+hooks.deregister();

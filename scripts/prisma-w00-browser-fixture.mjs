@@ -29,6 +29,13 @@ export async function signInFixture(email) {
 export async function prismaFixtureEnv() {
   const identity = fixtureIdentity();
   const {localId} = await signInFixture();
-  return {PRISMA_PAINEL_ATIVO:'1',PRISMA_PAINEL_FIXTURE:'1',PRISMA_FUNDADOR_UID:localId,
-    PRISMA_WORKSPACE:identity.workspace,PRISMA_UG:identity.ug};
+  const common={PRISMA_PAINEL_ATIVO:'1',PRISMA_FUNDADOR_UID:localId,PRISMA_WORKSPACE:identity.workspace,PRISMA_UG:identity.ug};
+  if(process.env.PRISMA_W00_FISCAL_BROWSER==='1'){
+    const {gate,scenario}=await import('./prisma-fiscal-emulator-fixtures.mjs');
+    const scope={uid:localId,workspace:identity.workspace,ug:identity.ug};
+    await gate(scope);
+    for(const [number,label] of [['701','WEBMANUAL'],['702','WEBIMPORT'],['703','WEBMOBILE'],['704','WEBRACE']])await scenario(scope,number,label);
+    return {...common,PRISMA_PAINEL_FIXTURE:'0',PRISMA_FISCAL_EMULATOR:'1',PRISMA_FISCAL_CONFIRMATION:'1'};
+  }
+  return {...common,PRISMA_PAINEL_FIXTURE:'1'};
 }

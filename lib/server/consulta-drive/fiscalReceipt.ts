@@ -66,10 +66,23 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       if(queued.data.state==='confirmada'&&queued.data.recordKey===key&&existing?.data.fiscalFingerprint===hash)return {state:'existente',invoice:existing.data as Invoice};
       requireFiscal(queued.data.state==='recebida'&&queued.data.revision===input.revision&&queued.updateTime===observed?.updateTime,409,'Pendência vencida ou exige revisão.');
     }else requireFiscal(!queuePath,404,'Pendência não localizada.');
+    const pending=await tx.list('fiscalQueue');
+    const matching:typeof pending=[];
+    for(const q of pending){
+      if(q.path===queuePath||q.data.ug!==db.scope.ug||['confirmada','rejeitada'].includes(q.data.state))continue;
+      const m=q.data.metadata||{};
+      if(normalizeInvoiceNumber(m.numero)!==meta.numero)continue;
+      const collision=classifyFiscalCollision(meta,{emitente:m.emitente,numero:m.numero,serie:m.serie,seriesVerified:m.seriesVerified},true);
+      if(collision==='distinct')continue;
+      requireFiscal(collision==='same'&&q.data.state==='recebida'&&fingerprint(fiscalMeta(m,currentGate))===hash,409,'Outra pendência com identidade divergente ou ambígua exige revisão.');
+      matching.push(q);
+    }
+    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,state:'confirmada',recordKey:key,revision:q.data.revision+1});
     if(existing){
       requireFiscal(existing.data.fiscalFingerprint===hash&&existing.data.fiscalUg===db.scope.ug,409,'NF existente com divergência fiscal; revisar.');
       // Cross-channel replay never decrements again. A different pending source is explicitly resolved against the existing invoice.
-      if(queued)tx.put(queuePath!,{...queued.data,state:'confirmada',recordKey:key,revision:queued.data.revision+1});
+      if(queued)closePending(queued);
+      for(const q of matching)closePending(q);
       return {state:'existente',invoice:existing.data as Invoice};
     }
     requireFiscal(!deleted,409,'Empenho em exclusão.');
@@ -116,7 +129,8 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     tx.put(invoicePath,{...invoice,userId:db.scope.uid});
     tx.put(pdfLock,{ug:db.scope.ug,recordKey:key,hash:pdf.storage!.sha256});
     tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
-    if(queued)tx.put(queuePath!,{...queued.data,state:'confirmada',recordKey:key,revision:queued.data.revision+1});
+    if(queued)closePending(queued);
+    for(const q of matching)closePending(q);
     if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter
     return {state:'confirmada',invoice,empenho:next};
   });
