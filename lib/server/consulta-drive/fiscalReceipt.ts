@@ -89,9 +89,11 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     try{assertEmpenhoRevision(current,input.empenhoRevision);}catch{throw new FiscalError(409,'Revisão do empenho vencida. Atualize a conferência.');}
     requireFiscal(['Ativo','Urgente','Sem Movimentação'].includes(current.status)&&Array.isArray(current.items),409,'Empenho não elegível.');
     const source=meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}));
-    const result=conciliar({cnpj:meta.emitente,linhas:source},[current]);
+    const eligible=input.channel==='import'?(await tx.list('empenhos')).map(d=>d.data as Empenho):[current];
+    const result=conciliar({cnpj:meta.emitente,linhas:source},eligible);
+    requireFiscal(result.candidatos.some(c=>c.empenhoId===current.id&&c.situacao==='compativel'),409,'Vínculo do empenho exige revisão.');
     requireFiscal(result.resultado==='unico',409,'Itens, unidades, preços ou saldo exigem revisão.');
-    const mapping=result.candidatos[0].mapeamento,quantities=new Map<string,bigint>();
+    const mapping=result.candidatos.find(c=>c.empenhoId===current.id)!.mapeamento,quantities=new Map<string,bigint>();
     let total=BigInt(0);
     for(let i=0;i<meta.itens.length;i++){
       const line=meta.itens[i],map=mapping.find(m=>m.linha===i+1);

@@ -2,7 +2,7 @@ export type Scope = { uid: string; workspace: string; ug: string };
 export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number; linha?: number };
 export type Pending = {
   emitente?: string; emissao?: string; total?: string;
-  serie?: string; accessKey?: string; xml?: boolean;
+  serie?: string; accessKey?: string; xml?: boolean; confirmavel?: boolean;
   // chave é o identificador opaco da pendência; 44 dígitos mantêm a compatibilidade XML legada.
   chave: string; numero: string; origem: string; digest: string; corte: string;
   itens: { descricao: string; unidade: string; quantidade: string; preco: string }[];
@@ -12,6 +12,7 @@ export type Pending = {
 export interface PanelSource {
   list(scope: Scope): Promise<Pending[]>;
   evidence(scope: Scope, chave: string, format: 'xml' | 'danfe'): Promise<Uint8Array | null>;
+  confirm?(scope:Scope,id:string,revision:number,empenho:string,empenhoRevision:number):Promise<{state:string;recordKey:string}>;
   // CAS da revisão da fila (inclui alterações de evidência/sugestão); jamais grava NF ou saldo.
   decide(scope: Scope, chave: string, revision: number, action: 'revisar' | 'rejeitar', reason: string): Promise<boolean>;
 }
@@ -43,7 +44,13 @@ export async function panelRequest(req: Request, config: {
   }
   if (req.method !== 'POST') return json({ erro: 'Método inválido.' }, 405);
   const body = await req.json().catch(() => null);
-  if (body?.acao === 'confirmar') return json({ erro: 'Confirmação bloqueada até a validação transacional da chave, da pendência e do saldo.' }, 409);
+  if (body?.acao === 'confirmar') {
+    if(!source.confirm)return json({ erro: 'Confirmação bloqueada até a validação transacional da chave, da pendência e do saldo.' }, 409);
+    if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1||typeof body.empenho!=='string'||!Number.isSafeInteger(body.empenhoRevision)||body.empenhoRevision<0)
+      return json({erro:'Selecione a pendência e a revisão do empenho conferido.'},400);
+    const result=await source.confirm(who,body.chave,body.revisao,body.empenho,body.empenhoRevision);
+    return json({mensagem:result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Nota Fiscal registrada com PDF.',...result});
+  }
   if (!body || !['rejeitar','revisar'].includes(body.acao) || typeof body.chave !== 'string' || !pendingId.test(body.chave) || !Number.isSafeInteger(body.revisao) || body.revisao < 1
     || typeof body.motivo !== 'string' || !body.motivo.trim() || body.motivo.length > 500)
     return json({ erro: 'Informe a pendência, sua revisão e uma justificativa de até 500 caracteres.' }, 400);

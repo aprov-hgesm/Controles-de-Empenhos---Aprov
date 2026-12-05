@@ -3,8 +3,7 @@
 import type React from 'react';
 import { getDoc } from 'firebase/firestore';
 import { operationalSettingsDocRef } from '../../../lib/operationalPaths';
-import { fiscalIdentity } from '../../../lib/danfeIdentity';
-import { requireWorkspaceDriveRuntime } from '../../../lib/workspaceDriveRuntime';
+import { confirmManualFiscal } from '../../../lib/manualFiscalReceipt';
 import type { User } from 'firebase/auth';
 import type { Alert, Comissao, ComissaoVistoResponsavel, Empenho, Invoice, InvoiceItem, InvoicePdfDocument } from '../../../lib/types';
 import { commitAllComissoesDeletion, commitAllInvoicesDeletion, commitInvoiceDeletion, commitInvoiceReceiptChanges, saveAlert, saveInvoice, removeComissao, saveComissao } from '../../../lib/firebaseSync';
@@ -85,17 +84,8 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
         if(editingInvoice)throw Error('Edição de recebimento fiscal exige revisão pelo servidor.');
         if(gate.data().enabled!==true)throw Error('Confirmação fiscal bloqueada nesta UG.');
         const emp=empenhos.find(e=>e.id===selectedNFCommitmentId);
-        const id=fiscalIdentity({emitente:fiscal?.emitente,serie:fiscal?.serie,numero:nfNumber});
-        if(!emp||!id||!fiscal?.reviewed||!invoicePdfFile)throw Error('Informe CNPJ do emitente, série, destinatário e total; confira e anexe o DANFE em PDF.');
-        const metadata={...id,destinatario:fiscal.destinatario,data:nfDate,total:fiscal.total.replace(',','.'),seriesVerified:true,reviewed:true,
-          itens:emp.items.filter(i=>(nfQuantities[i.id]||0)>0).map(i=>({itemId:i.id,description:i.name,unit:i.unit,quantity:String(nfQuantities[i.id]),price:String(i.unitPrice)}))};
-        if(!metadata.itens.length)throw Error('Informe ao menos um item.');
-        const runtime=requireWorkspaceDriveRuntime(scope.workspaceId);
-        const pdf=await uploadInvoicePdf(user,emp.id,id.numero,invoicePdfFile);
-        // Upload is completed before the transaction. An uncertain result must never delete a possibly committed original.
-        const response=await fetch('/api/notas-fiscais/confirmar',{method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json','X-Emprovex-Drive-Token':runtime.session.accessToken},body:JSON.stringify({channel:'manual',empenho:emp.id,empenhoRevision:emp.revision??0,metadata,pdf})});
-        const result=await response.json();if(!response.ok)throw Error(result.erro||'Confirmação bloqueada.');
-        if(result.empenho)setEmpenhos(prev=>prev.map(e=>e.id===emp.id?result.empenho:e));
+        const result=await confirmManualFiscal(user,scope.workspaceId,emp,nfNumber,nfDate,nfQuantities,fiscal,invoicePdfFile);
+        if(result.empenho){const updated=result.empenho;setEmpenhos(prev=>prev.map(e=>e.id===updated.id?updated:e));}
         setInvoices(prev=>[result.invoice,...prev.filter(inv=>getInvoiceRecordKey(inv)!==getInvoiceRecordKey(result.invoice))]);
         setNfNumber('');setNfQuantities({});setEditingInvoice(null);setNfSubTab('acompanhar');
         showToast(result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Recebimento registrado com PDF.','success');return true;

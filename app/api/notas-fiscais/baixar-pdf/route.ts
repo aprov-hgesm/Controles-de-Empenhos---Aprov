@@ -22,7 +22,8 @@ function fields(input:Record<string,unknown>):Record<string,any>{return Object.f
 export async function POST(request:Request){
   try{
     // Local tests must never fall through to a real Firebase/Google endpoint.
-    if(fiscalEmulator()||process.env.PRISMA_FISCAL_CONFIRMATION==='1'){
+    const body=await request.clone().json().catch(()=>null);
+    if(fiscalEmulator()||typeof body?.recordKey==='string'&&/^nf_[0-9A-Z]{14}_\d{1,3}_\d{1,9}$/.test(body.recordKey)){
       try{return await registeredFiscalPdf(await fiscalAccess(request),request);}
       catch(e){return fiscalResponse(e);}
     }
