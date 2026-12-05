@@ -1,0 +1,119 @@
+import { createHash } from 'node:crypto';
+import type { Empenho, Invoice, InvoicePdfDocument } from '../../types';
+import { fiscalIdentity,fiscalKey,fiscalNumberGroup,classifyFiscalCollision } from '../../danfeIdentity';
+import { normalizeSupplierCnpj,isValidSupplierCnpj,normalizeInvoiceNumber } from '../../invoiceIdentity';
+import { buildNextEmpenho,assertEmpenhoRevision } from '../../empenhoConcurrency';
+import { conciliar } from '../../consulta-drive/conciliacao';
+import { FiscalFirestore,FiscalError,requireFiscal,type Data } from './fiscalFirestore';
+
+type FiscalLine={description:string;unit:string;quantity:string;price:string;itemId?:string};
+type FiscalMeta={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;seriesVerified:boolean;reviewed:boolean;itens:FiscalLine[]};
+export type ReceiptInput={channel:'manual'|'import';empenho:string;empenhoRevision:number;metadata?:FiscalMeta;pdf?:InvoicePdfDocument;queueId?:string;revision?:number};
+export type Gate={enabled:boolean;ug:string;recipientCnpj:string;invoicesFolderId:string};
+export type ReceiptResult={state:'confirmada'|'existente';invoice:Invoice;empenho?:Empenho};
+const scale=10, factor=BigInt(10)**BigInt(scale);
+const norm=(s:unknown)=>typeof s==='string'?s.trim().replace(/\s+/g,' ').toUpperCase():'';
+function exact(value:unknown):bigint {
+  const s=String(value);
+  requireFiscal((typeof value==='string'||typeof value==='number')&&/^\d{1,15}(\.\d{1,10})?$/.test(s),422,'Precisão fiscal não suportada.');
+  const [a,b='']=s.split('.');return BigInt(a+b.padEnd(scale,'0'));
+}
+function num(n:bigint):number{
+  const s=n.toString().padStart(scale+1,'0'),decimal=s.slice(0,-scale)+'.'+s.slice(-scale);
+  const v=Number(decimal);requireFiscal(Number.isFinite(v)&&exact(v)===n,422,'Quantidade ou valor fora da precisão segura.');return v;
+}
+function date(s:unknown){requireFiscal(typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s,422,'Data fiscal inválida.');return s;}
+function fiscalMeta(m:unknown,gate:Gate):FiscalMeta {
+  const v=m as FiscalMeta;const id=v&&fiscalIdentity(v);
+  requireFiscal(id&&v.seriesVerified===true&&v.reviewed===true&&normalizeSupplierCnpj(v.destinatario)===gate.recipientCnpj&&isValidSupplierCnpj(gate.recipientCnpj)&&Array.isArray(v.itens)&&v.itens.length>0&&v.itens.length<=100,422,'Identidade, destinatário, série ou itens exigem revisão.');
+  date(v.data);exact(v.total);
+  for(const i of v.itens){requireFiscal(i&&norm(i.description)&&norm(i.unit)&&exact(i.quantity)>BigInt(0)&&exact(i.price)>=BigInt(0),422,'Item fiscal inválido.');}
+  return {...v,...id,destinatario:gate.recipientCnpj};
+}
+function pdfValid(pdf:unknown,meta:FiscalMeta,gate:Gate,workspace:string,empenho:string):InvoicePdfDocument {
+  const p=pdf as InvoicePdfDocument;const st=p?.storage;
+  requireFiscal(p&&st?.provider==='google-drive'&&st.status==='active'&&st.workspaceId===workspace&&st.folderKey===gate.invoicesFolderId&&
+    typeof st.objectKey==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(st.objectKey)&&typeof st.sha256==='string'&&/^[a-f0-9]{64}$/.test(st.sha256)&&
+    p.invoiceId===meta.numero&&p.empenhoId===empenho&&p.contentType==='application/pdf'&&Number.isSafeInteger(p.size)&&p.size>5&&p.size<=10*1024*1024&&
+    typeof p.originalName==='string'&&p.originalName.length<=200&&typeof p.id==='string'&&p.id.length<=200,422,'PDF definitivo sem vínculo privado válido.');
+  return p;
+}
+export function gateData(data:Data|undefined,ug:string):Gate{
+  requireFiscal(data?.enabled===true&&data.ug===ug&&isValidSupplierCnpj(data.recipientCnpj)&&typeof data.invoicesFolderId==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(data.invoicesFolderId),409,'Confirmação fiscal bloqueada para esta UG.');
+  return {enabled:true,ug,recipientCnpj:normalizeSupplierCnpj(data.recipientCnpj),invoicesFolderId:data.invoicesFolderId};
+}
+const fingerprint=(m:FiscalMeta)=>createHash('sha256').update(JSON.stringify([m.emitente,m.serie,m.numero,m.destinatario,m.data,exact(m.total).toString(),m.itens.map(i=>[norm(i.description),norm(i.unit),exact(i.quantity).toString(),exact(i.price).toString()])])).digest('hex');
+const samePdf=(a:InvoicePdfDocument,b:InvoicePdfDocument)=>a.storage?.objectKey===b.storage?.objectKey&&a.storage?.sha256===b.storage?.sha256&&a.size===b.size&&a.storage?.folderKey===b.storage?.folderKey;
+export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput,verifyPdf:(pdf:InvoicePdfDocument,meta:FiscalMeta)=>Promise<void>,beforeCommit?:()=>void):Promise<ReceiptResult>{
+  requireFiscal(input&&['manual','import'].includes(input.channel)&&typeof input.empenho==='string'&&Number.isSafeInteger(input.empenhoRevision)&&input.empenhoRevision>=0,422,'Confirmação inválida.');
+  const gatePath=db.path('settings','fiscalReceiptV2'),gate=gateData((await db.get(gatePath))?.data,db.scope.ug);
+  const queuePath=input.channel==='import'&&typeof input.queueId==='string'?db.path('fiscalQueue',input.queueId):null;
+  requireFiscal(input.channel==='manual'||queuePath&&Number.isSafeInteger(input.revision),422,'Pendência ou revisão inválida.');
+  const observed=queuePath?await db.get(queuePath):null;
+  requireFiscal(!queuePath||observed&&observed.data.ug===db.scope.ug,404,'Pendência não localizada.');
+  const meta=fiscalMeta(queuePath?observed?.data.metadata:input.metadata,gate);
+  const pdf=pdfValid(queuePath?observed?.data.pdf:input.pdf,meta,gate,db.scope.workspace,input.empenho);
+  // All external storage checks precede the Firestore transaction. Inside it, bind the exact immutable digest/reference and revision.
+  await verifyPdf(pdf,meta);
+  const key=fiscalKey(meta),invoicePath=db.path('invoices',key),empPath=db.path('empenhos',input.empenho),lockPath=db.path('fiscalNumberLocks',fiscalNumberGroup(meta)),deletionLock=db.path('settings','empenhoDeletionLock_'+input.empenho);
+  const hash=fingerprint(meta);
+  return db.transaction(async tx=>{
+    const [g,existing,emp,lock,deleted,queued]=await tx.getMany([gatePath,invoicePath,empPath,lockPath,deletionLock,...(queuePath?[queuePath]:[])]);
+    const currentGate=gateData(g?.data,db.scope.ug);
+    requireFiscal(currentGate.recipientCnpj===gate.recipientCnpj&&currentGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração fiscal alterada.');
+    if(queued){
+      requireFiscal(queued.data.ug===db.scope.ug&&fingerprint(fiscalMeta(queued.data.metadata,currentGate))===hash&&samePdf(pdf,queued.data.pdf),409,'Evidência da pendência alterada.');
+      if(queued.data.state==='confirmada'&&queued.data.recordKey===key&&existing?.data.fiscalFingerprint===hash)return {state:'existente',invoice:existing.data as Invoice};
+      requireFiscal(queued.data.state==='recebida'&&queued.data.revision===input.revision&&queued.updateTime===observed?.updateTime,409,'Pendência vencida ou exige revisão.');
+    }else requireFiscal(!queuePath,404,'Pendência não localizada.');
+    if(existing){
+      requireFiscal(existing.data.fiscalFingerprint===hash&&existing.data.fiscalUg===db.scope.ug,409,'NF existente com divergência fiscal; revisar.');
+      // Cross-channel replay never decrements again. A different pending source is explicitly resolved against the existing invoice.
+      if(queued)tx.put(queuePath!,{...queued.data,state:'confirmada',recordKey:key,revision:queued.data.revision+1});
+      return {state:'existente',invoice:existing.data as Invoice};
+    }
+    requireFiscal(!deleted,409,'Empenho em exclusão.');
+    // Bounded transactional legacy scan: historical numbers/record keys may be padded and missing supplier/series.
+    // No migration assumptions; saturation is fail-closed. Group lock serializes all series of the same number.
+    const history=await tx.list('invoices');
+    for(const old of history){
+      const v=old.data;
+      if(normalizeInvoiceNumber(v.id)!==meta.numero)continue;
+      const result=classifyFiscalCollision(meta,{emitente:v.supplierCnpj,numero:v.id,serie:v.fiscalSeries,seriesVerified:v.fiscalSeriesVerified===true},true);
+      requireFiscal(result==='distinct',409,'Numeração existente ou série histórica não comprovada. Revisar.');
+    }
+    if(lock)requireFiscal(lock.data.ug===db.scope.ug&&lock.data.emitente===meta.emitente&&lock.data.numero===meta.numero,409,'Trava fiscal divergente.');
+    requireFiscal(emp&&emp.data.id===input.empenho&&normalizeSupplierCnpj(emp.data.supplierCnpj)===meta.emitente,409,'Empenho ou fornecedor divergente.');
+    const current=emp.data as Empenho;
+    try{assertEmpenhoRevision(current,input.empenhoRevision);}catch{throw new FiscalError(409,'Revisão do empenho vencida. Atualize a conferência.');}
+    requireFiscal(['Ativo','Urgente','Sem Movimentação'].includes(current.status)&&Array.isArray(current.items),409,'Empenho não elegível.');
+    const source=meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}));
+    const result=conciliar({cnpj:meta.emitente,linhas:source},[current]);
+    requireFiscal(result.resultado==='unico',409,'Itens, unidades, preços ou saldo exigem revisão.');
+    const mapping=result.candidatos[0].mapeamento,quantities=new Map<string,bigint>();
+    let total=BigInt(0);
+    for(let i=0;i<meta.itens.length;i++){
+      const line=meta.itens[i],map=mapping.find(m=>m.linha===i+1);
+      requireFiscal(map&&(!line.itemId||line.itemId===map.itemId),409,'Mapeamento de item divergente.');
+      const qty=exact(line.quantity),price=exact(line.price),product=qty*price;
+      requireFiscal(product%factor===BigInt(0),422,'Subtotal exige revisão de precisão.');
+      total+=product/factor;quantities.set(map.itemId,(quantities.get(map.itemId)||BigInt(0))+qty);
+    }
+    requireFiscal(total===exact(meta.total),409,'Total da NF diverge da soma dos itens.');
+    const invoiceItems=[...quantities].map(([itemId,quantity])=>{
+      const item=current.items.find(i=>i.id===itemId)!;const price=exact(item.unitPrice);
+      requireFiscal(exact(item.received)+quantity<=exact(item.quantity),409,'Saldo insuficiente.');
+      return {itemId,quantity:num(quantity),unitPrice:num(price),subtotal:num(quantity*price/factor)};
+    });
+    const items=current.items.map(i=>({...i,received:num(exact(i.received)+(quantities.get(i.id)||BigInt(0)))}));
+    const now=new Date().toISOString();
+    const next=buildNextEmpenho({...current,items,status:items.every(i=>exact(i.received)>=exact(i.quantity))?'Encerrado':'Ativo',lastNFDaysAgo:0},current,db.scope.uid,now);
+    const invoice:Invoice={id:meta.numero,recordKey:key,empenhoId:current.id,supplier:current.supplier,supplierCnpj:meta.emitente,issueDate:meta.data,items:invoiceItems,totalValue:num(total),registeredAt:now,localizacaoAtual:'APROVISIONAMENTO',notaFiscalPdf:pdf,notaFiscalPdfVersions:[pdf],fiscalSeries:meta.serie,fiscalSeriesVerified:true,fiscalUg:db.scope.ug,fiscalFingerprint:hash,fiscalChannel:input.channel};
+    tx.put(empPath,{...next,userId:db.scope.uid});
+    tx.put(invoicePath,{...invoice,userId:db.scope.uid});
+    tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
+    if(queued)tx.put(queuePath!,{...queued.data,state:'confirmada',recordKey:key,revision:queued.data.revision+1});
+    if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter
+    return {state:'confirmada',invoice,empenho:next};
+  });
+}
