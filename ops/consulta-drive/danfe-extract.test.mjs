@@ -19,3 +19,20 @@ test('PDF de foto real (raster, sem camada de texto) aciona OCR ou revisão expl
  assert.equal(data.method,'ocr');assert.equal(data.metadata.reviewed,false);
  assert.ok(data.metadata.numero==='123'||data.metadata.warnings.some(w=>w.startsWith('numero:')));
 });
+
+function secondPDF(missingSeries=false){
+ const doc=new jsPDF();doc.setFontSize(13);
+ const rows=['DANFE MODELO FICTICIO B','CNPJ DO EMITENTE: 11111111000191','CNPJ DO DESTINATARIO: 22222222000191',missingSeries?'SERIE: ILEGIVEL':'SERIE DA NF-E: 2','NF-E NUMERO: 456','DATA DA EMISSAO: 01/01/2026','VALOR TOTAL DA NF-E: 10,00','PRODUTO: ITEM B UNIDADE: UN QTD: 2 UNITARIO: 5,00 TOTAL: 10,00'];
+ doc.text(rows,15,25,{lineHeightFactor:1.8});return Buffer.from(doc.output('arraybuffer'));
+}
+test('segundo layout textual, rótulos diferentes e série ilegível',()=>{
+ const data=extractDanfe(secondPDF());assert.equal(data.method,'text');assert.equal(data.metadata.numero,'456');assert.equal(data.metadata.serie,'2');assert.equal(data.metadata.itens[0].description,'ITEM B');
+ const unknown=extractDanfe(secondPDF(true));assert.equal(unknown.metadata.serie,undefined);assert.ok(unknown.metadata.warnings.some(w=>w.startsWith('serie:')));assert.equal(unknown.metadata.reviewed,false);
+});
+test('segundo layout rasterizado nunca inventa série ausente',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'prisma-photo-layout-b-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const file=join(dir,'original.pdf'),base=join(dir,'photo');writeFileSync(file,secondPDF(true));
+ execFileSync('pdftoppm',['-singlefile','-scale-to','2000','-png',file,base]);
+ const doc=new jsPDF();doc.addImage(readFileSync(base+'.png'),'PNG',0,0,210,297);const data=extractDanfe(Buffer.from(doc.output('arraybuffer')));
+ assert.equal(data.method,'ocr');assert.equal(data.metadata.serie,undefined);assert.equal(data.metadata.reviewed,false);assert.ok(data.metadata.warnings.some(w=>w.startsWith('serie:')));
+});

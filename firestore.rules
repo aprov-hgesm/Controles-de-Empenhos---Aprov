@@ -2354,6 +2354,7 @@ service cloud.firestore {
     match /workspaces/{workspaceId}/fiscalQueue/{id} { allow read, write: if false; }
     match /workspaces/{workspaceId}/fiscalNumberLocks/{id} { allow read, write: if false; }
     match /workspaces/{workspaceId}/fiscalPdfLocks/{id} { allow read, write: if false; }
+    match /workspaces/{workspaceId}/fiscalPdfStaging/{id} { allow read, write: if false; }
     match /workspaces/{workspaceId}/fiscalTestPdf/{id} { allow read, write: if false; }
 
     match /workspaces/{workspaceId}/empenhos/{id} {

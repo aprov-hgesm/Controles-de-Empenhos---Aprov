@@ -48,7 +48,7 @@ export class FiscalFirestore {
     this.root=(emulator?'http://127.0.0.1:8080':'https://firestore.googleapis.com')+'/v1/'+this.prefix;
   }
   static async open(scope:FiscalScope){const emulator=fiscalEmulator();return new FiscalFirestore(scope,emulator?'owner':await getCloudRunAccessToken(),emulator);}
-  path(collection:'invoices'|'empenhos'|'fiscalQueue'|'fiscalNumberLocks'|'fiscalPdfLocks'|'settings'|'fiscalTestPdf',id:string){
+  path(collection:'invoices'|'empenhos'|'fiscalQueue'|'fiscalNumberLocks'|'fiscalPdfLocks'|'fiscalPdfStaging'|'settings'|'fiscalTestPdf',id:string){
     requireFiscal(pathId.test(id)&&id!=='.'&&id!=='..',422,'Identificador inválido.');
     requireFiscal(collection!=='fiscalTestPdf'||fiscalEmulator(),403,'Armazenamento de teste não permitido.');
     return this.parent+'/'+collection+'/'+id;

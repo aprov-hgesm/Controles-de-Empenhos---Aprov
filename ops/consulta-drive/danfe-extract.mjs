@@ -13,12 +13,12 @@ export function parseDanfeText(text){
   const lines=plain(text).split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
   const result={itens:[],warnings:[],seriesVerified:false,reviewed:false};
   const fields={
-    emitente:/^EMITENTE\s+CNPJ\s*:?\s*([0-9A-Z.\/-]{14,18})$/,
-    destinatario:/^DESTINATARIO\s+CNPJ\s*:?\s*([0-9A-Z.\/-]{14,18})$/,
-    serie:/^SERIE\s*:?\s*(\d{1,3})$/,
-    numero:/^(?:NUMERO(?: DA NF-E)?|N[º°O.]?)\s*:?\s*(\d{1,9})$/,
-    data:/^(?:DATA DE EMISSAO|EMISSAO)\s*:?\s*(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})$/,
-    total:/^(?:VALOR TOTAL DA NOTA|TOTAL DA NF-E)\s*:?\s*([0-9]+[,.]\d{2})$/,
+    emitente:/^(?:EMITENTE\s+CNPJ|CNPJ\s+(?:DO\s+)?EMITENTE)\s*:?\s*([0-9A-Z.\/-]{14,18})$/,
+    destinatario:/^(?:DESTINATARIO\s+CNPJ|CNPJ\s+(?:DO\s+)?DESTINATARIO)\s*:?\s*([0-9A-Z.\/-]{14,18})$/,
+    serie:/^SERIE(?:\s+DA\s+NF-E)?\s*:?\s*(\d{1,3})$/,
+    numero:/^(?:NUMERO(?: DA NF-E)?|NF-E\s+NUMERO|N[º°O.]?)\s*:?\s*(\d{1,9})$/,
+    data:/^(?:DATA DE EMISSAO|DATA DA EMISSAO|EMISSAO)\s*:?\s*(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})$/,
+    total:/^(?:VALOR TOTAL DA NOTA|VALOR TOTAL DA NF-E|TOTAL DA NF-E)\s*:?\s*([0-9]+[,.]\d{2})$/,
   };
   for(const [field,re] of Object.entries(fields)){
     const hits=[...new Set(lines.map(l=>re.exec(l)?.[1]).filter(Boolean))];
@@ -31,7 +31,7 @@ export function parseDanfeText(text){
   }
   // Perfil textual conservador. Outros layouts seguem para conferência, sem inventar linhas.
   for(const line of lines){
-    const match=/^ITEM\s*:\s*(.+?)\s+\|\s+([A-Z0-9]{1,8})\s+\|\s+([0-9,.]+)\s+\|\s+([0-9,.]+)\s+\|\s+([0-9,.]+)$/.exec(line);
+    const match=/^ITEM\s*:\s*(.+?)\s+\|\s+([A-Z0-9]{1,8})\s+\|\s+([0-9,.]+)\s+\|\s+([0-9,.]+)\s+\|\s+([0-9,.]+)$/.exec(line)||/^PRODUTO\s*:\s*(.+?)\s+UNIDADE\s*:\s*([A-Z0-9]{1,8})\s+QTD\s*:\s*([0-9,.]+)\s+UNITARIO\s*:\s*([0-9,.]+)\s+TOTAL\s*:\s*([0-9,.]+)$/.exec(line);
     if(!match)continue;
     const [quantity,price,subtotal]=match.slice(3).map(decimal);
     if(quantity===null||price===null||subtotal===null){result.warnings.push('Item com valor ilegível');continue;}
