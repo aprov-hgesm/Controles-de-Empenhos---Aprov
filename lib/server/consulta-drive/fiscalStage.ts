@@ -2,6 +2,7 @@
 import {createHash} from 'node:crypto';
 import type {InvoicePdfDocument} from '../../types';
 import {fiscalIdentity,fiscalKey} from '../../danfeIdentity';
+import {normalizeSupplierCnpj} from '../../invoiceIdentity';
 import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
 import {gateData} from './fiscalReceipt';
@@ -33,7 +34,7 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
   const reserve=async()=>db.transaction(async tx=>{
     const [g,old,emp]=await tx.getMany([gatePath,path,db.path('empenhos',empenho)]);
     const current=gateData(g?.data,db.scope.ug);
-    requireFiscal(current.invoicesFolderId===gate.invoicesFolderId&&emp?.data.supplierCnpj===identity.emitente,409,'Fornecedor, pasta ou configuração alterados.');
+    requireFiscal(current.invoicesFolderId===gate.invoicesFolderId&&normalizeSupplierCnpj(emp?.data.supplierCnpj)===identity.emitente,409,'Fornecedor, pasta ou configuração alterados.');
     if(old){
       requireFiscal(old.data.recordKey===key&&old.data.empenho===empenho&&old.data.ug===db.scope.ug&&old.data.folderKey===gate.invoicesFolderId,409,'PDF já reservado para outra identidade ou vínculo. Revisar.');
       return String(old.data.objectKey);
@@ -50,10 +51,10 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
     storage:{provider:'google-drive',status:'active',objectKey,folderKey:gate.invoicesFolderId,workspaceId:db.scope.workspace,sha256:hash}};
   if(emulator){
     const object=db.path('fiscalTestPdf',objectKey);
-    await db.transaction(async tx=>{
+    try{await db.transaction(async tx=>{
       const [old]=await tx.getMany([object]);
       if(!old)tx.put(object,{metadata:{...meta,size:String(bytes.length),trashed:false,permissions:[{type:'user'}]},base64:Buffer.from(bytes).toString('base64')});
-    });
+    });}catch(e){if(!await db.get(object))throw e;}
   }else{
     const current=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(objectKey)+'?fields=id');
     if(current.status===404){

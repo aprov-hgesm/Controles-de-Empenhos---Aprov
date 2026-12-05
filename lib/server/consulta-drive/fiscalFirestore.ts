@@ -10,7 +10,7 @@ export function fiscalEmulator(){
   const requested=process.env.PRISMA_FISCAL_EMULATOR==='1';
   if(!requested)return false;
   requireFiscal(process.env.NODE_ENV!=='production'&&!process.env.K_SERVICE&&!process.env.VERCEL&&
-    process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&process.env.NEXT_PUBLIC_EMPROVEX_E2E_PROJECT_ID==='demo-emprovex-security'&&
+    process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8080'&&/^(127\.0\.0\.1|localhost):9099$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST||'')&&process.env.NEXT_PUBLIC_EMPROVEX_E2E_PROJECT_ID==='demo-emprovex-security'&&
     process.env.EMPROVEX_E2E_SERVER_AUTH==='1',503,'Emulador fiscal fora do escopo de teste.');
   return true;
 }

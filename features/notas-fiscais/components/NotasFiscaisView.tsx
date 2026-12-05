@@ -710,12 +710,12 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                         const currentLocation = invoiceMeta?.currentLocation ?? getInvoiceLocation(inv);
 
                         return (
-                        <div key={getInvoiceRecordKey(inv)} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all">
+                        <div key={getInvoiceRecordKey(inv)} data-testid={'invoice-record-'+getInvoiceRecordKey(inv)} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all">
                           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-gray-50">
                             <div>
                               <div className="flex items-center gap-2">
                                 <span className="bg-blue-50 text-[#00288e] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">
-                                  NF-e #{inv.id}
+                                  NF-e #{inv.id}{inv.fiscalSeries!==undefined?' · Série '+inv.fiscalSeries:''}
                                 </span>
                                 {inv.termoNumero && (
                                   <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-emerald-100 flex items-center gap-1">
@@ -1130,7 +1130,7 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                       <div>
                         <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Data de Emissão da NF</label>
                         <input 
-                          type="date" 
+                          type="date" aria-label="Data de Emissão da NF"
                           value={nfDate}
                           onChange={(e) => setNfDate(e.target.value)}
                           className="w-full h-12 px-4 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:border-[#00288e] outline-none font-semibold text-sm text-[#0b1c30] transition-colors shadow-inner"
@@ -1152,7 +1152,7 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                           ) : editingInvoice?.notaFiscalPdf ? (
                             <p className="text-xs font-semibold text-gray-600 truncate mt-1">Atual: {editingInvoice.notaFiscalPdf.originalName}. Selecione outro PDF somente para substituir.</p>
                           ) : (
-                            <p className="text-xs text-gray-500 font-medium mt-1">Opcional. Anexe o PDF digitalizado da NF; o arquivo ficará em armazenamento privado.</p>
+                            <p className="text-xs text-gray-500 font-medium mt-1">{fiscalMode?'Obrigatório para o cadastro fiscal: DANFE em PDF, inclusive PDF de foto.':'Opcional. Anexe o PDF digitalizado da NF; o arquivo ficará em armazenamento privado.'}</p>
                           )}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">

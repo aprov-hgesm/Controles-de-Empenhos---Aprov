@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {fixtureIdentity,signInFixture} from '../../scripts/prisma-w00-browser-fixture.mjs';
 import {registerEmulatedBillingPortal} from './emulatedBillingPortal.mjs';
 import {registerEmulatedLegalAcceptance} from './emulatedLegalAcceptance.mjs';
-import {read,remove,supplier} from '../../scripts/prisma-fiscal-emulator-fixtures.mjs';
+import {read,remove,supplier,recipient,metadata} from '../../scripts/prisma-fiscal-emulator-fixtures.mjs';
 const path='/api/admin/consulta-drive',manualPath='/api/notas-fiscais/confirmar',pdfPath='/api/notas-fiscais/baixar-pdf';
 const get=(value)=>'mapValue'in value?Object.fromEntries(Object.entries(value.mapValue.fields||{}).map(([k,v])=>[k,get(v)])):'arrayValue'in value?(value.arrayValue.values||[]).map(get):'integerValue'in value?Number(value.integerValue):'doubleValue'in value?value.doubleValue:'booleanValue'in value?value.booleanValue:'nullValue'in value?null:value.stringValue;
 const decode=doc=>Object.fromEntries(Object.entries(doc.fields).map(([k,v])=>[k,get(v)]));
@@ -66,6 +66,68 @@ for(const [viewport,number,label] of [[{width:1440,height:1000},'702','WEBIMPORT
   await remove(s.scope,'fiscalQueue',queueId(number));
   const dl=await request.post(pdfPath,{headers:s.headers,data:{recordKey:key(number)}});expect(dl.status()).toBe(200);
   const bytes=await dl.body();expect(bytes.subarray(0,5).toString()).toBe('%PDF-');
+  await openRegistered(page,number);
+  await expect(page.getByTestId('invoice-record-'+key(number))).toBeVisible();
+  const download=page.waitForEvent('download');
+  await page.getByTestId('invoice-record-'+key(number)).getByRole('button',{name:'Baixar PDF',exact:true}).click();
+  const file=await download;expect(file.suggestedFilename()).toMatch(/\.pdf$/);
   await page.screenshot({path:testInfo.outputPath('fiscal-'+viewport.width+'-registered.png'),fullPage:true});
  });
 }
+
+async function openRegistered(page,number){
+ await page.goto('/central-empenhos',{waitUntil:'domcontentloaded'});
+ const legal=page.getByRole('heading',{name:'Termos e Privacidade'});
+ const nav=page.getByRole('button',{name:'Notas Fiscais',exact:true});
+ await expect(nav.or(legal).first()).toBeVisible({timeout:30000});
+ if(await legal.isVisible().catch(()=>false)){
+  await page.getByRole('checkbox',{name:'Li e aceito os Termos de Serviço e a Política de Privacidade.'}).check();
+  await page.getByRole('button',{name:'Aceitar e continuar'}).click();
+ }
+ await nav.first().click();
+ await expect(page.getByTestId('invoices-surface')).toBeVisible({timeout:30000});
+ await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill(number);
+}
+test('formulário manual oficial, PDF preparado uma vez e botão no registro',async({page,request},testInfo)=>{
+ test.setTimeout(120000);
+ const s=await setup();
+ const doc=decode(await read(s.scope,'fiscalTestPdf','pdf-WEBMANUAL-701-1'));
+ const bytes=Buffer.from(doc.base64,'base64');
+ await page.setViewportSize({width:1440,height:1000});
+ await registerEmulatedBillingPortal(page.context());await registerEmulatedLegalAcceptance(page.context());
+ await page.goto('/central-empenhos');
+ await expect(page.getByTestId('sector-login-email')).toBeVisible({timeout:30000});
+ await page.getByTestId('sector-login-email').fill(s.identity.email);
+ await page.getByTestId('sector-login-password').fill(s.identity.password);
+ await page.getByTestId('sector-login-submit').click();
+ await expect(page.getByRole('button',{name:'Notas Fiscais',exact:true}).first()).toBeVisible({timeout:30000});
+ await page.getByRole('button',{name:'Notas Fiscais',exact:true}).first().click();
+ await page.getByRole('button',{name:'Cadastrar Nova Nota Fiscal'}).click();
+ await page.getByTestId('nf-empenho-picker').getByRole('button').click();
+ await page.getByRole('combobox',{name:'Buscar Nota de Empenho'}).fill('2026NEPRISMAWEBMANUAL');
+ await page.getByRole('option',{name:/2026NEPRISMAWEBMANUAL/}).click();
+ await page.getByPlaceholder('Ex: 102938').fill('701');
+ await page.getByLabel('Data de Emissão da NF').fill('2026-01-01');
+ await page.getByLabel('CNPJ do emitente',{exact:true}).fill(supplier);
+ await page.getByLabel('Série da NF-e',{exact:true}).fill('1');
+ await page.getByLabel('CNPJ do destinatário',{exact:true}).fill(recipient);
+ await page.getByLabel('Total do DANFE (R$)',{exact:true}).fill('10.00');
+ await page.getByPlaceholder('0',{exact:true}).fill('2');
+ await page.getByTestId('invoices-surface').locator('input[type=file][accept="application/pdf,.pdf"]').first().setInputFiles({name:'danfe-701.pdf',mimeType:'application/pdf',buffer:bytes});
+ await page.getByLabel('Conferi a série, o destinatário, os itens e os valores no PDF.').check();
+ await page.screenshot({path:testInfo.outputPath('fiscal-manual-form.png'),fullPage:true});
+ await page.getByRole('button',{name:'Salvar Recebimento'}).click();
+ await expect(page.getByText('Recebimento registrado com PDF.',{exact:true})).toBeVisible({timeout:30000});
+ const invoice=decode(await read(s.scope,'invoices',key('701')));
+ expect(invoice.fiscalChannel).toBe('manual');
+ const stagePath='/api/notas-fiscais/preparar-pdf';
+ const multipart={emitente:supplier,serie:'1',numero:'701',empenho:'2026NEPRISMAWEBMANUAL',pdf:{name:'danfe-701.pdf',mimeType:'application/pdf',buffer:bytes}};
+ const repeated=await request.post(stagePath,{headers:s.headers,multipart});expect(repeated.status()).toBe(200);
+ expect((await repeated.json()).pdf.storage.objectKey).toBe(invoice.notaFiscalPdf.storage.objectKey);
+ const registered=page.getByTestId('invoice-record-'+key('701'));
+ await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill('701');
+ await expect(registered).toBeVisible({timeout:30000});
+ const download=page.waitForEvent('download');await registered.getByRole('button',{name:'Baixar PDF',exact:true}).click();
+ const file=await download;expect(file.suggestedFilename()).toBe('danfe-701.pdf');
+ await page.screenshot({path:testInfo.outputPath('fiscal-manual-registered.png'),fullPage:true});
+});

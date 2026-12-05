@@ -34,7 +34,7 @@ export async function prismaFixtureEnv() {
     const {gate,scenario}=await import('./prisma-fiscal-emulator-fixtures.mjs');
     const scope={uid:localId,workspace:identity.workspace,ug:identity.ug};
     await gate(scope);
-    for(const [number,label] of [['701','WEBMANUAL'],['702','WEBIMPORT'],['703','WEBMOBILE'],['704','WEBRACE']])await scenario(scope,number,label);
+    for(const [number,label] of [['701','WEBMANUAL'],['702','WEBIMPORT'],['703','WEBMOBILE'],['704','WEBRACE']])await scenario(scope,number,label,{queue:number!=='701'});
     return {...common,PRISMA_PAINEL_FIXTURE:'0',PRISMA_FISCAL_EMULATOR:'1',PRISMA_FISCAL_CONFIRMATION:'1'};
   }
   return {...common,PRISMA_PAINEL_FIXTURE:'1'};
