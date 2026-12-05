@@ -1,7 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {fixtureIdentity,signInFixture} from '../../scripts/prisma-w00-browser-fixture.mjs';
 import {registerEmulatedBillingPortal} from './emulatedBillingPortal.mjs';
-import {registerEmulatedLegalAcceptance} from './emulatedLegalAcceptance.mjs';
 import {read,remove,supplier,recipient,metadata} from '../../scripts/prisma-fiscal-emulator-fixtures.mjs';
 const path='/api/admin/consulta-drive',manualPath='/api/notas-fiscais/confirmar',pdfPath='/api/notas-fiscais/baixar-pdf';
 const get=(value)=>'mapValue'in value?Object.fromEntries(Object.entries(value.mapValue.fields||{}).map(([k,v])=>[k,get(v)])):'arrayValue'in value?(value.arrayValue.values||[]).map(get):'integerValue'in value?Number(value.integerValue):'doubleValue'in value?value.doubleValue:'booleanValue'in value?value.booleanValue:'nullValue'in value?null:value.stringValue;
@@ -44,7 +43,7 @@ for(const [viewport,number,label] of [[{width:1440,height:1000},'702','WEBIMPORT
   test.setTimeout(120000);
   const s=await setup();
   await page.setViewportSize(viewport);
-  await registerEmulatedBillingPortal(page.context());await registerEmulatedLegalAcceptance(page.context());
+  await registerEmulatedBillingPortal(page.context()); // legal endpoint real, with the existing local emulator guard
   await page.goto('/central-empenhos');
   await expect(page.getByTestId('sector-login-email')).toBeVisible({timeout:30000});
   await page.getByTestId('sector-login-email').fill(s.identity.email);
@@ -75,17 +74,21 @@ for(const [viewport,number,label] of [[{width:1440,height:1000},'702','WEBIMPORT
  });
 }
 
-async function openRegistered(page,number){
- await page.goto('/central-empenhos',{waitUntil:'domcontentloaded'});
+async function openInvoices(page){
  const legal=page.getByRole('heading',{name:'Termos e Privacidade'});
- const nav=page.getByRole('button',{name:'Notas Fiscais',exact:true});
+ const viewport=page.viewportSize();
+ const nav=page.getByRole('navigation',{name:viewport.width<1024?'Navegação rápida':'Navegação principal'}).getByRole('button',{name:'Notas Fiscais',exact:true});
  await expect(nav.or(legal).first()).toBeVisible({timeout:30000});
  if(await legal.isVisible().catch(()=>false)){
   await page.getByRole('checkbox',{name:'Li e aceito os Termos de Serviço e a Política de Privacidade.'}).check();
   await page.getByRole('button',{name:'Aceitar e continuar'}).click();
  }
- await nav.first().click();
+ await nav.click();
  await expect(page.getByTestId('invoices-surface')).toBeVisible({timeout:30000});
+}
+async function openRegistered(page,number){
+ await page.goto('/central-empenhos',{waitUntil:'domcontentloaded'});
+ await openInvoices(page);
  await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill(number);
 }
 test('formulário manual oficial, PDF preparado uma vez e botão no registro',async({page,request},testInfo)=>{
@@ -94,14 +97,13 @@ test('formulário manual oficial, PDF preparado uma vez e botão no registro',as
  const doc=decode(await read(s.scope,'fiscalTestPdf','pdf-WEBMANUAL-701-1'));
  const bytes=Buffer.from(doc.base64,'base64');
  await page.setViewportSize({width:1440,height:1000});
- await registerEmulatedBillingPortal(page.context());await registerEmulatedLegalAcceptance(page.context());
+ await registerEmulatedBillingPortal(page.context()); // legal endpoint real, with the existing local emulator guard
  await page.goto('/central-empenhos');
  await expect(page.getByTestId('sector-login-email')).toBeVisible({timeout:30000});
  await page.getByTestId('sector-login-email').fill(s.identity.email);
  await page.getByTestId('sector-login-password').fill(s.identity.password);
  await page.getByTestId('sector-login-submit').click();
- await expect(page.getByRole('button',{name:'Notas Fiscais',exact:true}).first()).toBeVisible({timeout:30000});
- await page.getByRole('button',{name:'Notas Fiscais',exact:true}).first().click();
+ await openInvoices(page);
  await page.getByRole('button',{name:'Cadastrar Nova Nota Fiscal'}).click();
  await page.getByTestId('nf-empenho-picker').getByRole('button').click();
  await page.getByRole('combobox',{name:'Buscar Nota de Empenho'}).fill('2026NEPRISMAWEBMANUAL');
