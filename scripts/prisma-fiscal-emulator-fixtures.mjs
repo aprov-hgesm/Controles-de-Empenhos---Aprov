@@ -24,7 +24,7 @@ export async function remove(scope,c,id){guard();const r=await fetch(base+path(s
 export const folder='fiscal-private-demo';
 export async function gate(scope){return seed(scope,'settings','fiscalReceiptV2',{enabled:true,ug:scope.ug,recipientCnpj:recipient,invoicesFolderId:folder});}
 export function metadata(number,description,series='1',qty='2',price='5',total='10.00'){return {emitente:supplier,destinatario:recipient,serie:series,numero:number,data:'2026-01-01',total,seriesVerified:true,reviewed:true,itens:[{description,unit:'UN',quantity:qty,price,itemId:'A'}]};}
-export async function scenario(scope,number,label,{available=3,series='1',origin='gmail-pdf',queue=true,qty='2',price='5',total='10.00'}={}){
+export async function scenario(scope,number,label,{available=3,series='1',origin='gmail-pdf',queue=true,qty='2',price='5',total='10.00',staging=true}={}){
  const empenho='2026NEPRISMA'+label,description='ITEM FISCAL '+label,pdfId='pdf-'+label+'-'+number+'-'+series;
  const meta=metadata(number,description,series,qty,price,total);
  const doc=new jsPDF();doc.text(['DANFE SINTETICO', 'EMITENTE CNPJ: '+supplier,'DESTINATARIO CNPJ: '+recipient,'SERIE: '+series,'NUMERO: '+number,'EMISSAO: 01/01/2026','TOTAL DA NF-E: '+total,'ITEM: '+description+' | UN | '+qty+' | '+price+' | '+total],20,20);
@@ -32,6 +32,7 @@ export async function scenario(scope,number,label,{available=3,series='1',origin
  const pdf={id:pdfId,pathname:'google-drive/'+scope.workspace+'/notas-fiscais/'+empenho+'/'+number+'/'+pdfId,originalName:pdfId+'.pdf',contentType:'application/pdf',size:bytes.length,uploadedAt:'2026-01-01T00:00:00Z',uploadedBy:scope.uid,empenhoId:empenho,invoiceId:number,storage:{provider:'google-drive',status:'active',workspaceId:scope.workspace,folderKey:folder,objectKey:pdfId,sha256:hash}};
  const metadataDrive={id:pdfId,mimeType:'application/pdf',size:String(bytes.length),trashed:false,parents:[folder],appProperties:{ownerApp:'EMPROVEX',emprovexWorkspaceId:scope.workspace,emprovexDocumentType:'invoice',emprovexInvoiceId:number,emprovexEmpenhoId:empenho.toUpperCase()},permissions:[{type:'user'}]};
  await seed(scope,'fiscalTestPdf',pdfId,{metadata:metadataDrive,base64:bytes.toString('base64')});
+ if(staging)await seed(scope,'fiscalPdfStaging',hash,{recordKey:'nf_'+supplier+'_'+series+'_'+number,empenho,ug:scope.ug,folderKey:folder,objectKey:pdfId,hash,size:bytes.length});
  await seed(scope,'empenhos',empenho,{id:empenho,supplier:'Fornecedor fictício',supplierCnpj:supplier,description,date:'2026-01-01',status:'Ativo',revision:1,items:[{id:'A',name:description,unit:'UN',quantity:available,received:0,unitPrice:Number(price)}],userId:scope.uid,updatedBy:scope.uid});
  const queueId='00000000-0000-4000-8000-'+number.padStart(12,'0');
  if(queue)await seed(scope,'fiscalQueue',queueId,{ug:scope.ug,state:'recebida',revision:1,origin,metadata:meta,pdf});

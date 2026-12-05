@@ -7,7 +7,7 @@ import { conciliar } from '../../consulta-drive/conciliacao';
 import { FiscalFirestore,FiscalError,requireFiscal,type Data } from './fiscalFirestore';
 
 type FiscalLine={description:string;unit:string;quantity:string;price:string;itemId?:string};
-type FiscalMeta={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;seriesVerified:boolean;reviewed:boolean;itens:FiscalLine[]};
+export type FiscalMeta={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;seriesVerified:boolean;reviewed:boolean;itens:FiscalLine[]};
 export type ReceiptInput={channel:'manual'|'import';empenho:string;empenhoRevision:number;metadata?:FiscalMeta;pdf?:InvoicePdfDocument;queueId?:string;revision?:number};
 export type Gate={enabled:boolean;ug:string;recipientCnpj:string;invoicesFolderId:string};
 export type ReceiptResult={state:'confirmada'|'existente';invoice:Invoice;empenho?:Empenho};
@@ -56,11 +56,12 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
   // All external storage checks precede the Firestore transaction. Inside it, bind the exact immutable digest/reference and revision.
   await verifyPdf(pdf,meta);
   const key=fiscalKey(meta),invoicePath=db.path('invoices',key),empPath=db.path('empenhos',input.empenho),lockPath=db.path('fiscalNumberLocks',fiscalNumberGroup(meta)),deletionLock=db.path('settings','empenhoDelete_'+input.empenho);
-  const hash=fingerprint(meta),pdfLock=db.path('fiscalPdfLocks',pdf.storage!.sha256!);
+  const hash=fingerprint(meta),pdfLock=db.path('fiscalPdfLocks',pdf.storage!.sha256!),stagePath=db.path('fiscalPdfStaging',pdf.storage!.sha256!);
   return db.transaction(async tx=>{
-    const [g,existing,emp,lock,deleted,pdfOwner,queued]=await tx.getMany([gatePath,invoicePath,empPath,lockPath,deletionLock,pdfLock,...(queuePath?[queuePath]:[])]);
+    const [g,existing,emp,lock,deleted,pdfOwner,staged,queued]=await tx.getMany([gatePath,invoicePath,empPath,lockPath,deletionLock,pdfLock,stagePath,...(queuePath?[queuePath]:[])]);
     const currentGate=gateData(g?.data,db.scope.ug);
     requireFiscal(currentGate.recipientCnpj===gate.recipientCnpj&&currentGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração fiscal alterada.');
+    requireFiscal(staged&&staged.data.recordKey===key&&staged.data.ug===db.scope.ug&&staged.data.objectKey===pdf.storage!.objectKey&&staged.data.empenho===input.empenho&&staged.data.size===pdf.size&&staged.data.folderKey===gate.invoicesFolderId,409,'PDF não possui reserva documental definitiva.');
     if(queued){
       requireFiscal(queued.data.ug===db.scope.ug&&fingerprint(fiscalMeta(queued.data.metadata,currentGate))===hash&&samePdf(pdf,queued.data.pdf),409,'Evidência da pendência alterada.');
       if(queued.data.state==='confirmada'&&queued.data.recordKey===key&&existing?.data.fiscalFingerprint===hash)return {state:'existente',invoice:existing.data as Invoice};
@@ -133,5 +134,50 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     for(const q of matching)closePending(q);
     if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter
     return {state:'confirmada',invoice,empenho:next};
+  });
+}
+
+// Handoff from reviewed PDF/photo input. Never changes balances. Reuses the same fiscal group lock,
+// immutable PDF reservation and receipt fingerprint as the final confirmation.
+export async function enqueueReviewedFiscal(db:FiscalFirestore,input:{metadata:unknown;pdf:InvoicePdfDocument;empenho:string;origin:'gmail-pdf'|'foto-pdf';xml?:unknown},verifyPdf:(pdf:InvoicePdfDocument)=>Promise<void>){
+  requireFiscal(input&&['gmail-pdf','foto-pdf'].includes(input.origin)&&typeof input.empenho==='string',422,'Origem fiscal inválida.');
+  const gatePath=db.path('settings','fiscalReceiptV2'),gate=gateData((await db.get(gatePath))?.data,db.scope.ug);
+  const meta=fiscalMeta(input.metadata,gate),key=fiscalKey(meta),pdf=pdfValid(input.pdf,meta,gate,db.scope.workspace,input.empenho),hash=fingerprint(meta);
+  const sha=pdf.storage!.sha256!,stagePath=db.path('fiscalPdfStaging',sha),lockPath=db.path('fiscalNumberLocks',fiscalNumberGroup(meta));
+  const id=sha.slice(0,8)+'-'+sha.slice(8,12)+'-'+sha.slice(12,16)+'-'+sha.slice(16,20)+'-'+sha.slice(20,32);
+  const queuePath=db.path('fiscalQueue',id),invoicePath=db.path('invoices',key);
+  let xmlConflict=false;
+  if(input.xml!==undefined){try{xmlConflict=fingerprint(fiscalMeta(input.xml,gate))!==hash;}catch{xmlConflict=true;}}
+  await verifyPdf(pdf);
+  return db.transaction(async tx=>{
+    const [g,stage,lock,invoice,byHash]=await tx.getMany([gatePath,stagePath,lockPath,invoicePath,queuePath]);
+    const nowGate=gateData(g?.data,db.scope.ug);
+    requireFiscal(nowGate.recipientCnpj===gate.recipientCnpj&&nowGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração alterada.');
+    requireFiscal(stage&&stage.data.recordKey===key&&stage.data.ug===db.scope.ug&&stage.data.empenho===input.empenho&&stage.data.objectKey===pdf.storage!.objectKey&&stage.data.size===pdf.size,409,'Reserva documental ausente.');
+    if(lock)requireFiscal(lock.data.ug===db.scope.ug&&lock.data.emitente===meta.emitente&&lock.data.numero===meta.numero,409,'Trava fiscal divergente.');
+    if(invoice&&invoice.data.fiscalFingerprint===hash&&!xmlConflict)return {state:'existente',recordKey:key};
+    const queue=await tx.list('fiscalQueue');
+    const conflicts=queue.filter(q=>q.data.ug===db.scope.ug&&!['confirmada','rejeitada'].includes(q.data.state)&&normalizeInvoiceNumber(q.data.metadata?.numero)===meta.numero&&classifyFiscalCollision(meta,{emitente:q.data.metadata?.emitente,numero:q.data.metadata?.numero,serie:q.data.metadata?.serie,seriesVerified:q.data.metadata?.seriesVerified},true)!=='distinct');
+    const peer=byHash||conflicts.find(q=>fiscalIdentity(q.data.metadata)&&fiscalKey(fiscalIdentity(q.data.metadata)!)===key);
+    const evidence={pdf,origin:input.origin,metadata:meta,...(input.xml!==undefined?{xml:input.xml}:{})};
+    const review=!!invoice||xmlConflict||conflicts.some(q=>q.path!==peer?.path);
+    const now=new Date().toISOString();
+    if(peer){
+      const same=peer.data.metadata&&fingerprint(fiscalMeta(peer.data.metadata,gate))===hash;
+      const old=Array.isArray(peer.data.evidence)?peer.data.evidence:[{pdf:peer.data.pdf,origin:peer.data.origin,metadata:peer.data.metadata}];
+      const duplicate=old.some((v:any)=>v?.pdf?.storage?.sha256===sha&&v.origin===input.origin&&JSON.stringify(v.metadata)===JSON.stringify(meta));
+      if(duplicate&&!review&&same)return {state:peer.data.state,id:peer.path.split('/').at(-1),duplicate:true};
+      requireFiscal(old.length<20||duplicate,409,'Limite de evidências da pendência; revisão necessária.');
+      const state=review||!same||peer.data.state==='revisão manual'?'revisão manual':peer.data.state;
+      // A confirmed/rejected row is never reopened silently. New disagreement requires explicit review.
+      requireFiscal(!['confirmada','rejeitada'].includes(peer.data.state),409,'Pendência tratada; divergência exige revisão.');
+      tx.put(peer.path,{...peer.data,state,revision:peer.data.revision+1,evidence:duplicate?old:[...old,evidence]});
+      tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
+      return {state,id:peer.path.split('/').at(-1),duplicate};
+    }
+    const state=review?'revisão manual':'recebida';
+    tx.put(queuePath,{ug:db.scope.ug,state,revision:1,origin:input.origin,metadata:meta,pdf,evidence:[evidence],createdAt:now});
+    tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
+    return {state,id,duplicate:false};
   });
 }

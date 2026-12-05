@@ -17,7 +17,8 @@ const hooks=registerHooks({
  load(url,ctx,next){if(url.endsWith('/firebase-applet-config.json'))return {format:'module',shortCircuit:true,source:'export default '+readFileSync(fileURLToPath(url),'utf8')};return next(url,ctx);}
 });
 const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
-const {confirmFiscalReceipt}=await import('../lib/server/consulta-drive/fiscalReceipt.ts');
+const {confirmFiscalReceipt,enqueueReviewedFiscal}=await import('../lib/server/consulta-drive/fiscalReceipt.ts');
+const {stageFiscalPdf}=await import('../lib/server/consulta-drive/fiscalStage.ts');
 const {verifyDefinitivePdf,registeredFiscalPdf}=await import('../lib/server/consulta-drive/fiscalPdf.ts');
 const scope={uid:'fiscal-test-uid',workspace:'prisma-fiscal-demo',ug:'000001'};
 const db=await FiscalFirestore.open(scope);
@@ -83,6 +84,23 @@ await check('divergência de pendência e destinatário bloqueiam',async()=>{
  await assert.rejects(run(s.manual),e=>e.status===409);
  await assert.rejects(run({...s.manual,metadata:{...s.meta,destinatario:supplier}}),e=>e.status===422);
  assert.equal((await state(s)).emp.items[0].received,0);
+});
+await check('PDF/foto conferido entra na fila oficial, reenvio mantém uma reserva e registro definitivo',async()=>{
+ const s=await scenario(scope,'108','HANDOFF',{queue:false,staging:false});
+ const form=new FormData();form.set('pdf',new File([s.bytes],'danfe.pdf',{type:'application/pdf'}));form.set('emitente',s.meta.emitente);form.set('serie',s.meta.serie);form.set('numero',s.meta.numero);form.set('empenho',s.empenho);
+ const pdf=await stageFiscalPdf(db,req,form),repeat=await stageFiscalPdf(db,req,form);
+ assert.equal(repeat.storage.objectKey,pdf.storage.objectKey);
+ const first=await enqueueReviewedFiscal(db,{metadata:s.meta,pdf,empenho:s.empenho,origin:'gmail-pdf'},verify);
+ const second=await enqueueReviewedFiscal(db,{metadata:s.meta,pdf:repeat,empenho:s.empenho,origin:'foto-pdf'},verify);
+ assert.equal(first.id,second.id);assert.equal(first.state,'recebida');
+ const row=await read('fiscalQueue',first.id);
+ assert.equal(row.data.evidence.length,2);assert.equal(row.data.revision,2);
+ const result=await run({channel:'import',queueId:first.id,revision:2,empenho:s.empenho,empenhoRevision:1});
+ assert.equal(result.state,'confirmada');assert.equal(result.invoice.notaFiscalPdf.storage.objectKey,pdf.storage.objectKey);
+ await remove(scope,'fiscalQueue',first.id);
+ const downloaded=await download(s.key);assert.equal(downloaded.status,200);assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),s.bytes);
+ const replay=await enqueueReviewedFiscal(db,{metadata:s.meta,pdf,empenho:s.empenho,origin:'foto-pdf'},verify);
+ assert.equal(replay.state,'existente');assert.equal((await read('empenhos',s.empenho)).data.items[0].received,2);
 });
 console.log('FIRESTORE FISCAL: '+count+'/'+count+' cenários aprovados. Nenhum acesso externo.');
 hooks.deregister();
