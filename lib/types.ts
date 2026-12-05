@@ -132,6 +132,11 @@ export interface Invoice {
   supplier: string;
   supplierCnpj?: string; // CNPJ normalizado herdado do empenho
   recordKey?: string; // Chave interna do documento Firestore; id continua sendo o número exibido da NF
+  fiscalSeries?: string;
+  fiscalSeriesVerified?: boolean;
+  fiscalUg?: string;
+  fiscalFingerprint?: string;
+  fiscalChannel?: 'manual' | 'import';
   registeredAt?: string; // Data de cadastramento da nota fiscal
   termoEmissaoDate?: string; // Data de emissão do termo de recebimento
   comissaoDate?: string; // Data de envio para a comissão de recebimento
