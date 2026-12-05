@@ -8,7 +8,7 @@ export type ManualFiscalFields={emitente:string;serie:string;destinatario:string
 export async function confirmManualFiscal(user:User,workspace:string,emp:Empenho|undefined,number:string,date:string,quantities:Record<string,number>,fiscal:ManualFiscalFields|undefined,file:File|null|undefined):Promise<{state:string;invoice:Invoice;empenho?:Empenho}>{
   const id=fiscalIdentity({emitente:fiscal?.emitente,serie:fiscal?.serie,numero:number});
   if(!emp||!id||!fiscal?.reviewed||!file)throw Error('Informe CNPJ do emitente, série, destinatário e total; confira e anexe o DANFE em PDF.');
-  const metadata={...id,destinatario:fiscal.destinatario,data,total:fiscal.total.replace(',','.'),seriesVerified:true,reviewed:true,
+  const metadata={...id,destinatario:fiscal.destinatario,data:date,total:fiscal.total.replace(',','.'),seriesVerified:true,reviewed:true,
     itens:emp.items.filter(i=>(quantities[i.id]||0)>0).map(i=>({itemId:i.id,description:i.name,unit:i.unit,quantity:String(quantities[i.id]),price:String(i.unitPrice)}))};
   if(!metadata.itens.length)throw Error('Informe ao menos um item.');
   const runtime=requireWorkspaceDriveRuntime(workspace);

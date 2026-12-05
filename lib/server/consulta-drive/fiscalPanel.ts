@@ -1,4 +1,4 @@
-import type {PanelSource,Pending,Scope} from '../../../features/consulta-drive/painel/service';
+import type {PanelSource,Pending,Scope,Candidate} from '../../../features/consulta-drive/painel/service';
 import type {Empenho,InvoicePdfDocument} from '../../types';
 import {conciliar} from '../../consulta-drive/conciliacao';
 import {fiscalIdentity} from '../../danfeIdentity';
@@ -16,7 +16,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request):PanelSo
         gateData((await tx.getMany([gatePath]))[0]?.data,scope.ug);
         const queue=await tx.list('fiscalQueue'),empenhos=(await tx.list('empenhos')).map(d=>d.data as Empenho);
         return queue.filter(q=>q.data.ug===scope.ug).map(q=>{
-          const m=q.data.metadata||{},itens=(Array.isArray(m.itens)?m.itens:[]).map((i:any)=>({descricao:str(i.description),unidade:str(i.unit),quantidade:str(i.quantity),preco:str(i.price)}));
+          const m=q.data.metadata||{},itens:Pending['itens']=(Array.isArray(m.itens)?m.itens:[]).map((i:any)=>({descricao:str(i.description),unidade:str(i.unit),quantidade:str(i.quantity),preco:str(i.price)}));
           const result=conciliar({cnpj:str(m.emitente),linhas:itens.map(i=>({descricao:i.descricao,unidade:i.unidade,quantidade:i.quantidade,precoUnitario:i.preco}))},empenhos);
           const conflitos=[...(Array.isArray(m.warnings)?m.warnings:[]),...result.motivos];
           const confirmavel=q.data.state==='recebida'&&m.reviewed===true&&m.seriesVerified===true&&!!fiscalIdentity(m)&&result.resultado==='unico';
@@ -24,7 +24,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request):PanelSo
           return {chave:q.path.split('/').at(-1)!,numero:str(m.numero)||'Não identificado',serie:str(m.serie),emitente:str(m.emitente),emissao:str(m.data),total:str(m.total),
             origem:str(q.data.origin),digest:str(q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:confirmavel?result.resultado:'revisao',
             estado:q.data.state,revisao:q.data.revision,conflitos,danfe:!!q.data.pdf,xml:false,confirmavel,justificativa:q.data.reason,
-            candidatos:result.candidatos.flatMap(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
+            candidatos:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
               [{empenho:c.empenhoId,item:'Sem mapeamento',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])} as Pending;
         });
       });

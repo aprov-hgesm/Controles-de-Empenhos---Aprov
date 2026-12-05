@@ -77,7 +77,7 @@ await check('série distinta comprovada e preço/quantidade decimais',async()=>{
  assert.equal((await state(a)).emp.items[0].received,1.25);
  assert.equal((await state(a)).invoice.totalValue,3);
 });
-await check('divergência de pendência, destinatário e PDF público bloqueiam',async()=>{
+await check('divergência de pendência e destinatário bloqueiam',async()=>{
  const s=await scenario(scope,'107','CONFLICT');
  await seed(scope,'fiscalQueue',s.queueId,{ug:scope.ug,state:'recebida',revision:1,origin:'foto-pdf',metadata:{...s.meta,total:'11.00'},pdf:s.pdf});
  await assert.rejects(run(s.manual),e=>e.status===409);
