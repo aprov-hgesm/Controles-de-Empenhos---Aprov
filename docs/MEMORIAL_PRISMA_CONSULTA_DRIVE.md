@@ -126,7 +126,7 @@ EMPROVEX — Integração/
 - **Todos os dias às 22h, America/Sao_Paulo**, o servidor publica automaticamente um consolidado separado do backup normal, mais abrangente e adequado a consultas pelo ChatGPT. Deve funcionar com o navegador fechado. Não substituir, alterar nem depender do backup como fallback silencioso.
 - Cobrir, no mínimo, empenhos, fornecedores, itens, unidades, quantidades empenhadas/recebidas/saldos e valores, notas fiscais e tramitação, cronogramas e remessas, histórico de envios, alertas e registros operacionais necessários disponíveis no escopo autorizado. Não inventar fatos ausentes; distinguir saldo observado, NF emitida, recebimento confirmado, liquidação e pagamento. Referências de documentos autorizados devem permitir localizar os originais sem expor links públicos; não é necessário duplicar todos os PDFs no consolidado.
 - Preservar contrato de manifesto/corte, cobertura, versão, contagem e SHA-256 já definido por W01/W02. Publicação incompleta não substitui a última íntegra. Consultas pelo chat informam o corte dos dados; operações que dependem do saldo atual consultam e revalidam o Firestore no momento da execução. Gmail permite verificar mensagens e documentos posteriores ao corte sem confundir e-mail com registro oficial.
-- A vigilância pela Eleonor às 07h é uma etapa futura registrada no planejamento anterior, separada desta entrega; não ativar agora.
+- A vigilância diária pela Eleonor às 07h (America/Sao_Paulo) é uma etapa futura separada desta entrega, com **encaminhamento automático de NFs novas para pré-cadastro, sugestão de empenho e confirmação humana obrigatória**, conforme decisão expressa do proprietário na seção 10. Não ativar agora.
 
 ## 3. Entrada: ciclo obrigatório a cada dois minutos
 
@@ -200,3 +200,21 @@ Aceite mínimo, inicialmente com dados fictícios:
 ## 9. Regra de continuidade para novos chats e agentes
 
 Antes de qualquer desenvolvimento relacionado, ler este adendo e os memoriais individuais pertinentes, verificar HEAD e PRs atuais e trabalhar em branch isolada. Preservar o que já funciona, implementar somente o elo faltante, testar com evidência, registrar commits/CI e bloqueios reais no GitHub. Não depender de memória de conversa, não pedir novamente decisões já registradas, não declarar aceites não comprovados. Não ativar produção, Google institucional, agendamento, piloto ou vigilância sem autorização específica. Este registro é documental: não autoriza implantação, envio de mensagens ou operação financeira real.
+
+## 10. Vigilância diária das 07h — decisão expressa do proprietário
+
+**Decisão de 06/12/2026:** “encaminhar automaticamente para pré-cadastro, sugerir o empenho e aguardar minha confirmação”.
+
+A Eleonor deverá realizar diariamente, às 07h (America/Sao_Paulo), a consulta ao Gmail autorizado, cruzando os documentos fiscais encontrados com o último consolidado íntegro das 22h e, quando necessário, solicitando ao EMPROVEX a verificação do estado atual. O objetivo é localizar NFs ainda não cadastradas ou encaminhadas, sem restringir a busca apenas à data de emissão da nota ou perder documentos recebidos durante falhas de execução.
+
+Fluxo obrigatório:
+1. Identificar novas NFs recebidas por e-mail e preservar o PDF original; XML é opcional. Quando o documento exigir conversão de imagem, preservar conteúdo e procedência conforme a seção 4.1.
+2. Verificar duplicidades com os registros conhecidos, solicitações existentes e pendências. Um consolidado desatualizado não comprova ausência de cadastro; a proteção definitiva deve ser exercida pelo EMPROVEX durante o processamento e a confirmação.
+3. **Sem exigir autorização individual para encaminhar cada NF ao pré-cadastro**, depositar a solicitação estruturada e o PDF na pasta Entrada privada. O processador de dois minutos utiliza o fluxo fiscal existente para pré-cadastrar, extrair dados e sugerir empenho com base em fornecedor, itens, unidades, valores unitários e saldo atual.
+4. Manter em revisão documentos ambíguos, incompletos ou divergentes. A sugestão não autoriza escolher arbitrariamente um empenho, cadastrar a NF definitivamente ou baixar saldo.
+5. Aguardar a confirmação expressa do fundador no fluxo oficial do EMPROVEX. Somente essa confirmação pode efetivar o cadastro definitivo e a baixa na transação fiscal comum, preservando o PDF para visualizar, baixar e imprimir no registro da NF.
+6. Apresentar um resumo matinal rastreável ao proprietário, distinguindo NFs encaminhadas, duplicidades, documentos que exigem intervenção, falhas de consulta/encaminhamento e solicitações aguardando confirmação. Não comunicar cadastro definitivo quando houver apenas pré-cadastro. O resumo e o mecanismo de retomada sem duplicação são detalhes técnicos de implementação para dar visibilidade à rotina, não autorização de outras ações.
+
+Aceite adicional: testar com dados fictícios NF nova, nota já registrada, nota já em fila, mesmo documento por outro canal, divergências, documento recebido após o corte, falha/repetição da vigilância, indisponibilidade do Gmail ou consolidado e confirmação humana posterior. Comprovar ausência de baixa antes da confirmação, ausência de duplicidade em reexecuções e recuperação do PDF definitivo. Não alterar o backup nem o publicador das 22h.
+
+**Precedência e limite:** esta decisão substitui a hipótese anterior de vigilância exclusivamente em leitura no desenho funcional final, mas não revoga a exigência de homologação e autorização específica de implantação. O pré-cadastro automático é permitido na arquitetura aprovada; cadastro definitivo, baixa financeira e envios a terceiros não são automaticamente autorizados. Não ativar agendamento, conectar conta institucional ou criar uma automação paralela nesta atualização documental.
