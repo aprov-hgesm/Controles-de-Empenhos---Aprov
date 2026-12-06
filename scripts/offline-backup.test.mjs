@@ -112,7 +112,7 @@ test('OAuth code exchange stores only refresh grant; renewal does not use browse
  assert.equal(token,'renewed-access-token');assert.equal(count,1);
  await assert.rejects(renewGrant(cfg,bound,async()=>Response.json({error:'invalid_grant'},{status:400})),/NEEDS_RECONNECT/);
  await assert.rejects(exchangeCode({...cfg,oauthMode:'testing'},'fixture-code-123',exchange),/CONFIG_PENDING/);
- await assert.rejects(exchangeCode(cfg,'fixture-code-123',async()=>Response.json({access_token:'fixture-access-token',refresh_token:'fixture-refresh-token',scope:'https://www.googleapis.com/auth/drive'})),/CONSENT_INCOMPLETE/);
+ await assert.rejects(exchangeCode(cfg,'fixture-code-123',async()=>Response.json({access_token:'fixture-access-token',refresh_token:'fixture-refresh-token',scope:'https://www.googleapis.com/auth/drive'})),/OAUTH_SCOPE_MISMATCH/);
 });
 test('grant uses only fixed Secret Manager resource and exact numeric version',async()=>{
  let data,urls=[];const secrets=secretStore({project:'demo-fixture',request:async(url,init)=>{urls.push(url);if(init.method==='POST'){data=JSON.parse(init.body).payload.data;return Response.json({name:'projects/123/secrets/emprovex-backup-offline-grant/versions/1'});}return Response.json({payload:{data}});}});
@@ -124,4 +124,18 @@ test('browser and scheduler authentication remain distinct and manual collection
  assert.match(route,/jwtVerify\(bearer.slice\(7\),jwks/);assert.match(route,/claims.sub!==cfg.schedulerSubject/);assert.match(route,/verifyFounderSession/);assert.match(route,/!old.value.pilotVerified\|\|!await schedulerEnabled/);
  const manual=readFileSync(new URL('../lib/workspaceBackup.ts',import.meta.url),'utf8');assert.match(manual,/assembleBackupPayload/);
  for(const name of [...COLLECTIONS,...SETTINGS])assert.ok(manual.includes("'"+name+"'"));
+});
+
+test('OAuth diagnostic codes distinguish missing grant, wrong client, and redirect mismatch without upstream error text',async()=>{
+ const code='fixture-code-123';
+ await assert.rejects(exchangeCode(cfg,code,async()=>Response.json({access_token:'fixture-access-token',scope:DRIVE_SCOPE})),/OAUTH_REFRESH_MISSING/);
+ for(const [error,expected] of [['invalid_client','OAUTH_CLIENT_REJECTED'],['unauthorized_client','OAUTH_CLIENT_REJECTED'],['redirect_uri_mismatch','OAUTH_REDIRECT_MISMATCH'],['invalid_grant','NEEDS_RECONNECT'],['other_error','OAUTH_UNAVAILABLE']]){
+  await assert.rejects(exchangeCode(cfg,code,async()=>Response.json({error,error_description:'fixture-sensitive-upstream-detail'},{status:400})),e=>e.message===expected);
+ }
+});
+test('authorization diagnostics use fixed stages and allowlisted codes, never raw error or request',()=>{
+ const route=readFileSync(new URL('../app/api/admin/backup-offline/route.ts',import.meta.url),'utf8');
+ for(const stage of ['founder-live-check','config-and-state','oauth-exchange','oauth-renewal','workspace-scope','drive-folders','secret-write','state-write'])assert.ok(route.includes("stage='"+stage+"'"));
+ assert.match(route,/safeCodes\.has\(e\.message\)\?e\.message:'UNCLASSIFIED'/);
+ assert.match(route,/console\.warn\(JSON\.stringify\(\{event:'emprovex-offline-authorization-failed',stage,code\}\)\)/);
 });
