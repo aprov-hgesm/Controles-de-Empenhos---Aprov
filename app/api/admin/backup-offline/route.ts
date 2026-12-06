@@ -82,12 +82,13 @@ async function state(c:Cloud){
  check(v.uid===c.uid&&typeof v.authorized==='boolean'&&typeof v.pilotVerified==='boolean'&&typeof v.scheduleRequested==='boolean','CONFIG_PENDING');
  return {doc:d,value:v};
 }
-async function schedulerEnabled(c:Cloud){
+async function schedulerState(c:Cloud){
  const r=await c.request('https://cloudscheduler.googleapis.com/v1/projects/'+firebase.projectId+'/locations/southamerica-east1/jobs/emprovex-backup-22h',{method:'GET'});
- if(!r.ok)return false;
+ if(!r.ok)return null;
  const j=await r.json();
- return j.state==='ENABLED'&&j.schedule==='0 22 * * *'&&j.timeZone==='America/Sao_Paulo'&&j.httpTarget?.uri===endpoint&&j.httpTarget?.oidcToken?.serviceAccountEmail===expectedScheduler&&j.httpTarget?.oidcToken?.audience===endpoint;
+ return ['ENABLED','PAUSED'].includes(j.state)&&j.schedule==='0 22 * * *'&&j.timeZone==='America/Sao_Paulo'&&j.httpTarget?.uri===endpoint&&j.httpTarget?.httpMethod==='POST'&&j.httpTarget?.oidcToken?.serviceAccountEmail===expectedScheduler&&j.httpTarget?.oidcToken?.audience===endpoint?j.state:null;
 }
+async function schedulerEnabled(c:Cloud){return await schedulerState(c)==='ENABLED';}
 async function status(c:Cloud){
  const cfg=await config(c),s=await state(c);
  let authorized=false,needsReconnect=false;
@@ -119,6 +120,8 @@ async function scheduler(request:Request){
  const pilot=!s.value.pilotVerified;
  // A pilot is an independently invoked Scheduler job, not a browser-triggered request.
  if(!pilot&&(!s.value.scheduleRequested||!scheduledWindow()))return reply({state:'disabled'});
+ const jobState=await schedulerState(c);
+ if(!jobState||!pilot&&jobState!=='ENABLED')return reply({state:'configuration-pending'},503);
  try{
   const token=await renewGrant(cfg,await c.secrets.read(s.value.version));
   const target=await scope(c),day=localDay();
