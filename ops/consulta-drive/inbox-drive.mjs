@@ -1,0 +1,125 @@
+// Drive REST transport. Authenticated request is injected by the existing consent client.
+// No token, credentials, scheduler or real account is configured by this module.
+import {createHash,randomUUID} from 'node:crypto';
+const files='https://www.googleapis.com/drive/v3/files';
+const upload='https://www.googleapis.com/upload/drive/v3/files';
+const folderMime='application/vnd.google-apps.folder';
+const fields='id,name,mimeType,parents,trashed,ownedByMe,permissions(type,role),appProperties,size';
+const idPattern=/^[A-Za-z0-9_-]{1,200}$/;
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const check=(ok,message)=>{if(!ok)throw Error(message);};
+const privateOwned=m=>m?.ownedByMe===true&&m.trashed===false&&m.permissions?.length===1&&m.permissions[0].type==='user'&&m.permissions[0].role==='owner';
+const child=(m,id)=>privateOwned(m)&&m.parents?.length===1&&m.parents[0]===id;
+const jsonHeaders={'Content-Type':'application/json'};
+export function createDriveInbox(request,config){
+  const folders=config.folders,binding=config.binding;
+  check(typeof binding==='string'&&binding.length>0&&['Entrada','Pendentes','Concluídas'].every(n=>idPattern.test(folders?.[n]))&&new Set(Object.values(folders)).size===3,'Diretórios de integração inválidos');
+  const api=(id,query='')=>files+'/'+encodeURIComponent(id)+(query?'?'+query:'');
+  async function meta(id){
+    check(idPattern.test(id),'ID inválido');
+    const r=await request(api(id,'fields='+encodeURIComponent(fields)));
+    check(r.ok,'Metadados indisponíveis');return r.json();
+  }
+  async function folder(name){
+    const m=await meta(folders[name]);
+    check(privateOwned(m)&&m.id===folders[name]&&m.name===name&&m.mimeType===folderMime&&m.appProperties?.prismaBinding===binding,'Pasta privada não autorizada');
+    return m.id;
+  }
+  async function children(parent){
+    const rows=[];let pageToken;
+    do{
+      const q=new URLSearchParams({q:"'"+parent+"' in parents and trashed = false",fields:'nextPageToken,files('+fields+')',pageSize:'100',orderBy:'createdTime'});
+      if(pageToken)q.set('pageToken',pageToken);
+      const r=await request(files+'?'+q);check(r.ok,'Listagem indisponível');
+      const data=await r.json();check(Array.isArray(data.files),'Listagem inválida');
+      for(const m of data.files){check(child(m,parent)&&idPattern.test(m.id),'Arquivo fora da pasta privada');rows.push(m);}
+      pageToken=data.nextPageToken;
+      check(rows.length<=1000,'Limite de itens da pasta excedido');
+    }while(pageToken);
+    return rows;
+  }
+  async function packageMeta(id){
+    const m=await meta(id);
+    check(m.mimeType===folderMime&&privateOwned(m)&&m.parents?.length===1&&Object.values(folders).includes(m.parents[0]),'Pacote fora do diretório autorizado');
+    const name=Object.keys(folders).find(n=>folders[n]===m.parents[0]);await folder(name);
+    return m;
+  }
+  async function bytes(m,max){
+    check(Number(m.size)>0&&Number(m.size)<=max,'Tamanho inválido');
+    const r=await request(api(m.id,'alt=media'));check(r.ok&&r.body,'Arquivo indisponível');
+    let size=0;const chunks=[];
+    for await(const chunk of r.body){size+=chunk.length;check(size<=max,'Arquivo acima do limite');chunks.push(chunk);}
+    check(size===Number(m.size),'Arquivo alterado durante leitura');return Buffer.concat(chunks);
+  }
+  async function output(parent,name,mime,content,role,replace=false){
+    const digest=hash(content);
+    const matches=(await children(parent)).filter(x=>x.name===name);
+    check(matches.length<=1,'Nome de resultado duplicado');
+    const old=matches[0];
+    if(old){
+      check(old.mimeType===mime&&old.appProperties?.integrationRole===role&&old.appProperties?.integrationPackage===parent,'Arquivo de resultado não pertence ao executor');
+      if(old.appProperties.integrationDigest===digest&&Buffer.from(await bytes(old,Math.max(content.length,1))).equals(content))return old.id;
+      check(replace,'Resultado documental divergente');
+    }
+    let id=old?.id;
+    if(!id){
+      const reserved=await request(files+'/generateIds?count=1&space=drive');check(reserved.ok,'Reserva de ID falhou');
+      id=(await reserved.json()).ids?.[0];check(idPattern.test(id),'ID de resultado inválido');
+    }
+    const props={integrationRole:role,integrationPackage:parent,integrationDigest:digest};
+    const metadata=old?{appProperties:props}:{id,name,parents:[parent],mimeType:mime,appProperties:props};
+    const boundary='emprovex-'+randomUUID();
+    const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: '+mime+'\r\n\r\n'),content,Buffer.from('\r\n--'+boundary+'--\r\n')]);
+    const res=await request(upload+(old?'/'+encodeURIComponent(id):'')+'?uploadType=multipart',{method:old?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+    check(res.ok,'Resultado não gravado');
+    const stored=await meta(id);check(child(stored,parent)&&stored.name===name&&stored.mimeType===mime&&stored.appProperties?.integrationDigest===digest&&Buffer.from(await bytes(stored,content.length)).equals(content),'Releitura do resultado divergente');
+    return id;
+  }
+  return {
+    async list(name){
+      const parent=await folder(name);
+      // Only a package containing solicitacao.json is eligible. Incomplete uploads stay untouched.
+      const rows=await children(parent);
+      return rows.filter(m=>m.mimeType===folderMime).map(m=>m.id);
+    },
+    async read(id){
+      await packageMeta(id);
+      const matches=(await children(id)).filter(x=>x.name==='solicitacao.json');
+      if(matches.length>1)return null;
+      check(matches.length===1,'Pacote ainda sem solicitacao.json');
+      if(matches[0].mimeType!=='application/json')return null;
+      const raw=await bytes(matches[0],64000);
+      try{return JSON.parse(raw.toString('utf8'));}catch{return null;}
+    },
+    async readPdf(id,fileId){
+      await packageMeta(id);const m=await meta(fileId);
+      check(child(m,id)&&m.mimeType==='application/pdf'&&typeof m.name==='string'&&m.name.length<=180,'PDF fora do pacote privado');
+      return {bytes:await bytes(m,500000),name:m.name};
+    },
+    async writeResult(id,result){
+      await packageMeta(id);
+      const attachments=[];
+      for(const [index,a] of (result.anexos||[]).entries()){
+        check(typeof a.nome==='string'&&a.nome.endsWith('.pdf')&&typeof a.base64==='string'&&a.base64.length<=700000,'Anexo de resultado inválido');
+        const content=Buffer.from(a.base64,'base64');check(content.length<=500000&&hash(content)===a.sha256,'Hash de resultado divergente');
+        // Stable name includes digest: replay cannot silently replace previously generated bytes.
+        const name='resultado-'+(index+1)+'-'+a.sha256.slice(0,16)+'.pdf';
+        const fileId=await output(id,name,'application/pdf',content,'pdf');
+        attachments.push({nome:a.nome,arquivo:name,fileId,sha256:a.sha256});
+      }
+      const {anexos,...plain}=result;
+      const json=Buffer.from(JSON.stringify({...plain,anexos:attachments},null,2));
+      check(json.length<=500000,'Resultado acima do limite');
+      await output(id,'resultado.json','application/json',json,'receipt',true);
+    },
+    async move(id,from,to){
+      const [source,target]=await Promise.all([folder(from),folder(to)]),m=await packageMeta(id);
+      if(m.parents[0]===target)return;
+      check(m.parents[0]===source,'Pacote não pertence à origem');
+      const q=new URLSearchParams({addParents:target,removeParents:source,fields});
+      const r=await request(api(id,q.toString()),{method:'PATCH',headers:jsonHeaders,body:'{}'});
+      check(r.ok,'Movimentação indisponível');
+      const moved=await meta(id);check(child(moved,target),'Movimentação não confirmada');
+    }
+  };
+}
