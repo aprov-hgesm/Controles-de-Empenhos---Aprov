@@ -32,7 +32,7 @@ test('real React components: desktop/mobile panel, click outside, keyboard, navi
   const bundle=await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {WorkspaceDriveControl} from './components/layout/WorkspaceDriveControl';
     createRoot(document.getElementById('root')).render(<main><header style={{display:'flex',justifyContent:'flex-end',overflow:'hidden',height:64,padding:12,background:'#071225'}}>
       <WorkspaceDriveControl user={{uid:'fixture'}} workspaceContext={{workspaceId:'fixture',email:'fixture@example.test'}}/>
-      </header><button id="outside" style={{margin:30}}>Outra área</button></main>);`,resolveDir:root,loader:'tsx'},
+      </header><button id="outside" style={{position:"fixed",top:12,left:12,color:"white",zIndex:1}}>Outra área</button></main>);`,resolveDir:root,loader:'tsx'},
     plugins:[{name:'fixture-only',setup(b){b.onResolve({filter:/.*/},args=>Object.hasOwn(stub,args.path)?{path:args.path,namespace:'fixture'}:undefined);
       b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:stub[args.path],loader:'js',resolveDir:root}));}}],
     bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
