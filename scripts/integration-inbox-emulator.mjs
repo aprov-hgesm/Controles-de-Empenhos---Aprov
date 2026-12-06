@@ -148,4 +148,12 @@ await check('concurrent cycles create one fiscal queue and one result',async()=>
  const r=result('race-pkg');assert.ok(r.queueId);assert.equal((await readDoc('fiscalQueue',r.queueId)).revision,1);
  assert.equal([...store.values()].filter(x=>x.metadata.parents[0]==='race-pkg'&&x.metadata.name==='resultado.json').length,1);
 });
+await check('failed result write recovers on next cycle without duplicating intake',async()=>{
+ const s=await scenario(scope,'980007','INBOXWRITE',{queue:false,staging:false});
+ pack('write-pkg',job('write','pre-cadastrar-nf',{fileId:'write-pdf',sha256:sha(s.bytes)}),{id:'write-pdf',bytes:s.bytes});
+ failWrite=true;await run();assert.equal(parent('write-pkg'),folders.Entrada);
+ await run();assert.equal(parent('write-pkg'),folders.Pendentes);
+ const row=await readDoc('fiscalQueue',result('write-pkg').queueId);assert.equal(row.revision,1);
+ assert.equal((await readDoc('empenhos',s.empenho)).items[0].received,0);
+});
 console.log('INBOX: '+count+'/'+count+' scenarios passed; no real Drive, Gmail or production.');
