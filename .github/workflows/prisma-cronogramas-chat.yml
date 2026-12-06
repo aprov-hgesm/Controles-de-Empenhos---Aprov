@@ -9,6 +9,19 @@ concurrency:
   group: prisma-cronogramas-chat-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  consent-pilot:
+    if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Targeted offline consent and publication-only pilot (no external services)
+        run: node --experimental-transform-types --test ops/consulta-drive/consent-server.test.mjs
   build:
     if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
     runs-on: ubuntu-24.04
