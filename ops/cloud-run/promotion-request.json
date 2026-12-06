@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g809879149ec2-57",
-  "sourceSha": "809879149ec2abbdaefc78742ae8abf3e90482d5",
-  "reason": "Autorização expressa do proprietário para publicar Controle de Crédito R2 (PR #567). Stage 45634838333 SUCCESS, revisão Ready com 0% tráfego, digest sha256:ca1c43fb96240bda8e86d7d8d090ffb1f94bb6fc8c638303a3ede7ae34235bf4; cache no-store, 15 assets e seis marcadores de interface verificados. Application CI 45634838327 e Core Protection 45634838489 SUCCESS. Promover exclusivamente esta revisão pelo pipeline oficial com rollback automático. Sem alteração de IAM, regras Firestore, billing ou credenciais. Homologação operacional autenticada em produção permanece pendente."
+  "revision": "emprovex-cloudrun-candidate-g4dafb97cb52a-60",
+  "sourceSha": "4dafb97cb52a914a62874fce29d7aaae83ac92d0",
+  "reason": "Autorização expressa de publicação em produção do piloto manual Danúzio 2 PR #576. Stage 47703780229 SUCCESS, revisão Ready com 0% de tráfego, digest sha256:431a7994ebf49bbcd112e91556fa193d5c31dac3c03fa7673d701f44cdff7919. Application CI 47703780228 e Core Protection 47703780266 SUCCESS. Promover somente esta revisão pelo pipeline oficial com rollback automático. Configuração restrita à conta fundadora, sem Rules, IAM, agendamento 22h ou PR #575. Aceite autenticado real pendente."
 }
