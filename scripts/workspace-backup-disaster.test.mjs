@@ -353,7 +353,7 @@ test('offline REST reader shares the real Firestore lease, preserves timestamp a
  await ownerSet('workspaces/'+workspaceId+'/settings/termoRecebimentoCounter',{currentNumber:9});
  const requests=[];
  const store=createStore({root:FIRESTORE_BASE,documentPrefix:prefix,workspace:workspaceId,ug:'160416',email:identity.email,uid:identity.uid,
-  request:(url,init)=>{requests.push({url,method:init.method});return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer owner'}});}});
+  request:async(url,init)=>{requests.push({url,method:init.method});const res=await fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer owner'}});if(!res.ok&&url.includes('/empenhos?'))console.error('Fixture list response',res.status,await res.clone().text());return res;}});
  await store.authorize();
  const docs=await store.readCollection('empenhos');
  assert.equal(docs.length,1);assert.equal(docs[0].data.value,17.25);
