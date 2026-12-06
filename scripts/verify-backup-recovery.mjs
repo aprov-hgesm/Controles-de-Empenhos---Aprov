@@ -34,7 +34,7 @@ assert(
 assert(backup.includes("WORKSPACE_BACKUP_SCHEMA_VERSION = 1"), 'Schema de backup precisa permanecer versionado.');
 assert(backup.includes('WORKSPACE_BACKUP_RETENTION_COUNT = 30'), 'Retenção inicial precisa permanecer em 30 backups.');
 assert(backup.includes('WORKSPACE_BACKUP_AUTO_INTERVAL_MS = 24 * 60 * 60 * 1000'), 'Backup automático precisa ser diário.');
-assert(backup.includes("pdfBytesIncluded: false"), 'O contrato precisa declarar que bytes de PDF não entram no backup.');
+assert(backup.includes("pdfBytesIncluded: false") && read("lib/workspaceBackupCore.mjs").includes("pdfBytesIncluded:false"), 'O contrato precisa declarar que bytes de PDF não entram no backup.');
 assert(backup.includes("restoreWorkspaceBackupMissingOnly"), 'Restauração missing-only é obrigatória na v1.');
 assert(backup.includes("revision: 1"), 'Empenhos restaurados precisam reiniciar metadado técnico de concorrência.');
 assert(backup.includes("buildNsLockDocument"), 'Restauração de NF com NS precisa reconstruir lock canônico.');
