@@ -17,7 +17,7 @@ import {
   type WorkspaceRestoreResult,
 } from '../lib/workspaceBackup';
 import type { WorkspaceBackupDriveFile } from '../lib/workspaceBackupDrive';
-import { getFounderBackupCopyDestination, isFounderBackupCopyScope } from '../lib/workspaceBackupCopy';
+import { getFounderBackupCopyDestination, isFounderBackupCopyScope, isCopyRequested, readFounderCopyState } from '../lib/workspaceBackupCopy';
 import type { WorkspaceGoogleDriveSession } from '../lib/googleDriveWorkspace';
 import type { WorkspaceDriveSettings } from '../lib/workspaceDriveSettings';
 import {
@@ -48,6 +48,11 @@ export function useWorkspaceBackup({
   const [copying, setCopying] = useState(false);
   const manualBusyRef = useRef(false);
   const [copyResult, setCopyResult] = useState<{fileId:string; ok:boolean; message:string; retryable:boolean} | null>(null);
+  const [copyChecks,setCopyChecks]=useState<Record<string,'verified'|'pending'|'unavailable'>>({});
+  const [checkingCopy,setCheckingCopy]=useState<string|null>(null);
+  const checkGeneration=useRef(0);
+  const scopeKey=user?.uid+'|'+(session?.connectedAt||'')+'|'+(settings?.workspaceId||'');
+  useEffect(()=>{checkGeneration.current++;setCopyChecks({});setCopyResult(null);setCheckingCopy(null);},[scopeKey]);
   const canCopy = isFounderBackupCopyScope(user, workspaceContext, session, settings);
 
   useEffect(() => {
@@ -100,7 +105,7 @@ export function useWorkspaceBackup({
     }
 
     if (trigger === 'manual' && manualBusyRef.current) throw new Error('Já existe um backup ou cópia em andamento.');
-    if (trigger === 'manual') manualBusyRef.current = true;
+    if (trigger === 'manual') {manualBusyRef.current = true;checkGeneration.current++;setCheckingCopy(null);}
     setBackingUp(true);
     if (trigger === 'manual') setError(null);
     try {
@@ -123,8 +128,10 @@ export function useWorkspaceBackup({
       if (trigger === 'manual' && consultCopyRequested) {
         try {
           await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId:result.file.id});
+          setCopyChecks(prev=>({...prev,[result.file.id]:'verified'}));
           setCopyResult({fileId:result.file.id, ok:true, retryable:true, message:'Backup salvo. Cópia em Consolidado de Dados verificada por SHA-256.'});
         } catch {
+          setCopyChecks(prev=>({...prev,[result.file.id]:'pending'}));
           setCopyResult({fileId:result.file.id, ok:false, retryable:true, message:'Backup salvo. A cópia não foi confirmada; repita somente a cópia.'});
         }
       }
@@ -142,15 +149,28 @@ export function useWorkspaceBackup({
     }
   }, [canCopy, refreshHistory, session, settings, user, workspaceContext]);
 
+  const checkCopy = useCallback(async (file:WorkspaceBackupDriveFile) => {
+    if(!user||!session||!settings||!canCopy||!isCopyRequested(file)||manualBusyRef.current)return;
+    const generation=++checkGeneration.current;
+    setCheckingCopy(file.id);
+    try {
+      const result=await readFounderCopyState(user,workspaceContext,session,settings,file);
+      if(generation===checkGeneration.current)setCopyChecks(prev=>({...prev,[file.id]:result}));
+    }finally{if(generation===checkGeneration.current)setCheckingCopy(null);}
+  },[user,session,settings,canCopy,workspaceContext]);
+
   const retryCopy = useCallback(async (fileId: string) => {
     if (!user || !session || !settings || !isOperationalSectorContext(workspaceContext) || !canCopy) return;
     if (manualBusyRef.current) return;
     manualBusyRef.current = true;
+    checkGeneration.current++;setCheckingCopy(null);
     setCopying(true);
     try {
       await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId});
+      setCopyChecks(prev=>({...prev,[fileId]:'verified'}));
       setCopyResult({fileId, ok:true, retryable:true, message:'Cópia em Consolidado de Dados verificada por SHA-256.'});
     } catch {
+      setCopyChecks(prev=>({...prev,[fileId]:'pending'}));
       setCopyResult({fileId, ok:false, retryable:true, message:'A cópia não foi confirmada. Nenhum backup foi gerado ou alterado nesta tentativa.'});
     } finally { manualBusyRef.current = false; setCopying(false); }
   }, [canCopy, session, settings, user, workspaceContext]);
@@ -229,6 +249,9 @@ export function useWorkspaceBackup({
     canCopy,
     copyResult: canCopy ? copyResult : null,
     retryCopy,
+    copyChecks,
+    checkingCopy,
+    checkCopy,
     restoring,
     error,
     refreshHistory,

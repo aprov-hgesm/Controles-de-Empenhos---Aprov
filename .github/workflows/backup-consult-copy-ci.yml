@@ -16,6 +16,8 @@ on:
       - 'lib/workspaceBackup*'
       - 'hooks/useWorkspaceBackup.ts'
       - 'components/layout/WorkspaceBackupSection.tsx'
+      - 'components/layout/WorkspaceDriveControl.tsx'
+      - 'scripts/drive-panel-ux.test.mjs'
       - 'app/api/admin/backup-consult-copy/**'
       - 'scripts/backup-consult-copy.test.mjs'
       - '.github/workflows/backup-consult-copy-ci.yml'
@@ -57,7 +59,8 @@ jobs:
           node-version: '24.22.1'
           cache: npm
       - run: npm ci
-      - run: node --test scripts/backup-copy-runtime.test.mjs
+      - run: node --test scripts/backup-copy-runtime.test.mjs scripts/drive-panel-ux.test.mjs
+      - run: npm run verify:workspace-drive
       - run: npm run typecheck
       - run: npm run test:controle-credito
       - run: npm run build

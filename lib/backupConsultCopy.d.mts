@@ -10,3 +10,5 @@ export function copyValidatedBackup(input: {
 }): Promise<{sourceId:string;copyId:string;sha256:string;size:number}>;
 
 export function privateDestination(request:DriveRequest,folderId:string):Promise<void>;
+
+export function inspectBackupCopy(input:{request:DriveRequest;sourceId:string;folderId:string;backupsFolderId:string;workspaceId:string}):Promise<'verified'|'pending'>;

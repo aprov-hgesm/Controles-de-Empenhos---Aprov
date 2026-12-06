@@ -4,7 +4,7 @@ import {
   assertWorkspaceGoogleDriveSessionActive,
   type WorkspaceGoogleDriveSession,
 } from './googleDriveWorkspace';
-import { copyValidatedBackup, type ClaimCopyReservation } from './backupConsultCopy.mjs';
+import { copyValidatedBackup, inspectBackupCopy, type ClaimCopyReservation } from './backupConsultCopy.mjs';
 import { normalizePlatformEmail } from './platformIdentity';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -317,4 +317,13 @@ export async function copyWorkspaceBackupBinary(session: WorkspaceGoogleDriveSes
   if (!backups) throw new Error('Pasta original de Backups não localizada.');
   return copyValidatedBackup({ request, sourceId, folderId,
     backupsFolderId:backups.id, workspaceId:session.workspaceId, validateOriginal, claimReservation });
+}
+
+export async function inspectWorkspaceBackupCopy(session:WorkspaceGoogleDriveSession, sourceId:string,folderId:string,rootFolderId:string) {
+  const request=consultCopyRequest(session);
+  const about=await (await request('about?fields=user(emailAddress)')).json();
+  if(typeof about.user?.emailAddress!=='string'||normalizePlatformEmail(about.user.emailAddress)!==normalizePlatformEmail(session.email))throw Error('Conta Drive incorreta.');
+  const backups=await findFolder(session,'backups',rootFolderId);
+  if(!backups)throw Error('Pasta original não localizada.');
+  return inspectBackupCopy({request,sourceId,folderId,backupsFolderId:backups.id,workspaceId:session.workspaceId});
 }

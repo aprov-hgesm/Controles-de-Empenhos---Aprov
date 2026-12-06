@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
-import { copyValidatedBackup, reserveBackupCopyId, COPY_ID_PROPERTY, COPY_REQUEST_PROPERTY } from '../lib/backupConsultCopy.mjs';
+import { copyValidatedBackup, inspectBackupCopy, reserveBackupCopyId, COPY_ID_PROPERTY, COPY_REQUEST_PROPERTY } from '../lib/backupConsultCopy.mjs';
 
 const sourceId='source_001', copyId='copy_00001', folderId='folder_consult', backupsFolderId='folder_backup', workspaceId='fixture';
 const bytes=gzipSync(JSON.stringify({payload:{format:'emprovex-workspace-backup',schemaVersion:1,fixture:true}}));
@@ -175,4 +175,34 @@ test('linked legacy file is reconciled without creating a second copy',async()=>
   await copyValidatedBackup(input(m));
   assert.equal(result.copyId,copyId);
   assert.equal(m.calls.filter(c=>c.method==='POST').length,1);
+});
+
+test('passive display recognizes a verified copy by Drive checksums without downloading or writing',async()=>{
+  const m=mock();
+  const result=await copyValidatedBackup(input(m));
+  for(const key of [sourceId,result.copyId]){
+    const file=m.files.get(key);
+    file.size=String(bytes.length);
+    file.sha256Checksum=result.sha256;
+  }
+  m.calls.length=0;
+  assert.equal(await inspectBackupCopy(input(m)),'verified');
+  assert.ok(m.calls.every(c=>c.method==='GET'&&!c.path.includes('alt=media')&&!c.path.includes('generateIds')));
+  m.files.get(result.copyId).sha256Checksum='0'.repeat(64);
+  await assert.rejects(inspectBackupCopy(input(m)),/Integridade/);
+  assert.ok(m.calls.every(c=>c.method==='GET'&&!c.path.includes('alt=media')));
+});
+test('passive display shows missing and pending copies without trying to create them',async()=>{
+  const m=mock({loseResponse:true});
+  assert.equal(await inspectBackupCopy(input(m)),'pending');
+  assert.ok(m.calls.every(c=>c.method==='GET'));
+  await assert.rejects(copyValidatedBackup(input(m)),/lost response/);
+  m.calls.length=0;
+  assert.equal(await inspectBackupCopy(input(m)),'pending');
+  assert.ok(m.calls.every(c=>c.method==='GET'));
+});
+test('passive status fails closed on public folder or wrong workspace',async()=>{
+  await assert.rejects(inspectBackupCopy(input(mock({publicFolder:true}))),/privado/);
+  const m=mock();m.original.appProperties.emprovexWorkspaceId='other';
+  await assert.rejects(inspectBackupCopy(input(m)),/autorizado/);
 });
