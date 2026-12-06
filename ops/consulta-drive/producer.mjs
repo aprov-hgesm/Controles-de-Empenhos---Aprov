@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {createProjectionProducer} from './projection-adapter.mjs';
 import {getCloudRunAccessToken,isCloudRunRuntime} from '../../lib/server/cloudRunServiceIdentity.mjs';
 import {checked} from './drive.mjs';
-const config=JSON.parse(readFileSync(new URL('../../firebase-applet-config.json',import.meta.url),'utf8'));
+const readConfig=()=>JSON.parse(readFileSync(new URL('../../firebase-applet-config.json',import.meta.url),'utf8'));
 const allowed=['empenhos','invoices','cronogramas','alerts','auditEvents'];
 const segment=/^[A-Za-z0-9_.%~-]{1,240}$/;
 function field(v){
@@ -22,7 +22,8 @@ function field(v){
 function decode(fields){return Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,field(v)]));}
 // Only GET requests to configured Firestore, scoped to the independently configured founder/UG.
 // The test seam replaces transport, not the authorization/collection boundaries.
-export function createRuntimeProducer({env=process.env,fetcher=fetch,tokenProvider=getCloudRunAccessToken,project=config.projectId,database=config.firestoreDatabaseId,now}={}){
+export function createRuntimeProducer({env=process.env,fetcher=fetch,tokenProvider=getCloudRunAccessToken,project,database,now,expectedEmail}={}){
+ if(!project||!database){const config=readConfig();project=project||config.projectId;database=database||config.firestoreDatabaseId;}
  const workspace=env.PRISMA_WORKSPACE,ug=env.PRISMA_UG,founder=env.PRISMA_FUNDADOR_UID;
  const configured=env.PRISMA_DRIVE_HOMOLOG==='1'&&typeof founder==='string'&&!!founder&&workspace==='hgesm-aprov'&&ug==='160416'&&isCloudRunRuntime(env);
  const base='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(project)+'/databases/'+encodeURIComponent(database)+'/documents';
@@ -37,7 +38,7 @@ export function createRuntimeProducer({env=process.env,fetcher=fetch,tokenProvid
   if(!configured)return null;
   const doc=await get(root);
   const row=decode(doc.fields||{});
-  if(doc.name!=='projects/'+project+'/databases/'+database+'/documents/'+root||row.ug!==ug||row.status!=='active')return null;
+  if(doc.name!=='projects/'+project+'/databases/'+database+'/documents/'+root||row.ug!==ug||row.status!=='active'||(expectedEmail&&row.authorizedEmail!==expectedEmail))return null;
   return {enabled:true,founder,workspace,ug};
  }
  const db={collection(path){
@@ -55,6 +56,7 @@ export function createRuntimeProducer({env=process.env,fetcher=fetch,tokenProvid
      checked(segment.test(id)&&id!=='.'&&id!=='..'&&!seen.has(id),'FONTE_DIVERGENTE');
      seen.add(id);
      const data=decode(doc.fields||{});
+     checked((data.workspaceId===undefined||data.workspaceId===workspace)&&(data.ug===undefined||data.ug===ug)&&(data.fiscalUg===undefined||data.fiscalUg===ug),'FONTE_DIVERGENTE');
      docs.push({id,ref:{path:path+'/'+id},data:()=>data});
      checked(docs.length<=50000,'VOLUME_ACIMA_DO_LIMITE');
     }

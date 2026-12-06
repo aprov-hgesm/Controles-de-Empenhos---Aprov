@@ -1,6 +1,7 @@
 'use client';
 
 import { lazy, Suspense, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
@@ -107,12 +108,12 @@ export function WorkspaceDriveControl({
         <ChevronDown className={`emprovex-header-control__chevron h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
           id="emprovex-drive-panel"
           role="dialog"
           aria-label="Google Drive do setor"
-          className="absolute right-0 top-[calc(100%+0.75rem)] w-[min(94vw,430px)] max-h-[78vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl p-4 z-50"
+          className="fixed right-3 top-[4.75rem] sm:right-6 w-[min(94vw,430px)] max-h-[78vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl p-4 z-[100]"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
@@ -242,7 +243,7 @@ export function WorkspaceDriveControl({
               O token do Google Drive não é persistido. Quando a autorização temporária expirar, somente a sessão do Drive será descartada e a opção Reconectar Drive ficará disponível, sem encerrar a sessão do EMPROVEX.
             </p>
           </div>
-        </div>
+        </div>, document.body
       )}
     </div>
   );
