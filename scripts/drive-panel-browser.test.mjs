@@ -11,6 +11,7 @@ test('real React components: desktop/mobile panel, click outside, keyboard, navi
   const root=process.cwd(), resultDir=resolve(root,'test-results/drive-panel');
   await mkdir(resultDir,{recursive:true});
   const stub={
+    './OfflineBackupPanel':`export const OfflineBackupPanel=()=>null;`,
     'next/navigation':`import {useSyncExternalStore} from 'react';
       export const usePathname=()=>useSyncExternalStore(cb=>{window.addEventListener('fixture-route',cb);return()=>window.removeEventListener('fixture-route',cb)},()=>location.hash,()=> '');
     `,
