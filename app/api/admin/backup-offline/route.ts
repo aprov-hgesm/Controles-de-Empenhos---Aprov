@@ -146,24 +146,35 @@ async function scheduler(request:Request){
  }
 }
 export async function POST(request:Request){
+ let stage:string|null=null;
  try{
   // Different auth modes are never allowed to fall back to one another.
   if(!request.headers.get('origin')){
    return await scheduler(request);
   }
   if(request.headers.get('origin')!==origin||request.headers.get('x-requested-with')!=='XMLHttpRequest')return reply({},403);
-  const f=await founder(request),live=await verifyFounderSession(request.headers.get('authorization')!.slice(7));
+  const f=await founder(request);stage='founder-live-check';
+  const live=await verifyFounderSession(request.headers.get('authorization')!.slice(7));
   if(live.uid!==f.uid)return reply({},403);
   const raw=await request.text();if(raw.length>5000)return reply({},400);
   const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))return reply({},400);
+  stage='config-and-state';
   const c=await cloud(),cfg=await config(c);
   const old=await state(c);
   if(data.action==='authorize'&&Object.keys(data).every(k=>['action','code'].includes(k))){
+   stage='oauth-exchange';
    const grant=await exchangeCode(cfg,data.code);
    const bound={...grant,uid:c.uid,workspace:HGESM_WORKSPACE_ID,ug:HGESM_UG};
    // A refreshed token must see both original folders; no new destinations are created.
-   const token=await renewGrant(cfg,bound);await verifyFolders(drive(c,token),await scope(c));
+   stage='oauth-renewal';
+   const token=await renewGrant(cfg,bound);
+   stage='workspace-scope';
+   const target=await scope(c);
+   stage='drive-folders';
+   await verifyFolders(drive(c,token),target);
+   stage='secret-write';
    const version=await c.secrets.add(bound);
+   stage='state-write';
    check(await c.store.cas(path,{uid:c.uid,version,authorized:true,pilotVerified:false,scheduleRequested:true,authorizedAt:new Date().toISOString()},old?.doc||null),'CONFLICT');
   }else if(data.action==='enable'&&Object.keys(data).length===1){
    if(!old?.value.authorized||!old.value.pilotVerified||!await schedulerEnabled(c))return reply({ok:false,reason:'pilot-or-scheduler-pending'},409);
@@ -172,5 +183,13 @@ export async function POST(request:Request){
    if(old)check(await c.store.cas(path,{...old.value,authorized:false,scheduleRequested:false,pilotVerified:false},old.doc),'CONFLICT');
   }else return reply({},400);
   return reply({ok:true});
- }catch(e){return reply({ok:false},e instanceof FounderAuthError?e.status:503);}
+ }catch(e){
+  if(stage){
+   // Never emit upstream error bodies, identities, paths, credentials or arbitrary messages.
+   const safeCodes=new Set(['CONFIG_PENDING','CODE_INVALID','NEEDS_RECONNECT','OAUTH_UNAVAILABLE','OAUTH_CLIENT_REJECTED','OAUTH_REDIRECT_MISMATCH','OAUTH_SCOPE_MISMATCH','OAUTH_REFRESH_MISSING','CONSENT_INCOMPLETE','ROTATION_REQUIRES_RECONNECT','SCOPE_DENIED','DESTINATION_INVALID','SOURCE_UNAVAILABLE','DRIVE_UNAVAILABLE','ACCOUNT_MISMATCH','ROOT_INVALID','BACKUPS_INVALID','DRIVE_NOT_PRIVATE','DRIVE_LIST_INVALID','SECRET_WRITE_FAILED','SECRET_UNAVAILABLE','SECRET_INVALID','CONFLICT','DEADLINE']);
+   const code=e instanceof Error&&safeCodes.has(e.message)?e.message:'UNCLASSIFIED';
+   console.warn(JSON.stringify({event:'emprovex-offline-authorization-failed',stage,code}));
+  }
+  return reply({ok:false},e instanceof FounderAuthError?e.status:503);
+ }
 }
