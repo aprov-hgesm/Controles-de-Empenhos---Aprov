@@ -21,7 +21,7 @@ export function validateConfig(c,env=process.env,profile=syntheticProfile){
  checked(env.PRISMA_CONSENT_ENABLED==='1'&&c?.schemaVersion===1&&c.source===profile.source&&
    Object.keys(c.scope||{}).length===3&&Object.entries(scope).every(([k,v])=>c.scope?.[k]===v)&&
    typeof c.accountEmail==='string'&&c.accountEmail===env.PRISMA_DRIVE_ACCOUNT_EMAIL?.trim().toLowerCase()&&c.accountEmail.includes('@')&&
-   typeof c.iapAudience==='string'&&new RegExp('^/projects/\\d+/locations/southamerica-east1/services/'+profile.service+'
+   typeof c.iapAudience==='string'&&new RegExp('^/projects/\\d+/locations/southamerica-east1/services/'+profile.service+'$').test(c.iapAudience)&&
    validHttps(c.redirectUri)&&
    typeof c.clientId==='string'&&c.clientId.endsWith('.apps.googleusercontent.com')&&typeof c.clientSecret==='string'&&c.clientSecret.length>0&&
    ['testing','production','internal'].includes(c.oauthMode)&&
