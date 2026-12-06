@@ -37,6 +37,13 @@ export async function connect(secret, fetcher = fetch) {
   }
   return {
     inbox(config) { return createDriveInbox(request, config); },
+    async accountEmail() {
+      const response = await request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+      checked(response.ok, 'CONTA_DRIVE_INDISPONIVEL');
+      const email = (await response.json()).user?.emailAddress;
+      checked(typeof email === 'string' && email.includes('@'), 'CONTA_DRIVE_INDISPONIVEL');
+      return email.trim().toLowerCase();
+    },
     async createFolder(id, name, binding) {
       checked(['Consulta', 'Entrada', 'Concluídas', 'Pendentes'].includes(name), 'DESTINO_INVALIDO');
       const r = await request(files, { method: 'POST', headers: { 'Content-Type': 'application/json' },
