@@ -1,0 +1,84 @@
+name: PRISMA Entrada e Consulta — isolated synthetic acceptance
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prisma-entrada-consulta-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.head_ref == 'feat/prisma-entrada-consulta-documental' || github.ref == 'refs/heads/feat/prisma-entrada-consulta-documental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+  firestore:
+    if: github.head_ref == 'feat/prisma-entrada-consulta-documental' || github.ref == 'refs/heads/feat/prisma-entrada-consulta-documental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOOGLE_CLOUD_PROJECT: demo-emprovex-security
+      PRISMA_FISCAL_EMULATOR: '1'
+      NEXT_PUBLIC_EMPROVEX_E2E_PROJECT_ID: demo-emprovex-security
+      EMPROVEX_E2E_SERVER_AUTH: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Real Firestore REST transactions (demo only)
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node --experimental-transform-types scripts/prisma-fiscal-firestore-emulator.mjs"
+  fiscal-browser:
+    if: github.head_ref == 'feat/prisma-entrada-consulta-documental' || github.ref == 'refs/heads/feat/prisma-entrada-consulta-documental'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOOGLE_CLOUD_PROJECT: demo-emprovex-security
+      PRISMA_W00_BROWSER: '1'
+      PRISMA_W00_FISCAL_BROWSER: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false @playwright/test@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Install synthetic DANFE extraction tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
+      - name: Authenticated Firestore paths and responsive browser
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/prisma-fiscal-firestore.spec.mjs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prisma-entrada-consulta-browser-evidence
+          path: test-results/**/fiscal-*.png
+          if-no-files-found: ignore
+          retention-days: 7
