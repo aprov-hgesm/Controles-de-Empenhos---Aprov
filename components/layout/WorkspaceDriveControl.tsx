@@ -116,7 +116,8 @@ export function WorkspaceDriveControl({user,workspaceContext,onNotify}:Workspace
             <details className="border-t border-slate-100 pt-3 text-xs text-slate-500">
               <summary className="cursor-pointer select-none font-medium text-slate-600">Sobre a conexão</summary>
               <div className="mt-2 space-y-2 leading-relaxed">
-                {settings&&<p>Armazenamento documental ativo: Google Drive. As notas de empenho e notas fiscais ficam no Drive do setor.</p>}
+                {settings?<p>Armazenamento documental ativo: Google Drive. As Notas de Empenho e Notas Fiscais ficam no Drive do setor.</p>:<p><strong>Ativação inicial do armazenamento.</strong> O EMPROVEX prepara as pastas Notas de Empenho e Notas Fiscais na conta autorizada.</p>}
+                <p>O Google só solicitará novo consentimento quando ele for realmente necessário.</p>
                 <p>O token do Google Drive não é persistido. Se a autorização expirar, basta reconectar, sem sair do EMPROVEX.</p>
                 <p>Conta autorizada: {workspaceContext.email}</p>
               </div>

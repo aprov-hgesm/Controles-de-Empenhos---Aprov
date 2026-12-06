@@ -62,6 +62,7 @@ jobs:
       - run: npm ci
       - run: node --test scripts/backup-copy-runtime.test.mjs scripts/drive-panel-ux.test.mjs
       - run: npm run verify:workspace-drive
+      - run: npm run verify:workspace-drive-onboarding
       - run: npm run typecheck
       - run: npm run test:controle-credito
       - run: npm run build
