@@ -1,0 +1,166 @@
+// Single orchestration layer; no financial confirmation or mail-send operation is exposed.
+import {createHash,randomUUID} from 'node:crypto';
+import {FiscalFirestore,FiscalError,fiscalEmulator,requireFiscal,type Data} from './fiscalFirestore';
+import {ingestPrivateDemoInput,readPrivateDemoInput} from './fiscalIntake';
+import {registeredEmpenhoPdf} from './empenhoPdfDownload';
+import {registeredFiscalPdf} from './fiscalPdf';
+import {prepareCronogramaPreview,readCronogramaContext} from './cronogramaPreview';
+
+export type Destination='Concluídas'|'Pendentes';
+export type DocumentOutput={nome:string;sha256:string;base64:string};
+export type Result={id:string;operacao:string;estado:'concluida'|'pendente';motivo:string;data:string;queueId?:string;recordKey?:string;dados?:unknown;anexos?:DocumentOutput[]};
+export interface InboxTransport {
+  // Lists only private request packages, not all PDFs or all files in the Drive.
+  list(folder:'Entrada'|'Pendentes'):Promise<string[]>;
+  read(packageId:string):Promise<unknown>;
+  // Idempotent result write, with output PDFs as separate files. The result is committed last.
+  writeResult(packageId:string,result:Result):Promise<void>;
+  // Repeated move to the same destination must succeed. Never delete input or definitive PDFs.
+  move(packageId:string,from:'Entrada'|'Pendentes',to:Destination):Promise<void>;
+}
+const sha=(v:string|Uint8Array)=>createHash('sha256').update(v).digest('hex');
+const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
+const hashPattern=/^[a-f0-9]{64}$/;
+const now=()=>new Date().toISOString();
+const operations=['pre-cadastrar-nf','obter-ne','obter-nf','consultar-cronograma','preparar-cronograma'] as const;
+type Operation=typeof operations[number];
+type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor';operacao:Operation;parametros:Data};
+function canonical(v:unknown):string{
+  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number')return JSON.stringify(v);
+  if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
+  if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical((v as Data)[k])).join(',')+'}';
+  throw new FiscalError(422,'Pedido não serializável.');
+}
+function validate(raw:unknown,db:FiscalFirestore):Job{
+  const j=raw as Job;
+  requireFiscal(j&&typeof j==='object'&&j.version===1&&typeof j.id==='string'&&idPattern.test(j.id)&&
+    j.workspace===db.scope.workspace&&j.ug===db.scope.ug&&['chat','gmail','eleonor'].includes(j.origem)&&
+    operations.includes(j.operacao)&&j.parametros&&typeof j.parametros==='object'&&!Array.isArray(j.parametros),422,'Pedido inválido, operação não permitida ou escopo divergente.');
+  requireFiscal(canonical(j).length<=64000,422,'Pedido acima do limite.');
+  return j;
+}
+const receiptPath=(db:FiscalFirestore,id:string)=>db.path('integrationRequests',sha(id));
+function reply(id:string,operacao:string,estado:Result['estado'],motivo:string,extra:Partial<Result>={}):Result{
+  return {id,operacao,estado,motivo,data:now(),...extra};
+}
+function destination(r:Result):Destination{return r.estado==='concluida'?'Concluídas':'Pendentes';}
+function errorText(e:unknown){return e instanceof FiscalError?e.message:'Operação indisponível; verificar e reenviar explicitamente.';}
+async function pdfOutput(response:Response,nome:string):Promise<DocumentOutput>{
+  requireFiscal(response.ok,response.status,'PDF original indisponível.');
+  const bytes=Buffer.from(await response.arrayBuffer());
+  requireFiscal(bytes.length>5&&bytes.length<=500000&&bytes.subarray(0,5).toString()==='%PDF-',422,'PDF inválido ou acima do limite de homologação.');
+  return {nome,sha256:sha(bytes),base64:bytes.toString('base64')};
+}
+async function execute(db:FiscalFirestore,request:Request,j:Job):Promise<Result>{
+  const p=j.parametros;
+  const sub=(body:Data)=>new Request('http://localhost/integration',{method:'POST',headers:request.headers,body:JSON.stringify(body)});
+  if(j.operacao==='pre-cadastrar-nf'){
+    requireFiscal(typeof p.fileId==='string'&&idPattern.test(p.fileId)&&typeof p.sha256==='string'&&hashPattern.test(p.sha256),422,'PDF e hash obrigatórios.');
+    const input=await readPrivateDemoInput(db,p.fileId);
+    requireFiscal(sha(input.bytes)===p.sha256&&(j.origem==='chat'?input.origin==='chat-pdf':input.origin==='gmail-pdf'),422,'Origem ou integridade do PDF divergente.');
+    const r=await ingestPrivateDemoInput(db,p.fileId);
+    if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
+    return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
+  }
+  if(j.operacao==='obter-ne'){
+    requireFiscal(typeof p.empenho==='string'&&idPattern.test(p.empenho),422,'NE inválida.');
+    return reply(j.id,j.operacao,'concluida','PDF original recuperado.',{anexos:[await pdfOutput(await registeredEmpenhoPdf(db,sub({empenho:p.empenho})),'NE_'+p.empenho+'.pdf')]});
+  }
+  if(j.operacao==='obter-nf'){
+    requireFiscal(typeof p.recordKey==='string'&&/^[A-Za-z0-9_.%~-]{1,200}$/.test(p.recordKey),422,'Identificador da NF inválido.');
+    return reply(j.id,j.operacao,'concluida','PDF original recuperado.',{anexos:[await pdfOutput(await registeredFiscalPdf(db,sub({recordKey:p.recordKey})),'NF_'+p.recordKey+'.pdf')]});
+  }
+  if(j.operacao==='consultar-cronograma'){
+    const {emp,stored,sent}=await readCronogramaContext(db,p.empenho);
+    return reply(j.id,j.operacao,'concluida','Saldo observado e histórico recuperados.',{dados:{empenho:emp.id,revisao:emp.revision??0,fornecedor:emp.supplier,items:emp.items.map(i=>({id:i.id,nome:i.name,unidade:i.unit,saldo:i.quantity-i.received,precoUnitario:i.unitPrice})),cronograma:stored??null,envios:sent}});
+  }
+  const preview=await prepareCronogramaPreview(db,request,p);
+  const {anexos,...dados}=preview;
+  return reply(j.id,j.operacao,'concluida','Prévia preparada; nenhum e-mail enviado.',{dados,anexos});
+}
+// Store result before moving. Large PDF contents remain in private transport, never in the receipt.
+function compact(r:Result){
+  const {anexos,dados,...rest}=r;
+  return {...rest,anexos:anexos?.map(({nome,sha256})=>({nome,sha256}))||[]};
+}
+function enabled(){requireFiscal(fiscalEmulator(),409,'Processador restrito à homologação isolada.');}
+async function processPackage(db:FiscalFirestore,request:Request,transport:InboxTransport,packageId:string){
+  let raw:unknown,j:Job;
+  try{raw=await transport.read(packageId);}catch(e){
+    // A transport failure is not an invalid request: leave the original in Entrada for recovery.
+    return {packageId,state:'retomar',motivo:errorText(e)};
+  }
+  try{j=validate(raw,db);}catch(e){
+    const r=reply(packageId,'invalida','pendente',errorText(e));
+    await transport.writeResult(packageId,r);await transport.move(packageId,'Entrada','Pendentes');return {packageId,state:r.estado};
+  }
+  const fingerprint=sha(canonical(j)),path=receiptPath(db,j.id),owner=randomUUID();
+  const claim=await db.transaction(async tx=>{
+    const [old]=await tx.getMany([path]);
+    if(old){
+      if(old.data.fingerprint!==fingerprint||old.data.packageId!==packageId)return {state:'conflito' as const};
+      if(old.data.result)return {state:'finalizado' as const,result:old.data.result as Result};
+      if(Number(old.data.leaseUntil)>Date.now())return {state:'ocupado' as const};
+    }
+    tx.put(path,{ug:db.scope.ug,workspace:db.scope.workspace,packageId,fingerprint,owner,leaseUntil:Date.now()+300000,operacao:j.operacao});
+    return {state:'novo' as const};
+  });
+  if(claim.state==='ocupado')return {packageId,state:'ocupado'};
+  if(claim.state==='conflito'){
+    const r=reply(j.id,j.operacao,'pendente','ID já utilizado em outro pedido ou conteúdo divergente.');
+    await transport.writeResult(packageId,r);await transport.move(packageId,'Entrada','Pendentes');return {packageId,state:r.estado};
+  }
+  if(claim.state==='finalizado'){
+    await transport.move(packageId,'Entrada',destination(claim.result));return {packageId,state:claim.result.estado,replay:true};
+  }
+  let result:Result;
+  try{result=await execute(db,request,j);}catch(e){result=reply(j.id,j.operacao,'pendente',errorText(e));}
+  // All supported operations are read-only or idempotent intake. A future mail/send operation
+  // MUST have a durable approval + external side-effect reconciliation, not this retry path.
+  await transport.writeResult(packageId,result);
+  await db.transaction(async tx=>{
+    const [current]=await tx.getMany([path]);
+    requireFiscal(current?.data.owner===owner&&current.data.fingerprint===fingerprint,409,'Processamento assumido por outro ciclo.');
+    tx.put(path,{...current.data,result:compact(result),leaseUntil:0,finishedAt:now()});
+  });
+  await transport.move(packageId,'Entrada',destination(result));
+  return {packageId,state:result.estado};
+}
+export async function runInboxCycle(db:FiscalFirestore,request:Request,transport:InboxTransport){
+  enabled();
+  const packages=await transport.list('Entrada');
+  // No business database reads on an empty input folder.
+  if(packages.length===0)return {verificados:0,resultados:[]};
+  const results=[];
+  for(const packageId of packages.slice(0,30)){
+    try{requireFiscal(idPattern.test(packageId),422,'Pacote inválido.');results.push(await processPackage(db,request,transport,packageId));}
+    catch(e){results.push({packageId,state:'retomar',motivo:errorText(e)});}
+  }
+  return {verificados:results.length,resultados:results};
+}
+// Explicit separate reconciliation after human confirmation; not an expensive scan on an empty Entrada.
+export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTransport){
+  enabled();const packages=await transport.list('Pendentes'),results=[];
+  for(const packageId of packages.slice(0,30)){
+    try{
+      const j=validate(await transport.read(packageId),db);
+      if(j.operacao!=='pre-cadastrar-nf')continue;
+      const path=receiptPath(db,j.id),record=await db.get(path);
+      if(!record||record.data.packageId!==packageId||record.data.fingerprint!==sha(canonical(j)))continue;
+      const result=record.data.result as Result|undefined;
+      if(!result?.queueId)continue;
+      const q=await db.get(db.path('fiscalQueue',result.queueId));
+      if(q?.data.ug!==db.scope.ug||q.data.state!=='confirmada'||typeof q.data.recordKey!=='string')continue;
+      const invoice=await db.get(db.path('invoices',q.data.recordKey));
+      requireFiscal(invoice?.data.fiscalUg===db.scope.ug&&invoice.data.recordKey===q.data.recordKey&&!!invoice.data.notaFiscalPdf,409,'Registro definitivo não comprovado.');
+      const done=reply(j.id,j.operacao,'concluida','NF confirmada no fluxo oficial; PDF vinculado.',{queueId:result.queueId,recordKey:q.data.recordKey});
+      await transport.writeResult(packageId,done);
+      await db.transaction(async tx=>{
+        const [current]=await tx.getMany([path]);requireFiscal(current?.data.fingerprint===record.data.fingerprint&&current.data.packageId===packageId,409,'Recibo alterado.');
+        tx.put(path,{...current.data,result:compact(done),finishedAt:now()});
+      });
+      await transport.move(packageId,'Pendentes','Concluídas');results.push({packageId,state:'concluida'});
+    }catch(e){results.push({packageId,state:'retomar',motivo:errorText(e)});}
+  }
+  return {verificados:packages.length,resultados:results};
+}
