@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "authorizationMode": "explicit_chat_request",
+  "authorizedBy": "Moriark",
+  "enabled": true,
+  "scope": "founder-aprov",
+  "reason": "Publicação controlada da etapa manual do PR #576 autorizada; não ativa a rotina de 22h."
+}

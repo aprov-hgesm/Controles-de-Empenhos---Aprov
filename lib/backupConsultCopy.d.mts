@@ -8,3 +8,5 @@ export function copyValidatedBackup(input: {
   request: DriveRequest; sourceId: string; folderId: string; backupsFolderId: string; workspaceId: string;
   validateOriginal: (bytes:ArrayBuffer)=>Promise<void>; claimReservation: ClaimCopyReservation;
 }): Promise<{sourceId:string;copyId:string;sha256:string;size:number}>;
+
+export function privateDestination(request:DriveRequest,folderId:string):Promise<void>;

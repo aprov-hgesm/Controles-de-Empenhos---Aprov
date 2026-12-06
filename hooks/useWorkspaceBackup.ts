@@ -108,7 +108,7 @@ export function useWorkspaceBackup({
       if (trigger === 'manual' && canCopy) {
         setCopyResult(null);
         try {
-          consultCopyRequested = !!(await getFounderBackupCopyDestination(user, workspaceContext, session, settings));
+          consultCopyRequested = !!(await getFounderBackupCopyDestination(user, workspaceContext, session, settings, false));
         } catch { consultCopyRequested = true; }
       }
       const result = await createWorkspaceBackup({

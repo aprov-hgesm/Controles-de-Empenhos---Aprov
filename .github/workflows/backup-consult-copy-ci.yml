@@ -4,6 +4,10 @@ on:
     paths:
       - 'lib/backupConsultCopy*'
       - 'lib/server/backupCopyReservation*'
+      - 'lib/server/backupCopySetup*'
+      - 'scripts/backup-copy-setup.test.mjs'
+      - '.github/workflows/emprovex-cloud-run-stage.yml'
+      - 'ops/cloud-run/backup-copy-pilot.json'
       - 'lib/controle-credito/reports/creditPdf.ts'
       - 'scripts/backup-copy-reservation.test.mjs'
       - 'scripts/backup-copy-runtime.test.mjs'
@@ -26,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
-      - run: node --test scripts/backup-consult-copy.test.mjs scripts/backup-copy-reservation.test.mjs
+      - run: node --test scripts/backup-consult-copy.test.mjs scripts/backup-copy-reservation.test.mjs scripts/backup-copy-setup.test.mjs
       - run: node scripts/verify-backup-recovery.mjs
   disaster-restore:
     runs-on: ubuntu-latest
