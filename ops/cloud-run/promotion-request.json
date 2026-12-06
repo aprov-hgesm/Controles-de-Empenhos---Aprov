@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g4dafb97cb52a-60",
-  "sourceSha": "4dafb97cb52a914a62874fce29d7aaae83ac92d0",
-  "reason": "Autorização expressa de publicação em produção do piloto manual Danúzio 2 PR #576. Stage 47703780229 SUCCESS, revisão Ready com 0% de tráfego, digest sha256:431a7994ebf49bbcd112e91556fa193d5c31dac3c03fa7673d701f44cdff7919. Application CI 47703780228 e Core Protection 47703780266 SUCCESS. Promover somente esta revisão pelo pipeline oficial com rollback automático. Configuração restrita à conta fundadora, sem Rules, IAM, agendamento 22h ou PR #575. Aceite autenticado real pendente."
+  "revision": "emprovex-cloudrun-candidate-ge464bb9bee1e-61",
+  "sourceSha": "e464bb9bee1e5911968cc8e4d54ddd469f039a33",
+  "reason": "Publicação expressamente solicitada do refinamento visual do painel Drive PR #577. Stage 47707213336 SUCCESS, revisão Ready com 0% tráfego, digest sha256:ac41a1b6697595618f96f9ff951bb4eb1297dea5fdaba144cbabbb01ec0d641b. Application CI 47707213296 e Core Protection 47707213254 SUCCESS; oito workflows do PR e 79 testes direcionados aprovados. Promover somente revisão homologada pelo pipeline oficial com rollback. Sem alteração de IAM, Rules, rotina das 22h ou PR #575."
 }
