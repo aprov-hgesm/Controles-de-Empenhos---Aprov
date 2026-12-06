@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { isCopyRequested } from '../../lib/workspaceBackupCopy';
 import type { User } from 'firebase/auth';
 import {
   ArchiveRestore,
@@ -23,6 +24,7 @@ interface WorkspaceBackupSectionProps {
   session: WorkspaceGoogleDriveSession | null;
   settings: WorkspaceDriveSettings | null;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
+  visible?:boolean;
 }
 
 function formatDate(value?: string): string {
@@ -45,6 +47,7 @@ export function WorkspaceBackupSection({
   session,
   settings,
   onNotify,
+  visible=true,
 }: WorkspaceBackupSectionProps) {
   const notify = onNotify || (() => undefined);
   const [selectedPlan, setSelectedPlan] = useState<{
@@ -61,20 +64,17 @@ export function WorkspaceBackupSection({
     settings,
   });
 
+  const [historyOpen,setHistoryOpen]=useState(false);
+  const latestCopy=backup.canCopy?backup.history.find(isCopyRequested):undefined;
+  const latestState=latestCopy?backup.copyChecks[latestCopy.id]:undefined;
+  const latestId=latestCopy?.id;
+  const latestCheck=backup.checkCopy;
+  useEffect(()=>{
+    if(visible&&latestCopy&&!latestState&&!backup.backingUp&&!backup.copying&&backup.checkingCopy!==latestId)void latestCheck(latestCopy);
+  },[visible,latestCopy,latestState,backup.backingUp,backup.copying,backup.checkingCopy,latestId,latestCheck]);
+  useEffect(()=>{if(!visible){setHistoryOpen(false);setSelectedPlan(null);}},[visible]);
   if (!session || !settings) {
-    return (
-      <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50 p-3">
-        <div className="flex gap-2">
-          <DatabaseBackup className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-400" />
-          <div>
-            <p className="text-xs font-black text-slate-700">Backup operacional</p>
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              Reconecte o Google Drive para gerar e consultar os backups lógicos deste workspace.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
+    return null;
   }
 
   const handleManualBackup = async () => {
@@ -126,127 +126,63 @@ export function WorkspaceBackupSection({
     }
   };
 
+  const busy=backup.backingUp||backup.copying||backup.restoring;
+  const shownResult=backup.copyResult;
+  const currentFile=shownResult?backup.history.find(file=>file.id===shownResult.fileId):latestCopy;
+  const currentId=shownResult?.fileId||currentFile?.id;
+  const state=(currentId?backup.copyChecks[currentId]:undefined)??(shownResult?(shownResult.ok?'verified':'pending'):latestState);
   return (
-    <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
-      <div className="flex items-start gap-2">
-        <DatabaseBackup className="mt-0.5 h-4 w-4 flex-shrink-0 text-indigo-700" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-black text-indigo-900">Backup e recuperação</p>
-              <p className="mt-0.5 text-[10px] text-slate-500">
-                JSON lógico no Drive · PDFs não são duplicados
-              </p>
-            </div>
-            {backup.status?.status === 'success' && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-emerald-700">
-                <CheckCircle2 className="h-3 w-3" /> Protegido
-              </span>
-            )}
-          </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
-            <div className="rounded-lg border border-white/80 bg-white/70 p-2">
-              <span className="block font-bold text-slate-400">Último backup</span>
-              <span className="mt-0.5 block font-black text-slate-700">{formatDate(backup.status?.lastSuccessAt)}</span>
-            </div>
-            <div className="rounded-lg border border-white/80 bg-white/70 p-2">
-              <span className="block font-bold text-slate-400">Registros</span>
-              <span className="mt-0.5 block font-black text-slate-700">{backup.status?.recordCount || 0}</span>
-            </div>
-          </div>
-
-          {backup.error && (
-            <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[10px] font-semibold text-amber-800">
-              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
-              <span>{backup.error}</span>
-            </div>
-          )}
-
-          {backup.copyResult && (
-            <div role="status" className="mt-2 rounded-lg border border-indigo-100 bg-white p-2 text-[10px] text-slate-700">
-              <p className="font-black">Consolidado de Dados — {backup.copyResult.ok ? 'Verificado' : 'Não confirmado'}</p>
-              <p>{backup.copyResult.message}</p>
-              {!backup.copyResult.ok && backup.copyResult.retryable && (
-                <button type="button" disabled={backup.copying || backup.backingUp} onClick={() => void backup.retryCopy(backup.copyResult!.fileId)}
-                  className="mt-1 rounded border border-indigo-200 px-2 py-1 font-bold text-indigo-800">{backup.copying ? 'Verificando...' : 'Repetir somente a cópia'}</button>
-              )}
-            </div>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void handleManualBackup()}
-              disabled={backup.backingUp || backup.restoring || backup.copying}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-2 text-[10px] font-black text-white hover:bg-indigo-600 disabled:opacity-50"
-            >
-              {backup.backingUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <DatabaseBackup className="h-3.5 w-3.5" />}
-              Gerar backup agora
-            </button>
-            <button
-              type="button"
-              onClick={() => void backup.refreshHistory()}
-              disabled={backup.loadingHistory}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-[10px] font-black text-indigo-800 hover:bg-indigo-50 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${backup.loadingHistory ? 'animate-spin' : ''}`} />
-              Atualizar histórico
-            </button>
-          </div>
-
-          {backup.history.length > 0 && (
-            <div className="mt-3 max-h-48 space-y-1.5 overflow-y-auto pr-1">
-              {backup.history.slice(0, 8).map((file) => (
-                <div key={file.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/90 bg-white/75 px-2.5 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-[10px] font-black text-slate-700">{file.name}</p>
-                    <p className="text-[9px] text-slate-400">{formatBytes(file.size)} · {formatDate(file.createdTime)}</p>
-                  </div>
-                  {backup.canCopy && (file.appProperties?.emprovexConsultRequested === '1' || file.appProperties?.emprovexConsultCopyId) && (
-                    <button type="button" disabled={backup.copying || backup.backingUp || backup.restoring}
-                      onClick={() => void backup.retryCopy(file.id)} className="shrink-0 rounded-md border border-indigo-200 px-2 py-1 text-[9px] font-bold text-indigo-800">Verificar/copiar</button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handlePlan(file.id, file.name)}
-                    disabled={backup.restoring}
-                    className="flex-shrink-0 rounded-md border border-slate-200 px-2 py-1 text-[9px] font-black text-slate-600 hover:bg-slate-50"
-                  >
-                    Validar
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {selectedPlan && (
-            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
-              <div className="flex gap-2">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-emerald-700" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-black text-emerald-800">Backup íntegro e compatível</p>
-                  <p className="mt-1 text-[10px] leading-relaxed text-slate-600">
-                    {selectedPlan.totalMissing} registros ausentes serão criados. {selectedPlan.totalExisting} registros existentes serão mantidos sem alteração.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleRestore()}
-                    disabled={backup.restoring || selectedPlan.totalMissing === 0}
-                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-[10px] font-black text-white hover:bg-emerald-600 disabled:opacity-50"
-                  >
-                    {backup.restoring ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArchiveRestore className="h-3.5 w-3.5" />}
-                    Restaurar registros ausentes
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <p className="mt-3 text-[9px] leading-relaxed text-slate-400">
-            O EMPROVEX tenta gerar no máximo um backup automático por dia quando este workspace está em uso e o Drive está conectado. São mantidos até 30 backups.
-          </p>
-        </div>
+    <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4" aria-label="Backup e recuperação">
+      <div className="flex items-center justify-between gap-3">
+        <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900"><DatabaseBackup className="h-4 w-4 text-[#00288e]"/>Backup e recuperação</h4>
+        {backup.status?.status==='success'&&<span className="flex items-center gap-1 text-xs font-semibold text-emerald-700"><ShieldCheck className="h-4 w-4"/>Protegido</span>}
       </div>
-    </div>
+      <div className="mt-3">
+        <p className="text-xs text-slate-500">Último backup</p>
+        <p className="mt-0.5 text-sm font-semibold text-slate-800">{formatDate(backup.status?.lastSuccessAt)}</p>
+        <p className="mt-1 text-xs text-slate-600">{backup.status?.lastSuccessAt?`${(backup.status.recordCount||0).toLocaleString('pt-BR')} registros protegidos`:'Ainda não há backup confirmado.'}</p>
+      </div>
+      {backup.error&&<div role="alert" className="mt-3 flex gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><TriangleAlert className="h-4 w-4 shrink-0"/>{backup.error}</div>}
+      {backup.canCopy&&(shownResult||latestCopy)&&<div role="status" className="mt-3 border-t border-slate-200 pt-3 text-xs leading-relaxed">
+        {state==='verified'?<div className="flex items-center gap-2 text-emerald-800"><CheckCircle2 className="h-4 w-4 shrink-0"/><span className="font-semibold">Cópia de consulta protegida</span></div>:
+          state==='pending'?<><p className="font-semibold text-amber-800">Backup salvo. Cópia de consulta pendente.</p><button type="button" disabled={busy} onClick={()=>currentId&&void backup.retryCopy(currentId)} className="mt-2 min-h-9 rounded-lg border border-amber-300 bg-white px-3 font-semibold text-amber-900 disabled:opacity-50">{backup.copying?'Recuperando...':'Tentar novamente'}</button></>:
+          state==='unavailable'?<><p className="text-slate-600">Não foi possível consultar a cópia de segurança.</p>{currentId&&<button type="button" disabled={busy||!!backup.checkingCopy} onClick={()=>void backup.retryCopy(currentId)} className="mt-2 min-h-9 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-[#00288e]">Recuperar cópia</button>}<p className="mt-1 text-slate-500">O backup original não será gerado novamente.</p></>:
+          <p className="text-slate-500">Consultando a situação da cópia...</p>}
+        {state==='verified'&&<p className="ml-6 mt-0.5 text-slate-500">Consolidado de Dados · {currentFile?formatDate(currentFile.createdTime):'integridade confirmada'}</p>}
+      </div>}
+      <button type="button" onClick={()=>void handleManualBackup()} disabled={busy}
+        className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#00288e] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#001e6a] disabled:opacity-50">
+        {backup.backingUp?<Loader2 className="h-4 w-4 animate-spin"/>:<DatabaseBackup className="h-4 w-4"/>}{backup.backingUp?'Salvando backup...':'Gerar backup agora'}
+      </button>
+      <button type="button" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(x=>!x)} className="mt-2 flex min-h-10 w-full items-center justify-between rounded-lg px-2 text-left text-xs font-semibold text-slate-600 hover:bg-slate-200/60">
+        Histórico e recuperação <span aria-hidden="true">{historyOpen?'−':'+'}</span>
+      </button>
+      {historyOpen&&<div className="mt-1 border-t border-slate-200 pt-3">
+        <div className="flex items-center justify-between gap-2"><p className="text-xs text-slate-500">Até 30 backups. PDFs não são duplicados.</p>
+          <button type="button" disabled={backup.loadingHistory||busy} onClick={()=>void backup.refreshHistory().catch(()=>undefined)} aria-label="Atualizar histórico" title="Atualizar histórico" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-white"><RefreshCw className={`h-4 w-4 ${backup.loadingHistory?'animate-spin':''}`}/></button></div>
+        {backup.history.length===0&&<p className="py-3 text-xs text-slate-500">Nenhum backup encontrado.</p>}
+        <div className="divide-y divide-slate-200">
+          {backup.history.map(file=>{
+            const check=backup.copyChecks[file.id];
+            const eligible=backup.canCopy&&isCopyRequested(file);
+            return <div key={file.id} className="py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0"><p className="text-xs font-semibold text-slate-800" title={file.name}>{formatDate(file.createdTime)}</p><p className="text-xs text-slate-500">{formatBytes(file.size)}{eligible?' · Cópia de consulta':''}</p></div>
+                <button type="button" disabled={busy} onClick={()=>void handlePlan(file.id,file.name)} className="min-h-9 shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">Recuperar</button>
+              </div>
+              {eligible&&(check==='verified'?<p className="mt-1 text-xs text-emerald-700">Cópia protegida</p>:
+                check==='pending'||check==='unavailable'?<button type="button" disabled={busy} onClick={()=>void backup.retryCopy(file.id)} className="mt-1 min-h-9 text-xs font-semibold text-amber-800">Recuperar cópia</button>:
+                <button type="button" disabled={busy||!!backup.checkingCopy} onClick={()=>void backup.checkCopy(file)} className="mt-1 min-h-9 text-xs text-slate-600">Consultar situação da cópia</button>)}
+            </div>;
+          })}
+        </div>
+        {selectedPlan&&<div className="mt-3 rounded-lg border border-emerald-200 bg-white p-3">
+          <p className="text-sm font-semibold text-emerald-800">Backup íntegro e compatível</p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">{selectedPlan.totalMissing} registros ausentes podem ser recuperados; {selectedPlan.totalExisting} existentes serão preservados.</p>
+          <button type="button" disabled={busy||selectedPlan.totalMissing===0} onClick={()=>void handleRestore()} className="mt-2 flex min-h-10 items-center gap-2 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><ArchiveRestore className="h-4 w-4"/>Restaurar registros ausentes</button>
+        </div>}
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">O backup automático diário continua quando o sistema está em uso e o Drive está conectado.</p>
+      </div>}
+    </section>
   );
 }

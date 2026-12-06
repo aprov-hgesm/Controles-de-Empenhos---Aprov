@@ -16,6 +16,9 @@ on:
       - 'lib/workspaceBackup*'
       - 'hooks/useWorkspaceBackup.ts'
       - 'components/layout/WorkspaceBackupSection.tsx'
+      - 'components/layout/WorkspaceDriveControl.tsx'
+      - 'scripts/drive-panel-ux.test.mjs'
+      - 'scripts/drive-panel-browser.test.mjs'
       - 'app/api/admin/backup-consult-copy/**'
       - 'scripts/backup-consult-copy.test.mjs'
       - '.github/workflows/backup-consult-copy-ci.yml'
@@ -57,7 +60,28 @@ jobs:
           node-version: '24.22.1'
           cache: npm
       - run: npm ci
-      - run: node --test scripts/backup-copy-runtime.test.mjs
+      - run: node --test scripts/backup-copy-runtime.test.mjs scripts/drive-panel-ux.test.mjs
+      - run: npm run verify:workspace-drive
+      - run: npm run verify:workspace-drive-onboarding
       - run: npm run typecheck
       - run: npm run test:controle-credito
       - run: npm run build
+  drive-panel-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false @playwright/test@1.56.1 esbuild@0.25.12
+      - run: npx playwright install --with-deps chromium
+      - run: node --test scripts/drive-panel-browser.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drive-panel-browser-fixtures
+          path: test-results/drive-panel/
+          if-no-files-found: ignore

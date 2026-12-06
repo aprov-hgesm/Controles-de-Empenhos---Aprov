@@ -2,6 +2,7 @@
 
 import type { User } from 'firebase/auth';
 import type { ClaimCopyReservation } from './backupConsultCopy.mjs';
+import { inspectWorkspaceBackupCopy, type WorkspaceBackupDriveFile } from './workspaceBackupDrive';
 import { HGESM_SECTOR_EMAIL, HGESM_UG, HGESM_WORKSPACE_ID } from './hgesmWorkspace';
 import { normalizePlatformEmail } from './platformIdentity';
 import type { ResolvedWorkspaceContext } from './workspaceContext';
@@ -59,4 +60,16 @@ export function founderCopyReservation(user:User): ClaimCopyReservation {
     if (data.ok!==true || (data.copyId!==null && (typeof data.copyId!=='string' || !/^[A-Za-z0-9_-]{6,200}$/.test(data.copyId)))) throw new Error('Reserva da cópia inválida.');
     return data.copyId;
   };
+}
+
+export function isCopyRequested(file:WorkspaceBackupDriveFile):boolean {
+  return file.appProperties?.emprovexConsultRequested==='1'||!!file.appProperties?.emprovexConsultCopyId;
+}
+export async function readFounderCopyState(user:User,context:ResolvedWorkspaceContext,session:WorkspaceGoogleDriveSession,settings:WorkspaceDriveSettings,file:WorkspaceBackupDriveFile):Promise<'verified'|'pending'|'unavailable'> {
+  if(!isFounderBackupCopyScope(user,context,session,settings)||!isCopyRequested(file))return 'unavailable';
+  try {
+    const folderId=await getFounderBackupCopyDestination(user,context,session,settings,false);
+    if(!folderId)return 'unavailable';
+    return await inspectWorkspaceBackupCopy(session,file.id,folderId,settings.rootFolderId);
+  }catch{return 'unavailable';}
 }
