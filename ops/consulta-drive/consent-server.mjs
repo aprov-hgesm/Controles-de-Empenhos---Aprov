@@ -48,7 +48,7 @@ function browserCookie(req){
  return matches.length===1?matches[0].slice(cookieName.length+1):'';
 }
 const setCookie=(value,age)=>cookieName+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+age;
-async function saveGrant(config,grant,{fetcher=fetch,tokenProvider=getCloudRunAccessToken}={}){
+export async function saveGrant(config,grant,{fetcher=fetch,tokenProvider=getCloudRunAccessToken}={}){
  const token=await tokenProvider();
  const response=await fetcher('https://secretmanager.googleapis.com/v1/'+config.grantSecret+':addVersion',{
    method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
