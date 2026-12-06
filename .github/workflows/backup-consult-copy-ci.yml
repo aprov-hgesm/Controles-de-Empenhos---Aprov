@@ -1,0 +1,63 @@
+name: Backup consult copy — isolated tests
+on:
+  pull_request:
+    paths:
+      - 'lib/backupConsultCopy*'
+      - 'lib/server/backupCopyReservation*'
+      - 'lib/server/backupCopySetup*'
+      - 'scripts/backup-copy-setup.test.mjs'
+      - '.github/workflows/emprovex-cloud-run-stage.yml'
+      - 'ops/cloud-run/backup-copy-pilot.json'
+      - 'lib/controle-credito/reports/creditPdf.ts'
+      - 'scripts/backup-copy-reservation.test.mjs'
+      - 'scripts/backup-copy-runtime.test.mjs'
+      - 'scripts/workspace-backup-disaster.test.mjs'
+      - 'scripts/controle-credito-pdf-render.test.mjs'
+      - 'lib/workspaceBackup*'
+      - 'hooks/useWorkspaceBackup.ts'
+      - 'components/layout/WorkspaceBackupSection.tsx'
+      - 'app/api/admin/backup-consult-copy/**'
+      - 'scripts/backup-consult-copy.test.mjs'
+      - '.github/workflows/backup-consult-copy-ci.yml'
+permissions:
+  contents: read
+jobs:
+  binary-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - run: node --test scripts/backup-consult-copy.test.mjs scripts/backup-copy-reservation.test.mjs scripts/backup-copy-setup.test.mjs
+      - run: node scripts/verify-backup-recovery.mjs
+  disaster-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm run test:backup-recovery
+  build-and-credit-pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: node --test scripts/backup-copy-runtime.test.mjs
+      - run: npm run typecheck
+      - run: npm run test:controle-credito
+      - run: npm run build

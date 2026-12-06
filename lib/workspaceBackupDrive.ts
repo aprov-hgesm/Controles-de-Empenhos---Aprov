@@ -4,6 +4,8 @@ import {
   assertWorkspaceGoogleDriveSessionActive,
   type WorkspaceGoogleDriveSession,
 } from './googleDriveWorkspace';
+import { copyValidatedBackup, type ClaimCopyReservation } from './backupConsultCopy.mjs';
+import { normalizePlatformEmail } from './platformIdentity';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -53,7 +55,8 @@ async function readDriveError(response: Response): Promise<never> {
 async function driveFetch(
   session: WorkspaceGoogleDriveSession,
   input: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  allowedStatuses: number[] = []
 ): Promise<Response> {
   assertWorkspaceGoogleDriveSessionActive(session);
 
@@ -66,7 +69,7 @@ async function driveFetch(
     cache: 'no-store',
   });
 
-  if (!response.ok) await readDriveError(response);
+  if (!response.ok && !allowedStatuses.includes(response.status)) await readDriveError(response);
   return response;
 }
 
@@ -296,4 +299,22 @@ export async function deleteBackupFile(
     `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`,
     { method: 'DELETE' }
   );
+}
+
+function consultCopyRequest(session: WorkspaceGoogleDriveSession) {
+  return (path: string, init?: RequestInit, allowedStatuses?: number[]) =>
+    driveFetch(session, `${DRIVE_API_BASE}/${path}`, init, allowedStatuses);
+}
+export async function copyWorkspaceBackupBinary(session: WorkspaceGoogleDriveSession,
+  sourceId: string, folderId: string, rootFolderId: string,
+  validateOriginal:(bytes:ArrayBuffer)=>Promise<void>, claimReservation:ClaimCopyReservation) {
+  const request=consultCopyRequest(session);
+  const about=await (await request('about?fields=user(emailAddress)')).json();
+  if (typeof about.user?.emailAddress!=='string' || normalizePlatformEmail(about.user.emailAddress)!==normalizePlatformEmail(session.email)) {
+    throw new Error('Conta do Google Drive não corresponde à sessão autorizada.');
+  }
+  const backups = await findFolder(session, 'backups', rootFolderId);
+  if (!backups) throw new Error('Pasta original de Backups não localizada.');
+  return copyValidatedBackup({ request, sourceId, folderId,
+    backupsFolderId:backups.id, workspaceId:session.workspaceId, validateOriginal, claimReservation });
 }
