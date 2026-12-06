@@ -47,8 +47,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci
-      - name: Real Firestore REST transactions (demo only)
-        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node --experimental-transform-types scripts/prisma-fiscal-firestore-emulator.mjs"
+      - name: Install synthetic DANFE extraction tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
+      - name: Firestore regressions and integration inbox (demo only)
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node --experimental-transform-types scripts/prisma-fiscal-firestore-emulator.mjs && node --experimental-transform-types scripts/integration-inbox-emulator.mjs"
   fiscal-browser:
     if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
     runs-on: ubuntu-24.04
