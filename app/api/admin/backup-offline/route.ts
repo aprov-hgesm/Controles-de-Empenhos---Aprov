@@ -15,7 +15,8 @@ export const maxDuration=300;
 const origin='https://emprovex.com.br', path='backupOfflineSettings/'+HGESM_WORKSPACE_ID;
 const prefix='projects/'+firebase.projectId+'/databases/'+firebase.firestoreDatabaseId+'/documents';
 const root='https://firestore.googleapis.com/v1/'+prefix;
-const endpoint=origin+'/api/admin/backup-offline';
+// Direct production Cloud Run service avoids the Hosting rewrite time limit.
+const endpoint='https://emprovex-cloudrun-candidate-kvcz7oikxq-rj.a.run.app/api/admin/backup-offline';
 const expectedScheduler='emprovex-backup-scheduler@'+firebase.projectId+'.iam.gserviceaccount.com';
 const jwks=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer'}});

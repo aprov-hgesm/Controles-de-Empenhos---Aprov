@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
+import {createStore,decodeBackupField} from '../lib/server/offlineWorkspaceBackup.mjs';
 import {claimBackupCopyReservation} from '../lib/server/backupCopyReservation.mjs';
 import test from 'node:test';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -334,4 +335,49 @@ test('reservation is atomic in Firestore Emulator and inaccessible to sector SDK
     assert.equal(write.status,403);
     assert.equal(await claimBackupCopyReservation(input),winners[0]);
   } finally {await deleteApp(app);}
+});
+
+test('offline REST reader shares the real Firestore lease, preserves timestamp and cannot touch other tenants',async()=>{
+ const identity=await createVerifiedUser('offline-backup-fixture@example.test');
+ const workspaceId='offline-backup-fixture';
+ const prefix='projects/'+PROJECT_ID+'/databases/(default)/documents';
+ await ownerSet('workspaces/'+workspaceId,workspace(workspaceId,identity.email));
+ await ownerSet('platformAccounts/'+identity.email,account(identity.email,workspaceId,identity.uid));
+ const operational='workspaces/'+workspaceId+'/empenhos/fixture-ne';
+ await ownerSet(operational,{value:17.25,description:'fixture-only'});
+ const stamp=await fetch(FIRESTORE_BASE+'/'+operational+'?updateMask.fieldPaths=at',{
+  method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+  body:JSON.stringify({fields:{at:{timestampValue:'2026-12-06T12:34:56.123456Z'}}})
+ });
+ assert.equal(stamp.ok,true);
+ await ownerSet('workspaces/'+workspaceId+'/settings/termoRecebimentoCounter',{currentNumber:9});
+ const requests=[];
+ const store=createStore({root:FIRESTORE_BASE,documentPrefix:prefix,workspace:workspaceId,ug:'160416',email:identity.email,uid:identity.uid,
+  request:(url,init)=>{requests.push({url,method:init.method});return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer owner'}});}});
+ await store.authorize();
+ const docs=await store.readCollection('empenhos');
+ assert.equal(docs.length,1);assert.equal(docs[0].data.value,17.25);
+ assert.deepEqual(docs[0].data.at,decodeBackupField({timestampValue:'2026-12-06T12:34:56.123456Z'}));
+ assert.deepEqual(await store.readSettings(),[{id:'termoRecebimentoCounter',data:{currentNumber:9}}]);
+ await assert.rejects(store.readCollection('auditEvents'),/SCOPE_DENIED/);
+ const leases=await Promise.allSettled([store.acquireLease(),store.acquireLease()]);
+ assert.equal(leases.filter(x=>x.status==='fulfilled').length,1);
+ const lease=leases.find(x=>x.status==='fulfilled').value;
+ const app=initializeApp({projectId:PROJECT_ID,apiKey:API_KEY},'offline-fixture');
+ try{
+  const auth=getAuth(app);connectAuthEmulator(auth,AUTH_BASE,{disableWarnings:true});
+  const cred=await signInWithEmailAndPassword(auth,identity.email,PASSWORD),token=await cred.user.getIdToken();
+  const db=getFirestore(app);connectFirestoreEmulator(db,'127.0.0.1',8080);
+  const leaseDoc=await getDoc(doc(db,'workspaces',workspaceId,'settings','backupLease'));
+  assert.equal(leaseDoc.data().leaseId,lease.leaseId);
+  const statePath='backupOfflineSettings/'+workspaceId;
+  assert.equal(await store.cas(statePath,{uid:identity.uid,authorized:false,pilotVerified:false},null),true);
+  assert.equal(await store.cas(statePath,{uid:'other',authorized:true},null),false);
+  assert.equal((await fetch(FIRESTORE_BASE+'/'+statePath,{headers:{Authorization:'Bearer '+token}})).status,403);
+  const write=await fetch(FIRESTORE_BASE+'/'+statePath,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:{authorized:{booleanValue:true}}})});
+  assert.equal(write.status,403);
+  assert.ok(requests.filter(x=>x.method!=='GET').every(x=>!x.url.includes('/empenhos/fixture-ne')));
+  await store.releaseLease(lease);
+  assert.equal((await getDoc(doc(db,'workspaces',workspaceId,'settings','backupLease'))).exists(),false);
+ }finally{await deleteApp(app);}
 });
