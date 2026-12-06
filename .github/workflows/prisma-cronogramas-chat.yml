@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: '24.22.1'
       - name: Targeted offline consent and publication-only pilot (no external services)
-        run: node --experimental-transform-types --test ops/consulta-drive/consent-server.test.mjs scripts/consolidado-interface.test.mjs
+        run: node --experimental-transform-types --test ops/consulta-drive/consent-server.test.mjs scripts/consolidado-interface.test.mjs ops/consulta-drive/real-publisher.test.mjs
   build:
     if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
     runs-on: ubuntu-24.04
@@ -50,6 +50,11 @@ jobs:
             sleep 1
           done
           grep -qx PILOTO_DESLIGADO /tmp/publisher-result
+      - name: Build separate Aprov publisher and verify no operational source in image
+        run: |
+          docker build -f ops/consulta-drive/Dockerfile.aprov -t emprovex-aprov-publisher-test .
+          docker run --rm emprovex-aprov-publisher-test node --input-type=module -e "await import('./ops/consulta-drive/real-publisher.mjs'); await import('./ops/consulta-drive/real-consent-server.mjs'); console.log('Aprov manual runtime loaded')"
+          docker run --rm emprovex-aprov-publisher-test sh -c 'test ! -e /app/firebase-applet-config.json && test ! -e /app/ops/consulta-drive/producer.mjs && test ! -d /app/tests'
       - run: npm run typecheck
       - run: npm run build
   firestore:
