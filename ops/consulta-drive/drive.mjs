@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import {createDriveInbox} from './inbox-drive.mjs';
 
 export const scope = 'https://www.googleapis.com/auth/drive.file';
@@ -80,6 +80,21 @@ export async function connect(secret, fetcher = fetch) {
       const { ids } = await response.json();
       checked(ids?.length === 2 && ids.every(id => typeof id === 'string' && id) && ids[0] !== ids[1], 'IDS_INVALIDOS');
       return ids;
+    },
+    async readVerified(id,folder,name,digest) {
+      const fields='id,name,mimeType,parents,trashed,ownedByMe,permissions(type,role)';
+      const response=await request(files+'/'+encodeURIComponent(id)+'?fields='+encodeURIComponent(fields));
+      if(response.status===404)return null;
+      checked(response.ok,'ARQUIVO_INACESSIVEL');
+      const file=await response.json();
+      checked(privateOwned(file)&&file.id===id&&file.mimeType==='application/json'&&file.parents?.length===1&&file.parents[0]===folder&&file.name===name,'ARQUIVO_DIVERGENTE');
+      const read=await request(files+'/'+encodeURIComponent(id)+'?alt=media');
+      checked(read.ok&&read.body,'RELEITURA_DIVERGENTE');
+      let size=0;const chunks=[];
+      for await(const chunk of read.body){size+=chunk.length;checked(size<=16*1024*1024,'LIMITE_PROJECAO');chunks.push(chunk);}
+      const bytes=Buffer.concat(chunks);
+      checked(createHash('sha256').update(bytes).digest('hex')===digest,'DIGEST_DIVERGENTE');
+      return bytes.toString('utf8');
     },
     async put(id, folder, name, content) {
       const boundary = randomUUID();

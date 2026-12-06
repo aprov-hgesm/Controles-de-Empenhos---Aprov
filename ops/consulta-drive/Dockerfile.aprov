@@ -1,0 +1,10 @@
+# Dedicated operational-read publisher. No Firestore adapter/config or real data in this image.
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production PORT=8080
+COPY --chown=node:node ops/consulta-drive/drive.mjs ops/consulta-drive/inbox-drive.mjs ops/consulta-drive/job.mjs ops/consulta-drive/server.mjs ops/consulta-drive/pilot.mjs ops/consulta-drive/projection-adapter.mjs ops/consulta-drive/consent.mjs ops/consulta-drive/consent-server.mjs ops/consulta-drive/real-profile.mjs ops/consulta-drive/real-consent-server.mjs ops/consulta-drive/real-publisher.mjs ./ops/consulta-drive/
+COPY --chown=node:node lib/server/consulta-drive/projection.ts lib/server/consulta-drive/consentBridge.mjs lib/server/consulta-drive/realContract.mjs ./lib/server/consulta-drive/
+COPY --chown=node:node lib/server/cloudRunServiceIdentity.mjs ./lib/server/
+USER node
+EXPOSE 8080
+CMD ["node","ops/consulta-drive/real-publisher.mjs"]
