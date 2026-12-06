@@ -1,4 +1,4 @@
-type Scope={workspace:string;ug:string;email:string;uid:string;rootId:string;folderId:string};
+type Scope={workspace:string;ug:string;email:string;uid:string;rootId:string;folderId:string;grantVersion?:string};
 type Requester=(path:string,init?:RequestInit,allowed?:number[])=>Promise<Response>;
 type Store={read:(path:string)=>Promise<{data:Record<string,any>;updateTime:string}|null>;cas:(path:string,value:Record<string,any>,previous:{data:Record<string,any>;updateTime:string}|null)=>Promise<boolean>;authorize:()=>Promise<void>};
 export const COLLECTIONS:readonly string[];

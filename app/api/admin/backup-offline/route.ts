@@ -21,7 +21,7 @@ const jwks=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/cert
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'no-store, private','Referrer-Policy':'no-referrer'}});
 const check=(ok:unknown,code:string)=>{if(!ok)throw Error(code);};
 type Config=OfflineConfig&{schedulerSubject:string};
-type State={uid:string;version:string;authorized:boolean;pilotVerified:boolean;scheduleRequested:boolean;authorizedAt:string};
+type State={uid:string;version:string;authorized:boolean;pilotVerified:boolean;scheduleRequested:boolean;authorizedAt:string;lastState?:string;lastAt?:string;lastSuccessAt?:string};
 function pinnedUid(){
  const uid=process.env.PRISMA_BACKUP_COPY_FOUNDER_UID?.trim();
  if(process.env.PRISMA_BACKUP_COPY_ENABLED!=='1'||!uid||!process.env.K_SERVICE||!process.env.K_REVISION)throw Error('CONFIG_PENDING');
@@ -97,19 +97,21 @@ async function status(c:Cloud){
  const run=await c.store.read('backupOfflineRuns/'+HGESM_WORKSPACE_ID+'_'+localDay());
  return {available:true,clientId:cfg.clientId,authorized,needsReconnect,pilotVerified:s?.value.pilotVerified===true,
   scheduleEnabled:authorized&&s?.value.pilotVerified===true&&s.value.scheduleRequested&&await schedulerEnabled(c),
-  lastState:run?.data.state||null,lastAt:run?.data.completedAt||run?.data.lastAttemptAt||null};
+  lastState:s?.value.lastState==='failed'&&run?.data.state==='reserved'?'failed':run?.data.state||s?.value.lastState||null,lastAt:run?.data.completedAt||run?.data.lastAttemptAt||s?.value.lastAt||null,lastSuccessAt:s?.value.lastSuccessAt||null};
 }
 export async function GET(request:Request){
  try{await founder(request);return reply(await status(await cloud()));}
  catch(e){if(e instanceof FounderAuthError)return reply({},e.status);return reply({available:false,reason:e instanceof Error&&e.message==='SCOPE_DENIED'?'not-authorized':'configuration-pending'});}
 }
-async function scheduler(request:Request,c:Cloud,cfg:Config){
+async function scheduler(request:Request){
  const bearer=request.headers.get('authorization')||'';
  if(!bearer.startsWith('Bearer '))return reply({},401);
  let claims;
  try{({payload:claims}=await jwtVerify(bearer.slice(7),jwks,{issuer:['https://accounts.google.com','accounts.google.com'],audience:endpoint,algorithms:['RS256']}));}
  catch{return reply({},401);}
- if(claims.sub!==cfg.schedulerSubject||claims.email!==expectedScheduler||claims.email_verified!==true)return reply({},403);
+ if(claims.email!==expectedScheduler||claims.email_verified!==true)return reply({},403);
+ const c=await cloud(),cfg=await config(c);
+ if(claims.sub!==cfg.schedulerSubject)return reply({},403);
  const s=await state(c);
  if(!s?.value.authorized)return reply({state:'disabled'});
  const pilot=!s.value.pilotVerified;
@@ -117,23 +119,35 @@ async function scheduler(request:Request,c:Cloud,cfg:Config){
  if(!pilot&&(!s.value.scheduleRequested||!scheduledWindow()))return reply({state:'disabled'});
  try{
   const token=await renewGrant(cfg,await c.secrets.read(s.value.version));
-  const target=await scope(c);
-  const result=await runOfflineBackup({store:c.store,request:drive(c,token),scope:target,day:localDay(),deadline:c.deadline});
+  const target=await scope(c),day=localDay();
+  const result=await runOfflineBackup({store:c.store,request:drive(c,token),scope:{...target,grantVersion:s.value.version},day,deadline:c.deadline});
   const latest=await state(c);
-  if(pilot&&latest?.value.authorized&&latest.value.version===s.value.version){
-   check(await c.store.cas(path,{...latest.value,pilotVerified:true},latest.doc),'RUN_CONFLICT');
+  const run=await c.store.read('backupOfflineRuns/'+HGESM_WORKSPACE_ID+'_'+day);
+  if(latest?.value.authorized&&latest.value.version===s.value.version&&run?.data.state==='success'){
+   const pilotVerified=latest.value.pilotVerified||run.data.grantVersion===s.value.version;
+   const lastSuccessAt=String(run.data.completedAt);
+   check(await c.store.cas(path,{...latest.value,pilotVerified,lastState:'success',lastAt:lastSuccessAt,lastSuccessAt},latest.doc),'RUN_CONFLICT');
   }
   return reply({state:result.state,replayed:result.replayed});
- }catch{return reply({state:'failed'},503);}
+ }catch{
+  try{
+   const latest=await state(c);
+   if(latest?.value.authorized&&latest.value.version===s.value.version){
+    const run=await c.store.read('backupOfflineRuns/'+HGESM_WORKSPACE_ID+'_'+localDay());
+    await c.store.cas(path,{...latest.value,lastState:run?.data.state==='original-saved'?'original-saved':'failed',lastAt:new Date().toISOString()},latest.doc);
+   }
+  }catch{}
+  return reply({state:'failed'},503);
+ }
 }
 export async function POST(request:Request){
  try{
   // Different auth modes are never allowed to fall back to one another.
   if(!request.headers.get('origin')){
-   const c=await cloud(),cfg=await config(c);return await scheduler(request,c,cfg);
+   return await scheduler(request);
   }
   if(request.headers.get('origin')!==origin||request.headers.get('x-requested-with')!=='XMLHttpRequest')return reply({},403);
-  const f=await founder(request),live=await verifyFounderSession(f.idToken);
+  const f=await founder(request),live=await verifyFounderSession(request.headers.get('authorization')!.slice(7));
   if(live.uid!==f.uid)return reply({},403);
   const raw=await request.text();if(raw.length>5000)return reply({},400);
   const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))return reply({},400);

@@ -4,7 +4,7 @@ import type {User} from 'firebase/auth';
 import {CalendarClock,CheckCircle2,Loader2} from 'lucide-react';
 import {HGESM_SECTOR_EMAIL,HGESM_WORKSPACE_ID,HGESM_UG} from '../../lib/hgesmWorkspace';
 import type {ResolvedWorkspaceContext} from '../../lib/workspaceContext';
-type Status={available:boolean;clientId?:string;authorized?:boolean;needsReconnect?:boolean;pilotVerified?:boolean;scheduleEnabled?:boolean;lastState?:string;lastAt?:string};
+type Status={available:boolean;clientId?:string;authorized?:boolean;needsReconnect?:boolean;pilotVerified?:boolean;scheduleEnabled?:boolean;lastState?:string;lastAt?:string;lastSuccessAt?:string};
 type CodeResponse={code?:string;error?:string};
 type CodeClient={requestCode:()=>void};
 type GoogleWindow=Window&{google?:{accounts?:{oauth2?:{initCodeClient:(options:{client_id:string;scope:string;ux_mode:'popup';include_granted_scopes:boolean;select_account:boolean;login_hint:string;callback:(r:CodeResponse)=>void;error_callback:()=>void})=>CodeClient}}}};
@@ -42,7 +42,8 @@ export function OfflineBackupPanel({user,context,visible}:{user:User|null;contex
   <p className="mt-2">Todos os dias às 22h, mesmo com o EMPROVEX fechado.</p>
   {!status?<p role="status" className="mt-2">Consultando...</p>:!status.available?<p className="mt-2">Configuração segura ainda pendente. O backup manual continua disponível.</p>:status.needsReconnect||!status.authorized?<button type="button" disabled={busy} onClick={authorize} className="mt-3 min-h-10 w-full rounded-lg bg-[#00288e] px-3 font-semibold text-white disabled:opacity-50">{busy?'Autorizando...':'Autorizar backup automático'}</button>:
    <><p className="mt-2 text-emerald-700">Autorização do Google confirmada.</p>{!status.pilotVerified?<p className="mt-1">Falta confirmar o primeiro backup no servidor, sem navegador aberto.</p>:!status.scheduleEnabled?<><p className="mt-1">Teste em segundo plano concluído.</p><button type="button" disabled={busy} onClick={()=>void post({action:'enable'})} className="mt-2 min-h-10 w-full rounded-lg bg-[#00288e] px-3 font-semibold text-white disabled:opacity-50">Ativar rotina das 22h</button></>:<p className="mt-1">Próxima execução às 22h (horário de Brasília).</p>}
-   {status.lastAt&&<p className="mt-1">Última tentativa: {new Date(status.lastAt).toLocaleString('pt-BR')} · {status.lastState==='success'?'Concluída':status.lastState==='original-saved'?'Cópia pendente':'Em verificação'}</p>}
+   {status.lastAt&&<p className="mt-1">Última tentativa: {new Date(status.lastAt).toLocaleString('pt-BR')} · {status.lastState==='success'?'Concluída':status.lastState==='original-saved'?'Cópia pendente':status.lastState==='failed'?'Falhou':'Em verificação'}</p>}
+   {status.lastSuccessAt&&status.lastState!=='success'&&<p className="mt-1">Último backup concluído: {new Date(status.lastSuccessAt).toLocaleString('pt-BR')}</p>}
    <button type="button" disabled={busy} onClick={()=>void post({action:'disable'})} className="mt-2 min-h-9 text-slate-500 underline underline-offset-2">Desativar autorização no EMPROVEX</button></>}
   {error&&<p role="alert" className="mt-2 text-amber-800">{error}</p>}
  </section>;
