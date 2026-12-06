@@ -1,0 +1,11 @@
+type Scope={workspace:string;ug:string;email:string;uid:string;rootId:string;folderId:string;grantVersion?:string};
+type Requester=(path:string,init?:RequestInit,allowed?:number[])=>Promise<Response>;
+type Store={read:(path:string)=>Promise<{data:Record<string,any>;updateTime:string}|null>;cas:(path:string,value:Record<string,any>,previous:{data:Record<string,any>;updateTime:string}|null)=>Promise<boolean>;authorize:()=>Promise<void>};
+export const COLLECTIONS:readonly string[];
+export const SETTINGS:readonly string[];
+export function localDay(date?:Date):string;
+export function scheduledWindow(date?:Date):boolean;
+export function decodeBackupField(value:unknown):unknown;
+export function createStore(input:{request:(url:string,init:RequestInit)=>Promise<Response>;root:string;documentPrefix:string;workspace:string;ug:string;email:string;uid:string}):Store;
+export function verifyFolders(request:Requester,scope:Scope):Promise<string>;
+export function runOfflineBackup(input:{store:Store;request:Requester;scope:Scope;day:string;deadline?:number}):Promise<{state:'success';sourceId:string;copyId:string;replayed:boolean}>;

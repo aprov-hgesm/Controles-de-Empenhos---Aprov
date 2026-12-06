@@ -11,6 +11,7 @@ test('real React components: desktop/mobile panel, click outside, keyboard, navi
   const root=process.cwd(), resultDir=resolve(root,'test-results/drive-panel');
   await mkdir(resultDir,{recursive:true});
   const stub={
+    './OfflineBackupPanel':`export const OfflineBackupPanel=()=>null;`,
     'next/navigation':`import {useSyncExternalStore} from 'react';
       export const usePathname=()=>useSyncExternalStore(cb=>{window.addEventListener('fixture-route',cb);return()=>window.removeEventListener('fixture-route',cb)},()=>location.hash,()=> '');
     `,
@@ -92,4 +93,47 @@ test('real React components: desktop/mobile panel, click outside, keyboard, navi
     assert.equal(await page.evaluate(()=>window.__generated||0),0);
     await page.close();
   }finally{await browser.close();}
+});
+
+// Real offline consent UI, with OAuth and server endpoints mocked at the transport boundary.
+test('offline panel is founder-only; consent sends only an authorization code and does not show active before pilot',async()=>{
+ const root=process.cwd();
+ const stub=`export const HGESM_SECTOR_EMAIL='founder@example.test';export const HGESM_WORKSPACE_ID='fixture-aprov';export const HGESM_UG='000001';`;
+ const bundle=await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {OfflineBackupPanel} from './components/layout/OfflineBackupPanel';
+ const founder={uid:'fixture',email:'founder@example.test',emailVerified:true,getIdToken:async()=> 'fixture-firebase-token'};
+ const context={status:'sector',workspaceId:'fixture-aprov',ug:'000001',canLoadOperationalData:true};
+ window.google={accounts:{oauth2:{initCodeClient:options=>({requestCode(){window.__oauthOptions={scope:options.scope,ux_mode:options.ux_mode,include_granted_scopes:options.include_granted_scopes};options.callback({code:'fixture-auth-code'});}})}}};
+ createRoot(document.getElementById('root')).render(<OfflineBackupPanel user={location.search.includes('other')?{...founder,email:'other@example.test'}:founder} context={context} visible={true}/>);`,resolveDir:root,loader:'tsx'},
+  plugins:[{name:'fixture-identity',setup(b){b.onResolve({filter:/hgesmWorkspace$/},()=>({path:'identity',namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:stub,loader:'js'}));}}],
+  bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
+ const browser=await chromium.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:375,height:680}});
+  let current={available:true,clientId:'fixture.apps.googleusercontent.com',authorized:false,pilotVerified:false,scheduleEnabled:false},posts=[];
+  await page.route('https://fixture.invalid/**',route=>{
+    if(route.request().url().includes('/api/admin/backup-offline')){
+     if(route.request().method()==='POST'){
+      posts.push(route.request().postDataJSON());
+      current={...current,authorized:true,scheduleRequested:true};
+      return route.fulfill({json:{ok:true}});
+     }
+     return route.fulfill({json:current});
+    }
+    return route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><div id="root"></div></body></html>'});
+  });
+  await page.goto('https://fixture.invalid/');await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.getByRole('button',{name:'Autorizar backup diário às 22h'}).click();
+  await page.getByText('Autorização do Google confirmada.').waitFor();
+  assert.deepEqual(posts,[{action:'authorize',code:'fixture-auth-code'}]);
+  assert.equal(await page.getByText('Desativado',{exact:true}).count(),1);
+  assert.equal(await page.getByText('Ativo',{exact:true}).count(),0);
+  assert.equal(await page.evaluate(()=>window.__oauthOptions.scope),'https://www.googleapis.com/auth/drive.file');
+  await page.close();
+  const other=await browser.newPage();
+  let apiCalls=0;await other.route('https://fixture.invalid/**',route=>{if(route.request().url().includes('/api/'))apiCalls++;return route.fulfill({contentType:'text/html',body:'<div id="root"></div>'});});
+  await other.goto('https://fixture.invalid/?other');await other.addScriptTag({content:bundle.outputFiles[0].text});
+  await other.waitForFunction(()=>document.getElementById('root')!==null);
+  assert.equal(await other.getByRole('region',{name:'Backup automático diário'}).count(),0);assert.equal(apiCalls,0);
+  await other.close();
+ }finally{await browser.close();}
 });

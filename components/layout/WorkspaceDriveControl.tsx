@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import type { User } from 'firebase/auth';
 import { CheckCircle2, ChevronDown, HardDrive, Loader2, LogOut, RefreshCw, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { OfflineBackupPanel } from './OfflineBackupPanel';
 import { useWorkspaceDriveStorage } from '../../hooks/useWorkspaceDriveStorage';
 import type { ResolvedWorkspaceContext } from '../../lib/workspaceContext';
 
@@ -112,6 +113,7 @@ export function WorkspaceDriveControl({user,workspaceContext,onNotify}:Workspace
             <Suspense fallback={<p role="status" className="text-sm text-slate-500">Carregando backup...</p>}>
               <WorkspaceBackupSection key={scopeKey} user={user} workspaceContext={workspaceContext} session={session} settings={settings} onNotify={notify} visible={open}/>
             </Suspense>
+            <OfflineBackupPanel user={user} context={workspaceContext} visible={open}/>
             {error&&<div role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-800"><TriangleAlert className="h-4 w-4 shrink-0"/><span className="flex-1">{error}</span><button type="button" onClick={clearError} aria-label="Dispensar aviso"><X className="h-4 w-4"/></button></div>}
             <details className="border-t border-slate-100 pt-3 text-xs text-slate-500">
               <summary className="cursor-pointer select-none font-medium text-slate-600">Sobre a conexão</summary>

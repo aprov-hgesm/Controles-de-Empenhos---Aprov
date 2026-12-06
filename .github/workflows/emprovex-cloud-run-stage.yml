@@ -200,6 +200,13 @@ jobs:
               [[ "$status" == "401" ]] || { echo "::error::Founder-only backup endpoint not enabled or not protected (HTTP $status)."; exit 1; }
             done
           fi
+          # Offline consent and Scheduler routes must reject unauthenticated access even before config.
+          if [[ -f app/api/admin/backup-offline/route.ts ]]; then
+            for method in GET POST; do
+              status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 20 -X "$method" "${PREVIEW_URL}/api/admin/backup-offline")"
+              [[ "$status" == "401" ]] || { echo "::error::Offline backup endpoint authentication failed (HTTP $status)."; exit 1; }
+            done
+          fi
           # P0: both previously missing admin assets must be served by this
           # candidate (not merely the current build's asset manifest).
           for item in "css/3ebef08104e37cca.css:text/css" "chunks/app/admin/page-90bf4e32d0dfc3aa.js:javascript"; do

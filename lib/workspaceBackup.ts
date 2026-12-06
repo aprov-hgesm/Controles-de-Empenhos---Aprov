@@ -42,6 +42,7 @@ import {
 
 import { isFounderBackupCopyScope, getFounderBackupCopyDestination, founderCopyReservation } from './workspaceBackupCopy';
 import { COPY_REQUEST_PROPERTY } from './backupConsultCopy.mjs';
+import { assembleBackupPayload, envelopeForPayload as buildBackupEnvelope, stableStringify, sha256Text, gzipText, blobToText } from './workspaceBackupCore.mjs';
 
 export const WORKSPACE_BACKUP_FORMAT = 'emprovex-workspace-backup' as const;
 export const WORKSPACE_BACKUP_SCHEMA_VERSION = 1 as const;
@@ -214,54 +215,6 @@ function decodeBackupValue(value: BackupJsonValue): unknown {
   );
 }
 
-function stableStringify(value: unknown): string {
-  const normalize = (candidate: unknown): unknown => {
-    if (Array.isArray(candidate)) return candidate.map(normalize);
-    if (candidate && typeof candidate === 'object') {
-      return Object.fromEntries(
-        Object.entries(candidate as Record<string, unknown>)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, item]) => [key, normalize(item)])
-      );
-    }
-    return candidate;
-  };
-  return JSON.stringify(normalize(value));
-}
-
-async function sha256Text(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-async function gzipText(value: string): Promise<Blob> {
-  if (typeof CompressionStream === 'undefined') {
-    return new Blob([value], { type: 'application/json' });
-  }
-  const stream = new Blob([value], { type: 'application/json' })
-    .stream()
-    .pipeThrough(new CompressionStream('gzip'));
-  return new Blob([await new Response(stream).arrayBuffer()], { type: 'application/gzip' });
-}
-
-async function blobToText(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const looksGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-
-  if (!looksGzip) return new TextDecoder().decode(bytes);
-  if (typeof DecompressionStream === 'undefined') {
-    throw new Error('Este navegador não suporta descompactação gzip necessária para restaurar o backup.');
-  }
-
-  const stream = new Blob([bytes])
-    .stream()
-    .pipeThrough(new DecompressionStream('gzip'));
-  return new Response(stream).text();
-}
-
 function assertWorkspaceIdentity(
   context: SectorWorkspaceContext,
   payload: WorkspaceBackupPayload
@@ -306,60 +259,14 @@ async function readSettingsBackup(
   return result;
 }
 
-async function buildPayload(
-  user: User,
-  context: SectorWorkspaceContext
-): Promise<WorkspaceBackupPayload> {
-  const entries = await Promise.all(
-    WORKSPACE_BACKUP_COLLECTIONS.map(async (collectionName) => [
-      collectionName,
-      await readCollectionBackup(context, collectionName),
-    ] as const)
-  );
-  const settings = await readSettingsBackup(context);
-  const collections = Object.fromEntries(entries) as WorkspaceBackupPayload['collections'];
-  const collectionCounts = Object.fromEntries(
-    entries.map(([name, documents]) => [name, documents.length])
-  );
-  const recordCount = Object.values(collections)
-    .reduce((total, documents) => total + documents.length, 0)
-    + settings.length;
-
-  return {
-    format: WORKSPACE_BACKUP_FORMAT,
-    schemaVersion: WORKSPACE_BACKUP_SCHEMA_VERSION,
-    createdAt: new Date().toISOString(),
-    appVersion: 'commercial-readiness-v1',
-    workspace: {
-      id: context.workspaceId,
-      ug: String(context.ug || ''),
-      accountEmail: context.email,
-    },
-    createdBy: {
-      uid: user.uid,
-      email: user.email || context.email,
-    },
-    collections,
-    settings,
-    statistics: {
-      recordCount,
-      collectionCounts,
-      pdfBytesIncluded: false,
-    },
-  };
+async function buildPayload(user:User,context:SectorWorkspaceContext):Promise<WorkspaceBackupPayload>{
+  return assembleBackupPayload({user,context,collectionNames:WORKSPACE_BACKUP_COLLECTIONS,
+    readCollection:name=>readCollectionBackup(context,name),readSettings:()=>readSettingsBackup(context),
+    format:WORKSPACE_BACKUP_FORMAT,schemaVersion:WORKSPACE_BACKUP_SCHEMA_VERSION});
 }
 
-async function envelopeForPayload(
-  payload: WorkspaceBackupPayload
-): Promise<WorkspaceBackupEnvelope> {
-  const sha256 = await sha256Text(stableStringify(payload));
-  return {
-    payload,
-    integrity: {
-      algorithm: 'SHA-256',
-      sha256,
-    },
-  };
+async function envelopeForPayload(payload:WorkspaceBackupPayload):Promise<WorkspaceBackupEnvelope>{
+  return buildBackupEnvelope(payload);
 }
 
 function parseEnvelope(value: unknown): WorkspaceBackupEnvelope {

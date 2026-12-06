@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import * as core from '../lib/backupConsultCopy.mjs';
+import * as backupCore from '../lib/workspaceBackupCore.mjs';
 
 function load(path,mocks){
   const source=readFileSync(new URL('../'+path,import.meta.url),'utf8');
@@ -44,7 +45,7 @@ test('actual backup export retains 30 originals, validates before delete, and re
       operationalScopeFromContext:c=>c.workspaceId,operationalCollectionRef:(_,n)=>n,operationalSettingsDocRef:(_,n)=>n},
     './nsIntegrity':{},'./workspaceBackupDrive':drive,'./workspaceBackupCopy':{
       isFounderBackupCopyScope:()=>true,getFounderBackupCopyDestination:async()=> 'fixture-consult',founderCopyReservation:()=>async()=>null},
-    './backupConsultCopy.mjs':core
+    './backupConsultCopy.mjs':core,'./workspaceBackupCore.mjs':backupCore
   });
   const saved=await mod.createWorkspaceBackup({user,context:ctx,session,settings,trigger:'manual',consultCopyRequested:true});
   assert.equal(saved.status.status,'success');assert.equal(uploads,1);assert.equal(reads,5);
