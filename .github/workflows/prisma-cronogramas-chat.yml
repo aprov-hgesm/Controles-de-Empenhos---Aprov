@@ -26,6 +26,17 @@ jobs:
       - run: npm run test:harden-a1-pdf
       - name: Publisher contracts and offline renewal (synthetic only)
         run: node --experimental-transform-types --test tests/consulta-drive/w01.test.mjs ops/consulta-drive/projection-adapter.test.mjs ops/consulta-drive/publication.test.mjs ops/consulta-drive/producer.test.mjs
+      - name: Build and smoke-test private publisher image (no Google credentials)
+        run: |
+          docker build -f ops/consulta-drive/Dockerfile -t emprovex-publisher-test .
+          docker run --rm emprovex-publisher-test node --input-type=module -e "await import('./ops/consulta-drive/producer.mjs'); console.log('Runtime producer loaded')"
+          docker run --rm -d --name emprovex-publisher-test -p 127.0.0.1:18080:8080 emprovex-publisher-test
+          trap 'docker stop emprovex-publisher-test >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -sS -o /tmp/publisher-result -X POST http://127.0.0.1:18080/publish; then break; fi
+            sleep 1
+          done
+          grep -qx PILOTO_DESLIGADO /tmp/publisher-result
       - run: npm run typecheck
       - run: npm run build
   firestore:
