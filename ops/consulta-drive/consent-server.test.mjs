@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {generateKeyPairSync,sign} from 'node:crypto';
-import {consentService,verifyIapAssertion} from './consent-server.mjs';
+import {consentService,verifyIapAssertion,saveGrant} from './consent-server.mjs';
 import {runtime,service} from './server.mjs';
 import {connect,scope as driveScope} from './drive.mjs';
 import {hash} from './job.mjs';
@@ -129,4 +129,17 @@ test('publisher refuses operational scope and missing grant without opening Driv
  await assert.rejects(bad.load(),/ESCOPO_PILOTO_INVALIDO/);
  const missing=runtime({env,loadGrant:async()=>{throw Error('not mounted');},openDrive:async()=>assert.fail('Drive')});
  await assert.rejects(missing.load(),/CONSENTIMENTO_AUSENTE/);
+});
+
+test('Secret Manager writer uses dedicated secret and service identity; no browser return of grant',async()=>{
+ const grant={schemaVersion:1,oauth:{refresh_token:'synthetic-only'}};
+ let called=0;
+ const result=await saveGrant(config,grant,{tokenProvider:async()=> 'synthetic-service-token',fetcher:async(url,options)=>{
+  called++;assert.equal(url,'https://secretmanager.googleapis.com/v1/'+config.grantSecret+':addVersion');
+  assert.equal(options.headers.Authorization,'Bearer synthetic-service-token');assert.equal(options.method,'POST');
+  assert.deepEqual(JSON.parse(Buffer.from(JSON.parse(options.body).payload.data,'base64').toString()),grant);
+  return Response.json({name:config.grantSecret+'/versions/1'});
+ }});
+ assert.equal(called,1);assert.equal(result,undefined);
+ await assert.rejects(saveGrant(config,grant,{tokenProvider:async()=> 'synthetic-service-token',fetcher:async()=>new Response(null,{status:403})}),/ARMAZENAMENTO_INDISPONIVEL/);
 });
