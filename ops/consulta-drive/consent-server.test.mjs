@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {generateKeyPairSync,sign} from 'node:crypto';
-import {consentService,verifyIapAssertion,saveGrant} from './consent-server.mjs';
+import {consentService,verifyIapAssertion,saveGrant,readStoredGrant} from './consent-server.mjs';
 import {runtime,service} from './server.mjs';
+import {statusReader} from '../../lib/server/consulta-drive/consentBridge.mjs';
 import {connect,scope as driveScope} from './drive.mjs';
 import {hash} from './job.mjs';
 const env={K_SERVICE:'synthetic',K_REVISION:'synthetic',PRISMA_CONSENT_ENABLED:'1',PRISMA_DRIVE_HOMOLOG:'1',PRISMA_DRIVE_PILOT:'synthetic-only',PRISMA_WORKSPACE:'emprovex-drive-homolog',PRISMA_UG:'000001',PRISMA_FUNDADOR_UID:'founder-test',PRISMA_DRIVE_ACCOUNT_EMAIL:'founder@example.invalid',PRISMA_PUBLISHER_JOURNAL_BUCKET:'emprovex-drive-homolog-publisher-test'};
@@ -21,6 +22,9 @@ const verifyKeys=async()=>Response.json({'synthetic-key':publicKey.export({type:
 function memory(){const rows=new Map();return {rows,read:async k=>rows.get(k),reserve:async(k,v)=>{if(!rows.has(k))rows.set(k,structuredClone(v));return rows.get(k);}};}
 async function listen(t,server){server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());return 'http://127.0.0.1:'+server.address().port;}
 async function setup(t,options={}){
+ const origin='https://emprovex-drive-homolog-consent-123.southamerica-east1.run.app';
+ const cfg=options.bridge?{...config,redirectUri:origin+'/consent/callback'}:config;
+ const localEnv=options.bridge?{...env,PRISMA_CONSOLIDADO_SERVICE_APPROVED:'1',PRISMA_CONSOLIDADO_PROJECT_NUMBER:'123',PRISMA_CONSOLIDADO_CONSENT_ORIGIN:origin}:env;
  const state=memory(),records=memory(),files=new Map();let grant,exchanges=0,renewals=0,stored=0,fail=options.fail||'',seq=0;
  const binding=hash(JSON.stringify([scope.founder,scope.workspace,scope.ug]));
  const permissions=[{type:'user',role:'owner'}];
@@ -50,11 +54,11 @@ async function setup(t,options={}){
   return Response.json({...f.meta,ownedByMe:true,trashed:false,permissions});
  };
  const openDrive=oauth=>connect(oauth,fetcher);
- const srv=consentService({env,loadConfig:async()=>config,
+ const srv=consentService({env:localEnv,loadConfig:async()=>cfg,readGrant:async()=>{if(fail==='read-grant')throw Error('simulated');return grant??null;},
   identify:(jwt,c)=>verifyIapAssertion(jwt,c,{fetcher:verifyKeys,now:()=>clock}),
   journal:async()=>state,openDrive,now:()=>options.expired?clock+700000:clock,
   exchange:async(url,opts)=>{
-   exchanges++;assert.equal(url,'https://oauth2.googleapis.com/token');assert.equal(opts.body.get('grant_type'),'authorization_code');assert.equal(opts.body.get('redirect_uri'),config.redirectUri);assert.ok(opts.body.get('code_verifier'));
+   exchanges++;assert.equal(url,'https://oauth2.googleapis.com/token');assert.equal(opts.body.get('grant_type'),'authorization_code');assert.equal(opts.body.get('redirect_uri'),cfg.redirectUri);assert.ok(opts.body.get('code_verifier'));
    if(fail==='exchange')return Response.json({error:'invalid_grant'},{status:400});
    return Response.json({scope:driveScope,refresh_token:'synthetic-refresh'});
   },
@@ -142,4 +146,37 @@ test('Secret Manager writer uses dedicated secret and service identity; no brows
  }});
  assert.equal(called,1);assert.equal(result,undefined);
  await assert.rejects(saveGrant(config,grant,{tokenProvider:async()=> 'synthetic-service-token',fetcher:async()=>new Response(null,{status:403})}),/ARMAZENAMENTO_INDISPONIVEL/);
+});
+
+test('protected status proves persisted grant, refresh and private folder; reader cannot start consent',async t=>{
+ const s=await setup(t,{bridge:true}),reader=assertion({email:statusReader,sub:'status-reader'});
+ const status=async()=>{const r=await s.get('/consent/status',reader);assert.equal(r.status,200);return r.json();};
+ assert.equal((await s.get('/consent/status')).status,403);
+ assert.equal((await s.get('/consent/start',reader)).status,403);
+ assert.equal((await s.get('/consent/status?redirect=other',reader)).status,400);
+ assert.equal((await status()).state,'authorization-pending');assert.equal(s.stats().renewals,0);
+ const a=await s.start();
+ assert.equal((await s.get(a.path,assertion(),a.cookie)).status,303);
+ const v=await status();
+ assert.deepEqual(v,{schemaVersion:1,source:'synthetic-only',founder:scope.founder,workspace:scope.workspace,ug:scope.ug,callback:'https://emprovex-drive-homolog-consent-123.southamerica-east1.run.app/consent/callback',state:'authorized',oauthMode:'testing',scheduleEnabled:false});
+ assert.equal(s.stats().exchanges,1);assert.equal(s.stats().renewals,2);
+ assert.equal([...s.files.values()].filter(x=>x.content).length,0);
+ s.setFail('revoked');assert.equal((await status()).state,'needs-reconnect');
+ s.setFail('read-grant');assert.equal((await s.get('/consent/status',reader)).status,400);
+});
+test('protected status is not exposed for a service without the explicit bridge approval',async t=>{
+ const s=await setup(t);
+ assert.equal((await s.get('/consent/status',assertion({email:statusReader}))).status,400);
+});
+test('status secret reader distinguishes missing latest version from unready secret and never exposes grant',async()=>{
+ const endpoint='https://secretmanager.googleapis.com/v1/'+config.grantSecret;
+ const tokenProvider=async()=> 'synthetic-service-token';
+ let calls=0;
+ const fetcher=async(url,opts)=>{
+  calls++;assert.equal(opts.headers.Authorization,'Bearer synthetic-service-token');assert.equal(opts.redirect,'error');
+  if(url===endpoint)return Response.json({name:config.grantSecret});
+  assert.equal(url,endpoint+'/versions/latest:access');return new Response(null,{status:404});
+ };
+ assert.equal(await readStoredGrant(config,{fetcher,tokenProvider}),null);assert.equal(calls,2);
+ await assert.rejects(readStoredGrant(config,{tokenProvider,fetcher:async()=>new Response(null,{status:404})}),/ARMAZENAMENTO_INDISPONIVEL/);
 });

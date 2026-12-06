@@ -56,3 +56,31 @@ test('other sector does not see action or request founder status',async({page})=
  await expect(panel.getByTestId('daily-consolidated-drive')).toHaveCount(0);
  expect(requests).toBe(0);
 });
+
+const startUrl='https://emprovex-drive-homolog-consent-123.southamerica-east1.run.app/consent/start';
+for(const width of [1440,390]){
+ test('ready founder opens exact protected consent and rechecks server on return '+width,async({page,context})=>{
+  test.setTimeout(120000);await page.setViewportSize({width,height:900});
+  let state='authorization-pending',requests=0;
+  // The real server route first validates the Firebase session; only the external IAP
+  // readiness response is simulated for browser acceptance. No real Google login.
+  await page.route('**'+statusPath,async route=>{
+   const real=await route.fetch();if(!real.ok())return route.fulfill({response:real});
+   requests++;
+   await route.fulfill({response:real,json:{available:true,state,scope:'homologacao',oauthMode:'testing',scheduleEnabled:false,lastConfirmedPublication:null,...(state!=='authorized'?{consentUrl:startUrl}:{})}});
+  });
+  await context.route(startUrl,route=>route.fulfill({status:200,contentType:'text/plain',body:'Synthetic IAP consent endpoint'}));
+  const id=fixtureIdentity(),panel=await login(page,id.email,id.password);
+  const section=panel.getByTestId('daily-consolidated-drive'),action=section.getByRole('button',{name:title});
+  await expect(section.getByText('Autorização pendente',{exact:true})).toBeVisible({timeout:30000});await expect(action).toBeEnabled();
+  const opened=context.waitForEvent('page');await action.click();const consent=await opened;
+  await consent.waitForURL(startUrl);expect(consent.url()).toBe(startUrl);
+  const before=requests;state='authorized';await consent.close();await page.bringToFront();
+  await section.getByRole('button',{name:'Verificar autorização'}).click();
+  await expect(section.getByText('Autorizada',{exact:true})).toBeVisible({timeout:30000});expect(requests).toBeGreaterThan(before);
+  await expect(action).toHaveCount(0);await expect(section.getByText(/Agendamento: desativado/)).toBeVisible();
+  state='needs-reconnect';await section.getByRole('button',{name:'Verificar autorização'}).click();
+  await expect(section.getByText('Precisa reconectar',{exact:true})).toBeVisible();await expect(action).toBeEnabled();
+  await expect(panel.getByRole('button',{name:/Ativar Google Drive|Reconectar Drive|Desconectar sessão/})).toBeVisible();
+ });
+}
