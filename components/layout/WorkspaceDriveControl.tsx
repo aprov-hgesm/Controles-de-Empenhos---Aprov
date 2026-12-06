@@ -19,6 +19,8 @@ const WorkspaceBackupSection = lazy(() =>
   import('./WorkspaceBackupSection').then((module) => ({ default: module.WorkspaceBackupSection }))
 );
 import type { ResolvedWorkspaceContext } from '../../lib/workspaceContext';
+import { HGESM_SECTOR_EMAIL, HGESM_WORKSPACE_ID, HGESM_UG } from '../../lib/hgesmWorkspace';
+import { DailyConsolidatedDriveAction } from './DailyConsolidatedDriveAction';
 
 type ToastType = 'success' | 'error' | 'info';
 
@@ -181,6 +183,12 @@ export function WorkspaceDriveControl({
               </div>
             </div>
           )}
+
+          {user && workspaceContext.status === 'sector' &&
+            workspaceContext.workspaceId === HGESM_WORKSPACE_ID && workspaceContext.ug === HGESM_UG &&
+            workspaceContext.email === HGESM_SECTOR_EMAIL && user.email?.trim().toLowerCase() === HGESM_SECTOR_EMAIL && (
+              <DailyConsolidatedDriveAction key={user.uid} user={user} />
+            )}
 
           <Suspense fallback={<p role="status" className="mt-3 text-xs text-slate-500">Carregando opções de backup...</p>}>
             <WorkspaceBackupSection

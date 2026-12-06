@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: '24.22.1'
       - name: Targeted offline consent and publication-only pilot (no external services)
-        run: node --experimental-transform-types --test ops/consulta-drive/consent-server.test.mjs
+        run: node --experimental-transform-types --test ops/consulta-drive/consent-server.test.mjs scripts/consolidado-interface.test.mjs
   build:
     if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
     runs-on: ubuntu-24.04
@@ -86,6 +86,7 @@ jobs:
       GOOGLE_CLOUD_PROJECT: demo-emprovex-security
       PRISMA_W00_BROWSER: '1'
       PRISMA_W00_FISCAL_BROWSER: '1'
+      PRISMA_CONSOLIDADO_INTERFACE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,7 +105,7 @@ jobs:
       - name: Install synthetic DANFE extraction tools
         run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
       - name: Authenticated Firestore paths and responsive browser
-        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/prisma-fiscal-firestore.spec.mjs"
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/prisma-fiscal-firestore.spec.mjs tests/e2e/consolidado-drive-interface.spec.mjs"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
