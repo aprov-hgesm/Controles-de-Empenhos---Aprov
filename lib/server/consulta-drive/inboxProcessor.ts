@@ -168,7 +168,7 @@ export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTr
       const done=reply(j.id,j.operacao,'concluida','NF confirmada no fluxo oficial; PDF vinculado.',{queueId:result.queueId,recordKey:q.data.recordKey});
       await transport.writeResult(packageId,done);
       await db.transaction(async tx=>{
-        const [current]=await tx.getMany([path]);requireFiscal(current?.data.fingerprint===record.data.fingerprint&&current.data.packageId===packageId,409,'Recibo alterado.');
+        const [current]=await tx.getMany([path]);requireFiscal(current&&current.data.fingerprint===record.data.fingerprint&&current.data.packageId===packageId,409,'Recibo alterado.');
         tx.put(path,{...current.data,result:compact(done),finishedAt:now()});
       });
       await transport.move(packageId,'Pendentes','Concluídas');results.push({packageId,state:'concluida'});
