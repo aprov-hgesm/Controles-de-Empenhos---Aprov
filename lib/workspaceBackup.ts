@@ -40,8 +40,8 @@ import {
   type WorkspaceBackupDriveFile,
 } from './workspaceBackupDrive';
 
-import { isFounderBackupCopyScope, getFounderBackupCopyDestination } from './workspaceBackupCopy';
-import { COPY_ID_PROPERTY } from './backupConsultCopy.mjs';
+import { isFounderBackupCopyScope, getFounderBackupCopyDestination, founderCopyReservation } from './workspaceBackupCopy';
+import { COPY_REQUEST_PROPERTY } from './backupConsultCopy.mjs';
 
 export const WORKSPACE_BACKUP_FORMAT = 'emprovex-workspace-backup' as const;
 export const WORKSPACE_BACKUP_SCHEMA_VERSION = 1 as const;
@@ -397,7 +397,10 @@ export async function readWorkspaceBackupFromDrive(
   context: SectorWorkspaceContext,
   fileId: string
 ): Promise<WorkspaceBackupEnvelope> {
-  const blob = await fetchBackupBlob(session, fileId);
+  return validateWorkspaceBackupBlob(context, await fetchBackupBlob(session, fileId));
+}
+
+async function validateWorkspaceBackupBlob(context:SectorWorkspaceContext, blob:Blob):Promise<WorkspaceBackupEnvelope> {
   const text = await blobToText(blob);
 
   let parsed: unknown;
@@ -522,7 +525,7 @@ export async function createWorkspaceBackup(input: {
   session: WorkspaceGoogleDriveSession;
   settings: WorkspaceDriveSettings;
   trigger: WorkspaceBackupTrigger;
-  consultCopyId?: string;
+  consultCopyRequested?: boolean;
 }): Promise<{ file: WorkspaceBackupDriveFile; status: WorkspaceBackupStatus }> {
   const { user, context, session, settings, trigger } = input;
   if (session.workspaceId !== context.workspaceId || settings.workspaceId !== context.workspaceId) {
@@ -589,8 +592,8 @@ export async function createWorkspaceBackup(input: {
         schemaVersion: String(WORKSPACE_BACKUP_SCHEMA_VERSION),
         sha256: envelope.integrity.sha256,
         createdAt: payload.createdAt,
-        ...(trigger === 'manual' && input.consultCopyId && isFounderBackupCopyScope(user, context, session, settings)
-          ? { [COPY_ID_PROPERTY]: input.consultCopyId } : {}),
+        ...(trigger === 'manual' && input.consultCopyRequested && isFounderBackupCopyScope(user, context, session, settings)
+          ? { [COPY_REQUEST_PROPERTY]: '1' } : {}),
       }
     );
 
@@ -637,9 +640,11 @@ export async function copyExistingWorkspaceBackup(input: {
   const { user, context, session, settings, fileId } = input;
   const destination = await getFounderBackupCopyDestination(user, context, session, settings);
   if (!destination) throw new Error('Cópia de consulta desativada.');
-  const verified = await readWorkspaceBackupFromDrive(session, context, fileId);
-  if (verified.payload.createdBy.uid !== user.uid) throw new Error('Backup não pertence ao fundador autenticado.');
-  return copyWorkspaceBackupBinary(session, fileId, destination, settings.rootFolderId);
+  return copyWorkspaceBackupBinary(session, fileId, destination, settings.rootFolderId, async (bytes) => {
+    const verified = await validateWorkspaceBackupBlob(context, new Blob([bytes]));
+    if (verified.payload.createdBy.uid !== user.uid || verified.payload.createdBy.email !== context.email
+      || verified.payload.workspace.accountEmail !== context.email) throw new Error('Backup não pertence ao fundador autenticado.');
+  }, founderCopyReservation(user));
 }
 
 export async function listWorkspaceBackupHistory(input: {

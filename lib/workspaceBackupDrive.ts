@@ -4,7 +4,8 @@ import {
   assertWorkspaceGoogleDriveSessionActive,
   type WorkspaceGoogleDriveSession,
 } from './googleDriveWorkspace';
-import { copyValidatedBackup, reserveBackupCopyId } from './backupConsultCopy.mjs';
+import { copyValidatedBackup, type ClaimCopyReservation } from './backupConsultCopy.mjs';
+import { normalizePlatformEmail } from './platformIdentity';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -304,13 +305,16 @@ function consultCopyRequest(session: WorkspaceGoogleDriveSession) {
   return (path: string, init?: RequestInit, allowedStatuses?: number[]) =>
     driveFetch(session, `${DRIVE_API_BASE}/${path}`, init, allowedStatuses);
 }
-export function reserveWorkspaceBackupCopyId(session: WorkspaceGoogleDriveSession) {
-  return reserveBackupCopyId(consultCopyRequest(session));
-}
 export async function copyWorkspaceBackupBinary(session: WorkspaceGoogleDriveSession,
-  sourceId: string, folderId: string, rootFolderId: string) {
+  sourceId: string, folderId: string, rootFolderId: string,
+  validateOriginal:(bytes:ArrayBuffer)=>Promise<void>, claimReservation:ClaimCopyReservation) {
+  const request=consultCopyRequest(session);
+  const about=await (await request('about?fields=user(emailAddress)')).json();
+  if (typeof about.user?.emailAddress!=='string' || normalizePlatformEmail(about.user.emailAddress)!==normalizePlatformEmail(session.email)) {
+    throw new Error('Conta do Google Drive não corresponde à sessão autorizada.');
+  }
   const backups = await findFolder(session, 'backups', rootFolderId);
   if (!backups) throw new Error('Pasta original de Backups não localizada.');
-  return copyValidatedBackup({ request:consultCopyRequest(session), sourceId, folderId,
-    backupsFolderId:backups.id, workspaceId:session.workspaceId });
+  return copyValidatedBackup({ request, sourceId, folderId,
+    backupsFolderId:backups.id, workspaceId:session.workspaceId, validateOriginal, claimReservation });
 }

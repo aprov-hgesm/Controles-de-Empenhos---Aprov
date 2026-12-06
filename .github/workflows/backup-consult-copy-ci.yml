@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'lib/backupConsultCopy*'
+      - 'lib/server/backupCopyReservation*'
+      - 'lib/controle-credito/reports/creditPdf.ts'
+      - 'scripts/backup-copy-reservation.test.mjs'
+      - 'scripts/controle-credito-pdf-render.test.mjs'
       - 'lib/workspaceBackup*'
       - 'hooks/useWorkspaceBackup.ts'
       - 'components/layout/WorkspaceBackupSection.tsx'
@@ -20,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
-      - run: node --test scripts/backup-consult-copy.test.mjs
+      - run: node --test scripts/backup-consult-copy.test.mjs scripts/backup-copy-reservation.test.mjs
       - run: node scripts/verify-backup-recovery.mjs
   disaster-restore:
     runs-on: ubuntu-latest
@@ -37,3 +41,16 @@ jobs:
           java-version: '21'
       - run: npm ci
       - run: npm run test:backup-recovery
+  build-and-credit-pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:controle-credito
+      - run: npm run build

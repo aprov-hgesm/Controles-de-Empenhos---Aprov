@@ -16,7 +16,7 @@ import {
   type WorkspaceRestorePlan,
   type WorkspaceRestoreResult,
 } from '../lib/workspaceBackup';
-import { reserveWorkspaceBackupCopyId, type WorkspaceBackupDriveFile } from '../lib/workspaceBackupDrive';
+import type { WorkspaceBackupDriveFile } from '../lib/workspaceBackupDrive';
 import { getFounderBackupCopyDestination, isFounderBackupCopyScope } from '../lib/workspaceBackupCopy';
 import type { WorkspaceGoogleDriveSession } from '../lib/googleDriveWorkspace';
 import type { WorkspaceDriveSettings } from '../lib/workspaceDriveSettings';
@@ -46,6 +46,7 @@ export function useWorkspaceBackup({
   const [error, setError] = useState<string | null>(null);
   const autoAttemptKeyRef = useRef('');
   const [copying, setCopying] = useState(false);
+  const manualBusyRef = useRef(false);
   const [copyResult, setCopyResult] = useState<{fileId:string; ok:boolean; message:string; retryable:boolean} | null>(null);
   const canCopy = isFounderBackupCopyScope(user, workspaceContext, session, settings);
 
@@ -98,18 +99,17 @@ export function useWorkspaceBackup({
       throw new Error('Conecte o Google Drive deste workspace antes de gerar o backup.');
     }
 
+    if (trigger === 'manual' && manualBusyRef.current) throw new Error('Já existe um backup ou cópia em andamento.');
+    if (trigger === 'manual') manualBusyRef.current = true;
     setBackingUp(true);
     if (trigger === 'manual') setError(null);
     try {
-      let consultCopyId: string | undefined;
-      let copySetupFailed = false;
+      let consultCopyRequested = false;
       if (trigger === 'manual' && canCopy) {
         setCopyResult(null);
         try {
-          if (await getFounderBackupCopyDestination(user, workspaceContext, session, settings)) {
-            consultCopyId = await reserveWorkspaceBackupCopyId(session);
-          }
-        } catch { copySetupFailed = true; }
+          consultCopyRequested = !!(await getFounderBackupCopyDestination(user, workspaceContext, session, settings));
+        } catch { consultCopyRequested = true; }
       }
       const result = await createWorkspaceBackup({
         user,
@@ -117,19 +117,15 @@ export function useWorkspaceBackup({
         session,
         settings,
         trigger,
-        consultCopyId,
+        consultCopyRequested,
       });
       setStatus(result.status);
-      if (trigger === 'manual' && (consultCopyId || copySetupFailed)) {
-        if (copySetupFailed) {
-          setCopyResult({fileId:result.file.id, ok:false, retryable:false, message:'Backup salvo. Não foi possível reservar uma cópia segura; nenhuma cópia foi criada.'});
-        } else {
-          try {
-            await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId:result.file.id});
-            setCopyResult({fileId:result.file.id, ok:true, retryable:true, message:'Cópia em Consolidado de Dados verificada por SHA-256.'});
-          } catch {
-            setCopyResult({fileId:result.file.id, ok:false, retryable:true, message:'Backup salvo. A cópia não foi confirmada; repita somente a cópia.'});
-          }
+      if (trigger === 'manual' && consultCopyRequested) {
+        try {
+          await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId:result.file.id});
+          setCopyResult({fileId:result.file.id, ok:true, retryable:true, message:'Backup salvo. Cópia em Consolidado de Dados verificada por SHA-256.'});
+        } catch {
+          setCopyResult({fileId:result.file.id, ok:false, retryable:true, message:'Backup salvo. A cópia não foi confirmada; repita somente a cópia.'});
         }
       }
       await refreshHistory().catch(() => undefined);
@@ -141,19 +137,22 @@ export function useWorkspaceBackup({
       if (!message.includes('Já existe um backup')) setError(message);
       throw backupError;
     } finally {
+      if (trigger === 'manual') manualBusyRef.current = false;
       setBackingUp(false);
     }
   }, [canCopy, refreshHistory, session, settings, user, workspaceContext]);
 
   const retryCopy = useCallback(async (fileId: string) => {
     if (!user || !session || !settings || !isOperationalSectorContext(workspaceContext) || !canCopy) return;
+    if (manualBusyRef.current) return;
+    manualBusyRef.current = true;
     setCopying(true);
     try {
       await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId});
       setCopyResult({fileId, ok:true, retryable:true, message:'Cópia em Consolidado de Dados verificada por SHA-256.'});
     } catch {
-      setCopyResult({fileId, ok:false, retryable:true, message:'A cópia não foi confirmada. O backup original permanece preservado.'});
-    } finally { setCopying(false); }
+      setCopyResult({fileId, ok:false, retryable:true, message:'A cópia não foi confirmada. Nenhum backup foi gerado ou alterado nesta tentativa.'});
+    } finally { manualBusyRef.current = false; setCopying(false); }
   }, [canCopy, session, settings, user, workspaceContext]);
 
   useEffect(() => {

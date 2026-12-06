@@ -102,7 +102,7 @@ export function creditReportPdf(member:CreditMember,title:string,lines:CreditRep
     if(row.percent!==null&&row.percent!==undefined&&Number.isFinite(row.percent)){
       const w=70,fill=w*Math.min(100,Math.max(0,row.percent))/100;
       pdf.setDrawColor(0);pdf.setLineWidth(.12);pdf.rect(left,y+label.length*4,w,2.2,'S');
-      if(fill>0){pdf.setFillColor(0);pdf.rect(left,y+label.length*4,fill,2.2,'F');}
+      if(fill>0){pdf.setFillColor('#000000');pdf.rect(left,y+label.length*4,fill,2.2,'F');}
     }
     y+=h;
   }

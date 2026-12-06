@@ -202,7 +202,7 @@ export function WorkspaceBackupSection({
                     <p className="truncate text-[10px] font-black text-slate-700">{file.name}</p>
                     <p className="text-[9px] text-slate-400">{formatBytes(file.size)} · {formatDate(file.createdTime)}</p>
                   </div>
-                  {backup.canCopy && file.appProperties?.emprovexConsultCopyId && (
+                  {backup.canCopy && (file.appProperties?.emprovexConsultRequested === '1' || file.appProperties?.emprovexConsultCopyId) && (
                     <button type="button" disabled={backup.copying || backup.backingUp || backup.restoring}
                       onClick={() => void backup.retryCopy(file.id)} className="shrink-0 rounded-md border border-indigo-200 px-2 py-1 text-[9px] font-bold text-indigo-800">Verificar/copiar</button>
                   )}
