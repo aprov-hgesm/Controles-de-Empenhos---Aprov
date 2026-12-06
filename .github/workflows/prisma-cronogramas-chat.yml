@@ -23,6 +23,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:cronograma-email
+      - run: npm run test:harden-a1-pdf
+      - name: Publisher contracts and offline renewal (synthetic only)
+        run: node --experimental-transform-types --test tests/consulta-drive/w01.test.mjs ops/consulta-drive/projection-adapter.test.mjs ops/consulta-drive/publication.test.mjs ops/consulta-drive/producer.test.mjs
       - run: npm run typecheck
       - run: npm run build
   firestore:
