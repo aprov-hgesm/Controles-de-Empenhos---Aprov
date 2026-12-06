@@ -201,3 +201,39 @@ test('independent lookup returns original NE and NF, not generated reports',asyn
  const nf=await request.post(pdfPath,{headers:s.headers,data:{recordKey:source.key}});expect(nf.status()).toBe(200);expect(await nf.body()).toEqual(source.bytes);
  expect((await request.post(pdfPath,{headers:s.other,data:{recordKey:source.key}})).status()).toBe(403);
 });
+
+
+test('PRISMA cronograma: consulta de saldo e histórico, prévia dos dois PDFs, sem envio e sem alteração',async({request})=>{
+ const s=await setup(),source=await scenario(s.scope,'900004','CRONOGRAMAPREVIEW',{available:100,queue:false,staging:false});
+ const ne=new jsPDF();ne.text('NE FICTICIA '+source.empenho,20,20);
+ const bytes=Buffer.from(ne.output('arraybuffer')),sha=createHash('sha256').update(bytes).digest('hex'),objectKey='ne-cronograma-900004',folder='ne-private-demo';
+ const emp=decode(await read(s.scope,'empenhos',source.empenho));
+ await seed(s.scope,'empenhos',source.empenho,{...emp,items:[{...emp.items[0],received:20}],notaEmpenhoPdf:{id:'ne-original',originalName:'ne-cronograma.pdf',size:bytes.length,storage:{provider:'google-drive',status:'active',workspaceId:s.scope.workspace,objectKey,folderKey:folder,sha256:sha}}});
+ await seed(s.scope,'fiscalTestPdf',objectKey,{base64:bytes.toString('base64'),metadata:{id:objectKey,mimeType:'application/pdf',size:String(bytes.length),trashed:false,parents:[folder],permissions:[{type:'user'}],appProperties:{ownerApp:'EMPROVEX',emprovexWorkspaceId:s.scope.workspace,emprovexDocumentType:'empenho',emprovexEmpenhoId:source.empenho}}});
+ const colunas=[{id:'remessa_1',titulo:'1a Remessa',dataPrevista:'2026-12-15'},{id:'remessa_2',titulo:'2a Remessa',dataPrevista:'2027-01-15'}];
+ const distribuicao={A:{remessa_1:40,remessa_2:40}};
+ const envio={enviadoEm:'2026-12-01T12:00:00Z',remetente:'setor@example.test',destinatario:'fornecedor@example.test',assunto:'Envio ficticio',messageId:'simulated-history-1',fonteEmailFornecedor:'local'};
+ await seed(s.scope,'cronogramas',source.empenho,{id:source.empenho,empenhoId:source.empenho,dataCriacao:'2026-12-01',colunasEntregas:colunas,distribuicao,ultimoEnvioEmail:envio,historicoEnviosEmail:[envio]});
+ const api='/api/admin/consulta-drive/cronogramas',query=api+'?empenho='+source.empenho;
+ const beforeEmp=await read(s.scope,'empenhos',source.empenho),beforeCron=await read(s.scope,'cronogramas',source.empenho);
+ expect((await request.get(query,{headers:s.other})).status()).toBe(403);
+ const res=await request.get(query,{headers:s.headers});expect(res.status()).toBe(200);
+ const context=await res.json();expect(context.items[0].saldo).toBe(80);expect(context.envios).toHaveLength(1);
+ const payload={empenho:source.empenho,empenhoRevision:1,colunas,distribuicao};
+ expect((await request.post(api,{headers:s.other,data:payload})).status()).toBe(403);
+ const preview=await request.post(api,{headers:s.headers,data:payload});expect(preview.status()).toBe(200);
+ const draft=await preview.json();expect(draft.estado).toBe('preparado');expect(draft.enviado).toBe(false);expect(draft.anexos).toHaveLength(2);
+ expect(draft.remessas.map(r=>r.materiais[0].quantidade)).toEqual([40,40]);
+ for(const attachment of draft.anexos){
+  const actual=Buffer.from(attachment.base64,'base64');expect(actual.subarray(0,5).toString()).toBe('%PDF-');
+  expect(createHash('sha256').update(actual).digest('hex')).toBe(attachment.sha256);
+ }
+ expect(Buffer.from(draft.anexos[1].base64,'base64')).toEqual(bytes);
+ const saved=await request.post(api,{headers:s.headers,data:{empenho:source.empenho,empenhoRevision:1,usarSalvo:true}});expect(saved.status()).toBe(200);expect((await saved.json()).remessas).toEqual(draft.remessas);
+ expect((await request.post(api,{headers:s.headers,data:{...payload,empenhoRevision:0}})).status()).toBe(409);
+ expect((await request.post(api,{headers:s.headers,data:{...payload,distribuicao:{A:{remessa_1:41,remessa_2:40}}}})).status()).toBe(409);
+ expect((await request.post(api,{headers:s.headers,data:{...payload,colunas:[{...colunas[0],dataPrevista:'2026-02-30'}]}})).status()).toBe(422);
+ expect((await request.post(api,{headers:s.headers,data:{...payload,distribuicao:{A:{remessa_1:-1}}}})).status()).toBe(422);
+ expect(await read(s.scope,'empenhos',source.empenho)).toEqual(beforeEmp);
+ expect(await read(s.scope,'cronogramas',source.empenho)).toEqual(beforeCron);
+});
