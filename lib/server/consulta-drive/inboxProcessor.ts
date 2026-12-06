@@ -1,7 +1,7 @@
 // Single orchestration layer; no financial confirmation or mail-send operation is exposed.
 import {createHash,randomUUID} from 'node:crypto';
 import {FiscalFirestore,FiscalError,fiscalEmulator,requireFiscal,type Data} from './fiscalFirestore';
-import {ingestPrivateDemoInput,readPrivateDemoInput} from './fiscalIntake';
+import {ingestDemoPdf} from './fiscalIntake';
 import {registeredEmpenhoPdf} from './empenhoPdfDownload';
 import {registeredFiscalPdf} from './fiscalPdf';
 import {prepareCronogramaPreview,readCronogramaContext} from './cronogramaPreview';
@@ -13,6 +13,7 @@ export interface InboxTransport {
   // Lists only private request packages, not all PDFs or all files in the Drive.
   list(folder:'Entrada'|'Pendentes'):Promise<string[]>;
   read(packageId:string):Promise<unknown>;
+  readPdf(packageId:string,fileId:string):Promise<{bytes:Buffer;name:string}>;
   // Idempotent result write, with output PDFs as separate files. The result is committed last.
   writeResult(packageId:string,result:Result):Promise<void>;
   // Repeated move to the same destination must succeed. Never delete input or definitive PDFs.
@@ -51,14 +52,15 @@ async function pdfOutput(response:Response,nome:string):Promise<DocumentOutput>{
   requireFiscal(bytes.length>5&&bytes.length<=500000&&bytes.subarray(0,5).toString()==='%PDF-',422,'PDF inválido ou acima do limite de homologação.');
   return {nome,sha256:sha(bytes),base64:bytes.toString('base64')};
 }
-async function execute(db:FiscalFirestore,request:Request,j:Job):Promise<Result>{
+async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxTransport,packageId:string):Promise<Result>{
   const p=j.parametros;
   const sub=(body:Data)=>new Request('http://localhost/integration',{method:'POST',headers:request.headers,body:JSON.stringify(body)});
   if(j.operacao==='pre-cadastrar-nf'){
     requireFiscal(typeof p.fileId==='string'&&idPattern.test(p.fileId)&&typeof p.sha256==='string'&&hashPattern.test(p.sha256),422,'PDF e hash obrigatórios.');
-    const input=await readPrivateDemoInput(db,p.fileId);
-    requireFiscal(sha(input.bytes)===p.sha256&&(j.origem==='chat'?input.origin==='chat-pdf':input.origin==='gmail-pdf'),422,'Origem ou integridade do PDF divergente.');
-    const r=await ingestPrivateDemoInput(db,p.fileId);
+    const input=await transport.readPdf(packageId,p.fileId);
+    requireFiscal(sha(input.bytes)===p.sha256&&(p.documentoOrigem===undefined||p.documentoOrigem==='pdf'||p.documentoOrigem==='foto'),422,'Origem ou integridade do PDF divergente.');
+    const origin=p.documentoOrigem==='foto'?'foto-pdf':j.origem==='chat'?'chat-pdf':'gmail-pdf';
+    const r=await ingestDemoPdf(db,p.fileId,{...input,origin});
     if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
     return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
   }
@@ -114,7 +116,7 @@ async function processPackage(db:FiscalFirestore,request:Request,transport:Inbox
     await transport.move(packageId,'Entrada',destination(claim.result));return {packageId,state:claim.result.estado,replay:true};
   }
   let result:Result;
-  try{result=await execute(db,request,j);}catch(e){result=reply(j.id,j.operacao,'pendente',errorText(e));}
+  try{result=await execute(db,request,j,transport,packageId);}catch(e){result=reply(j.id,j.operacao,'pendente',errorText(e));}
   // All supported operations are read-only or idempotent intake. A future mail/send operation
   // MUST have a durable approval + external side-effect reconciliation, not this retry path.
   await transport.writeResult(packageId,result);
