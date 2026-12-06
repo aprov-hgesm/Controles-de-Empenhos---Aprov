@@ -6,6 +6,8 @@ on:
       - 'lib/server/backupCopyReservation*'
       - 'lib/controle-credito/reports/creditPdf.ts'
       - 'scripts/backup-copy-reservation.test.mjs'
+      - 'scripts/backup-copy-runtime.test.mjs'
+      - 'scripts/workspace-backup-disaster.test.mjs'
       - 'scripts/controle-credito-pdf-render.test.mjs'
       - 'lib/workspaceBackup*'
       - 'hooks/useWorkspaceBackup.ts'
@@ -51,6 +53,7 @@ jobs:
           node-version: '24.22.1'
           cache: npm
       - run: npm ci
+      - run: node --test scripts/backup-copy-runtime.test.mjs
       - run: npm run typecheck
       - run: npm run test:controle-credito
       - run: npm run build

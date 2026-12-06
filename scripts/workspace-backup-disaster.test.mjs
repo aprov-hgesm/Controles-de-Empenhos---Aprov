@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
+import {createHash,randomUUID} from 'node:crypto';
+import {claimBackupCopyReservation} from '../lib/server/backupCopyReservation.mjs';
 import test from 'node:test';
 import { initializeApp, deleteApp } from 'firebase/app';
 import {
@@ -305,4 +307,31 @@ test('backup lógico reconstrói workspace após perda isolada sem sobrescrever 
   assert.equal(classes.data()?.classes?.[0]?.code, 'PASA');
 
   await deleteApp(app);
+});
+
+test('reservation is atomic in Firestore Emulator and inaccessible to sector SDK',async()=>{
+  assert.equal(PROJECT_ID,'demo-emprovex-backup');
+  const sourceId='fixture_'+randomUUID().replaceAll('-','');
+  const workspaceId='fixture-workspace';
+  const collectionUrl=FIRESTORE_BASE+'/backupConsultCopyReservations';
+  const input={collectionUrl,sourceId,workspaceId,sha256:'a'.repeat(64),uid:'fixture-founder',folderId:'folder_fixture',
+    request:(url,init)=>fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer owner'}})};
+  const winners=await Promise.all(['candidate_01','candidate_02','candidate_03'].map(candidateId=>claimBackupCopyReservation({...input,candidateId})));
+  assert.ok(winners.every(id=>id===winners[0]));
+  assert.equal(await claimBackupCopyReservation(input),winners[0]);
+  const key=createHash('sha256').update(workspaceId+'\0'+sourceId).digest('hex');
+  const identity=await createVerifiedUser('reservation-'+sourceId+'@example.test');
+  const app=initializeApp({projectId:PROJECT_ID,apiKey:API_KEY},sourceId);
+  try {
+    const auth=getAuth(app);
+    connectAuthEmulator(auth,AUTH_BASE,{disableWarnings:true});
+    const credential=await signInWithEmailAndPassword(auth,identity.email,PASSWORD);
+    const token=await credential.user.getIdToken();
+    const url=collectionUrl+'/'+key;
+    const read=await fetch(url,{headers:{Authorization:'Bearer '+token}});
+    assert.equal(read.status,403);
+    const write=await fetch(url,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:{copyId:{stringValue:'wrong_candidate'}}})});
+    assert.equal(write.status,403);
+    assert.equal(await claimBackupCopyReservation(input),winners[0]);
+  } finally {await deleteApp(app);}
 });
