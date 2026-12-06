@@ -1,0 +1,7 @@
+{
+  "empenhos":{"NE-A":{"items":[{"id":"I","unit":"CX","quantity":7,"received":2,"unitPrice":4},{"id":"LEGADO","quantity":1}]}},
+  "invoices":{"registro-A":{"id":"NF-A","empenhoId":"NE-A","localizacaoAtual":"TESOURARIA","numeroNS":"NS-A","tesourariaDate":"2026-01-05","notaFiscalPdf":{"objectKey":"omitido"}}},
+  "cronogramas":{"NE-A":{"empenhoId":"NE-A","colunasEntregas":[{"id":"R","dataPrevista":"2026-01-07"}],"distribuicao":{"I":{"R":2}},"ultimoEnvioEmail":{"messageId":"ENV-A","enviadoEm":"2026-01-03","remessas":[{"id":"R","materiais":[{"itemId":"I","unidade":"CX","quantidade":2}]}]}}},
+  "alerts":{"alerta-A":{"status":"NOVO","source":"EMPENHO","empenhoId":"NE-A"}},
+  "auditEvents":{"evento-A":{"entityType":"invoice","entityId":"registro-A","operation":"ns.assign","createdAt":"2026-01-05"}}
+}

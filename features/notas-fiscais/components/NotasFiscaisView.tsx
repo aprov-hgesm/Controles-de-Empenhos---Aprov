@@ -125,6 +125,18 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
   const { comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, organizationShortName, editingInvoice, empenhoClasses, empenhos, formatDateOnly, formatDateTime, handleDeleteAllComissoes, handleDeleteAllInvoices, handleDeleteInvoice, handleDownloadTermoRecebimento, handleTermoRecebimentoAction, handleDownloadLiquidacaoConsolidada, handleEditInvoice, handleEmpenhoDocumentUploaded, handleInvoiceDocumentUploaded, handleInvoiceMirrorDocumentUploaded, handleInvoiceAuthenticityUploaded, handleInvoiceOtherDocumentUploaded, handleInvoiceOtherDocumentRemoved, handleMarkComissao, handleMarkTesouraria, handleSaveSpedNup, handleUpdateInvoiceLocation, handleSaveComissao, handleSaveInvoice, invoices, setInvoices, nfDate, nfEmpenhoFilter, nfMonthFilter, nfNumber, nfQuantities, nfPdfFile, setNfPdfFile, nfSearch, nfSortOrder, nfSubTab, nfTramitacaoFilter, selectedNFCommitmentId, setActiveTab, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, setEditingEmpenhoId, setEditingInvoice, setNfDate, setNfEmpenhoFilter, setNfMonthFilter, setNfNumber, setNfQuantities, setNfSearch, setNfSortOrder, setNfSubTab, setNfTramitacaoFilter, setSelectedNFCommitmentId, showToast, uniqueNfMonths, user } = context;
   const { mode } = useVisualMode();
   const nfPdfInputRef = useRef<HTMLInputElement>(null);
+  const [fiscal,setFiscal]=useState({emitente:'',serie:'',destinatario:'',total:'',reviewed:false});
+  const [fiscalMode,setFiscalMode]=useState(false);
+  React.useEffect(()=>{
+    let alive=true;
+    if(!user)return;
+    void import('../../../lib/operationalPaths').then(async p=>{
+      const {getDoc}=await import('firebase/firestore');
+      const gate=await getDoc(p.operationalSettingsDocRef(p.getCurrentOperationalScope(user.uid),'fiscalReceiptV2'));
+      if(alive)setFiscalMode(gate.exists());
+    }).catch(()=>{if(alive)setFiscalMode(false);});
+    return()=>{alive=false;};
+  },[user]);
   const [visibleInvoiceCount, setVisibleInvoiceCount] = useState(24);
   // O PDF em rascunho pertence à sessão operacional, não à aba montada.
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
@@ -698,12 +710,12 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                         const currentLocation = invoiceMeta?.currentLocation ?? getInvoiceLocation(inv);
 
                         return (
-                        <div key={getInvoiceRecordKey(inv)} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all">
+                        <div key={getInvoiceRecordKey(inv)} data-testid={'invoice-record-'+getInvoiceRecordKey(inv)} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all">
                           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-gray-50">
                             <div>
                               <div className="flex items-center gap-2">
                                 <span className="bg-blue-50 text-[#00288e] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">
-                                  NF-e #{inv.id}
+                                  NF-e #{inv.id}{inv.fiscalSeries!==undefined?' · Série '+inv.fiscalSeries:''}
                                 </span>
                                 {inv.termoNumero && (
                                   <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-emerald-100 flex items-center gap-1">
@@ -1118,7 +1130,7 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                       <div>
                         <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Data de Emissão da NF</label>
                         <input 
-                          type="date" 
+                          type="date" aria-label="Data de Emissão da NF"
                           value={nfDate}
                           onChange={(e) => setNfDate(e.target.value)}
                           className="w-full h-12 px-4 bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:border-[#00288e] outline-none font-semibold text-sm text-[#0b1c30] transition-colors shadow-inner"
@@ -1126,6 +1138,10 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                       </div>
                     </div>
 
+                    {fiscalMode&&!editingInvoice&&<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {([['emitente','CNPJ do emitente'],['serie','Série da NF-e'],['destinatario','CNPJ do destinatário'],['total','Total do DANFE (R$)']] as const).map(([key,label])=><label key={key} className="text-xs font-bold text-gray-600">{label}<input value={fiscal[key]} onChange={e=>setFiscal(old=>({...old,[key]:e.target.value,reviewed:false}))} className="mt-1 w-full rounded-xl border p-3 text-sm" inputMode={key==='serie'?'numeric':key==='total'?'decimal':'text'}/></label>)}
+                      <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={fiscal.reviewed} onChange={e=>setFiscal(old=>({...old,reviewed:e.target.checked}))}/> Conferi a série, o destinatário, os itens e os valores no PDF.</label>
+                    </div>}
                     <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
                       <input ref={nfPdfInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handleNfPdfSelection} />
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1136,7 +1152,7 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                           ) : editingInvoice?.notaFiscalPdf ? (
                             <p className="text-xs font-semibold text-gray-600 truncate mt-1">Atual: {editingInvoice.notaFiscalPdf.originalName}. Selecione outro PDF somente para substituir.</p>
                           ) : (
-                            <p className="text-xs text-gray-500 font-medium mt-1">Opcional. Anexe o PDF digitalizado da NF; o arquivo ficará em armazenamento privado.</p>
+                            <p className="text-xs text-gray-500 font-medium mt-1">{fiscalMode?'Obrigatório para o cadastro fiscal: DANFE em PDF, inclusive PDF de foto.':'Opcional. Anexe o PDF digitalizado da NF; o arquivo ficará em armazenamento privado.'}</p>
                           )}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
@@ -1271,8 +1287,8 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                                   if (isSavingInvoice) return;
                                   setIsSavingInvoice(true);
                                   try {
-                                    const saved = await handleSaveInvoice(nfPdfFile);
-                                    if (saved) setNfPdfFile(null);
+                                    const saved = await handleSaveInvoice(nfPdfFile,fiscal);
+                                    if (saved) {setNfPdfFile(null);setFiscal({emitente:'',serie:'',destinatario:'',total:'',reviewed:false});}
                                   } finally {
                                     setIsSavingInvoice(false);
                                   }
