@@ -17,7 +17,7 @@ function validHttps(value){try{const u=new URL(value);return u.protocol==='https
 export function validateConfig(c,env=process.env){
  const scope=pilotScope(env);
  checked(env.PRISMA_CONSENT_ENABLED==='1'&&c?.schemaVersion===1&&c.source==='synthetic-only'&&
-   Object.entries(scope).every(([k,v])=>c.scope?.[k]===v)&&
+   Object.keys(c.scope||{}).length===3&&Object.entries(scope).every(([k,v])=>c.scope?.[k]===v)&&
    typeof c.accountEmail==='string'&&c.accountEmail===env.PRISMA_DRIVE_ACCOUNT_EMAIL?.trim().toLowerCase()&&c.accountEmail.includes('@')&&
    typeof c.iapAudience==='string'&&/^\/projects\/\d+\/locations\/southamerica-east1\/services\/emprovex-drive-homolog-consent$/.test(c.iapAudience)&&
    validHttps(c.redirectUri)&&
@@ -69,7 +69,7 @@ export function consentService({env=process.env,loadConfig=async()=>JSON.parse(a
    const c=validateConfig(await loadConfig(),env);
    const session=await identify(req.headers['x-goog-iap-jwt-assertion'],c,{now});
    checked(session?.uid===c.scope.founder&&session.email===c.accountEmail&&typeof session.subject==='string'&&session.subject.length>0,'IDENTIDADE_NEGADA');
-   if(u.pathname==='/consent/done')return safeResponse(res,200,'Autorização concluída. Pode fechar esta página. '+(c.oauthMode==='testing'?'Modo Testing: acesso offline ao Drive pode expirar em sete dias.':'O acesso permanece válido enquanto a autorização do Google estiver ativa.'));
+   if(u.pathname==='/consent/done')return safeResponse(res,200,'Retorno do consentimento. A publicação de teste é necessária para comprovar o acesso. '+(c.oauthMode==='testing'?'Modo Testing: acesso offline ao Drive pode expirar em sete dias.':'O acesso permanece válido enquanto a autorização do Google estiver ativa.'));
    const storage=await journal(c.consentBucket);
    const cfg={...c.scope,enabled:true,clientId:c.clientId,clientSecret:c.clientSecret,redirectUri:c.redirectUri,
      authorize:async s=>Object.entries(c.scope).every(([k,v])=>s[k]===v)};
