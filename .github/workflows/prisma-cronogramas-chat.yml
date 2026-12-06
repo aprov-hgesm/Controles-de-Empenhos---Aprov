@@ -42,7 +42,7 @@ jobs:
       - name: Build and smoke-test private publisher image (no Google credentials)
         run: |
           docker build -f ops/consulta-drive/Dockerfile -t emprovex-publisher-test .
-          docker run --rm emprovex-publisher-test node --input-type=module -e "await import('./ops/consulta-drive/producer.mjs'); console.log('Runtime producer loaded')"
+          docker run --rm emprovex-publisher-test node --input-type=module -e "await import('./ops/consulta-drive/pilot.mjs'); await import('./ops/consulta-drive/consent-server.mjs'); console.log('Synthetic producer and consent loaded')"
           docker run --rm -d --name emprovex-publisher-test -p 127.0.0.1:18080:8080 emprovex-publisher-test
           trap 'docker stop emprovex-publisher-test >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 20); do
