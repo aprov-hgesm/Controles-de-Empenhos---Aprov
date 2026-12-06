@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-ge464bb9bee1e-61",
-  "sourceSha": "e464bb9bee1e5911968cc8e4d54ddd469f039a33",
-  "reason": "Publicação expressamente solicitada do refinamento visual do painel Drive PR #577. Stage 47707213336 SUCCESS, revisão Ready com 0% tráfego, digest sha256:ac41a1b6697595618f96f9ff951bb4eb1297dea5fdaba144cbabbb01ec0d641b. Application CI 47707213296 e Core Protection 47707213254 SUCCESS; oito workflows do PR e 79 testes direcionados aprovados. Promover somente revisão homologada pelo pipeline oficial com rollback. Sem alteração de IAM, Rules, rotina das 22h ou PR #575."
+  "revision": "emprovex-cloudrun-candidate-g136eba929c84-62",
+  "sourceSha": "136eba929c843e61b8de2cdf348950422839e959",
+  "reason": "Publicação expressamente solicitada da etapa Danúzio 2 PR #578. Oito workflows do PR aprovados; 90/90 testes específicos, Application CI 47713167856, Core Protection 47713167850 e stage 47713167877 SUCCESS. Digest sha256:ea86278ec2eeff4bfcc656d4203b472ccd0ae3cdf2b5accc236637a82ff1702b. Promover revisão homologada via pipeline oficial com rollback; rotina das 22h segue bloqueada até infraestrutura, consentimento e piloto real."
 }
