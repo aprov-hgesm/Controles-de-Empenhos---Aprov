@@ -96,8 +96,9 @@ async function status(c:Cloud){
   catch{needsReconnect=true;}
  }
  const run=await c.store.read('backupOfflineRuns/'+HGESM_WORKSPACE_ID+'_'+localDay());
- return {available:true,clientId:cfg.clientId,authorized,needsReconnect,pilotVerified:s?.value.pilotVerified===true,
-  scheduleEnabled:authorized&&s?.value.pilotVerified===true&&s.value.scheduleRequested&&await schedulerEnabled(c),
+ const schedulerReady=authorized&&s?.value.pilotVerified===true&&await schedulerEnabled(c);
+ return {available:true,clientId:cfg.clientId,authorized,needsReconnect,pilotVerified:s?.value.pilotVerified===true,schedulerReady,scheduleRequested:s?.value.scheduleRequested===true,
+  scheduleEnabled:schedulerReady&&s?.value.scheduleRequested===true,
   lastState:s?.value.lastState==='failed'&&run?.data.state==='reserved'?'failed':run?.data.state||s?.value.lastState||null,lastAt:run?.data.completedAt||run?.data.lastAttemptAt||s?.value.lastAt||null,lastSuccessAt:s?.value.lastSuccessAt||null};
 }
 export async function GET(request:Request){
@@ -160,7 +161,7 @@ export async function POST(request:Request){
    // A refreshed token must see both original folders; no new destinations are created.
    const token=await renewGrant(cfg,bound);await verifyFolders(drive(c,token),await scope(c));
    const version=await c.secrets.add(bound);
-   check(await c.store.cas(path,{uid:c.uid,version,authorized:true,pilotVerified:false,scheduleRequested:false,authorizedAt:new Date().toISOString()},old?.doc||null),'CONFLICT');
+   check(await c.store.cas(path,{uid:c.uid,version,authorized:true,pilotVerified:false,scheduleRequested:true,authorizedAt:new Date().toISOString()},old?.doc||null),'CONFLICT');
   }else if(data.action==='enable'&&Object.keys(data).length===1){
    if(!old?.value.authorized||!old.value.pilotVerified||!await schedulerEnabled(c))return reply({ok:false,reason:'pilot-or-scheduler-pending'},409);
    check(await c.store.cas(path,{...old.value,scheduleRequested:true},old.doc),'CONFLICT');
