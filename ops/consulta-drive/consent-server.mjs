@@ -7,7 +7,8 @@ import {begin,finish} from './consent.mjs';
 import {checked,connect,JobError} from './drive.mjs';
 import {openJournal} from './server.mjs';
 import {getCloudRunAccessToken,isCloudRunRuntime} from '../../lib/server/cloudRunServiceIdentity.mjs';
-import {pilotScope,validBucket,PILOT_PROJECT} from './pilot.mjs';
+import {pilotScope,validBucket,PILOT_PROJECT,validatePilotGrant} from './pilot.mjs';
+import {approvedOrigin,statusReader} from '../../lib/server/consulta-drive/consentBridge.mjs';
 const digest=v=>createHash('sha256').update(v).digest('hex');
 const statePattern=/^[A-Za-z0-9_-]{43}$/;
 const cookieName='__Host-emprovex-consent';
@@ -57,19 +58,63 @@ export async function saveGrant(config,grant,{fetcher=fetch,tokenProvider=getClo
  });
  checked(response.ok,'ARMAZENAMENTO_INDISPONIVEL');
 }
+// Secret metadata and grant are read only by the dedicated consent identity.
+export async function readStoredGrant(config,{fetcher=fetch,tokenProvider=getCloudRunAccessToken}={}){
+ const token=await tokenProvider(),url='https://secretmanager.googleapis.com/v1/'+config.grantSecret;
+ const opts={headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)};
+ const meta=await fetcher(url,opts);
+ checked(meta.ok&&(await meta.json()).name===config.grantSecret,'ARMAZENAMENTO_INDISPONIVEL');
+ const r=await fetcher(url+'/versions/latest:access',{...opts,signal:AbortSignal.timeout(5000)});
+ if(r.status===404)return null;
+ checked(r.ok,'ARMAZENAMENTO_INDISPONIVEL');
+ const data=(await r.json()).payload?.data;
+ checked(typeof data==='string'&&data.length>0&&data.length<64000,'CONCESSAO_PILOTO_INVALIDA');
+ return JSON.parse(Buffer.from(data,'base64').toString('utf8'));
+}
+async function readProtectedStatus(c,env,{readGrant,journal,openDrive}){
+ const origin=approvedOrigin(env);
+ checked(origin&&c.redirectUri===origin+'/consent/callback'&&
+   c.iapAudience==='/projects/'+env.PRISMA_CONSOLIDADO_PROJECT_NUMBER+'/locations/southamerica-east1/services/emprovex-drive-homolog-consent','CONFIG_CONSENTIMENTO_INVALIDA');
+ const binding=digest(JSON.stringify([c.scope.founder,c.scope.workspace,c.scope.ug]));
+ const storage=await journal(c.consentBucket);
+ const reservation=await storage.read('consent/folder/'+binding);
+ const grant=await readGrant(c);
+ let state='authorization-pending';
+ if(grant!==null){
+   const valid=validatePilotGrant(grant,{...env,PRISMA_PUBLISHER_JOURNAL_BUCKET:c.journalBucket});
+   checked(valid.scope.output===reservation?.output&&valid.oauth.client_id===c.clientId&&valid.oauth.client_secret===c.clientSecret&&valid.oauthMode===c.oauthMode,'CONCESSAO_PILOTO_INVALIDA');
+   try{
+     const drive=await openDrive(valid.oauth);
+     checked(await drive.accountEmail()===c.accountEmail,'CONTA_DRIVE_DIVERGENTE');
+     await drive.folder(valid.scope.output,'Consulta',binding);
+     state='authorized';
+   }catch(e){
+     if(!(e instanceof JobError)||!['CONSENTIMENTO_REVOGADO_OU_EXPIRADO','CONSENTIMENTO_INVALIDO'].includes(e.message))throw e;
+     state='needs-reconnect';
+   }
+ }
+ return {schemaVersion:1,source:'synthetic-only',founder:c.scope.founder,workspace:c.scope.workspace,ug:c.scope.ug,callback:c.redirectUri,state,oauthMode:c.oauthMode,scheduleEnabled:false};
+}
 // Server-side, durable state with atomic one-time claim (GCS generation precondition).
 export function consentService({env=process.env,loadConfig=async()=>JSON.parse(await readFile('/secrets/prisma/pilot-config.json','utf8')),
-  identify=verifyIapAssertion,journal=openJournal,openDrive=connect,exchange=fetch,store=saveGrant,now=Date.now}={}){
+  identify=verifyIapAssertion,journal=openJournal,openDrive=connect,exchange=fetch,store=saveGrant,readGrant=readStoredGrant,now=Date.now}={}){
  return createServer(async(req,res)=>{
   let clear=false;
   try{
    const u=new URL(req.url,'http://localhost');
-   if(req.method!=='GET'||!['/consent/start','/consent/callback','/consent/done'].includes(u.pathname))return safeResponse(res,404,'Não encontrado.');
+   if(req.method!=='GET'||!['/consent/start','/consent/callback','/consent/done','/consent/status'].includes(u.pathname))return safeResponse(res,404,'Não encontrado.');
    checked(isCloudRunRuntime(env),'CONFIG_CONSENTIMENTO_INVALIDA');
    const c=validateConfig(await loadConfig(),env);
+   if(u.pathname==='/consent/status'){
+     checked(!u.search&&approvedOrigin(env),'CONFIG_CONSENTIMENTO_INVALIDA');
+     const reader=await identify(req.headers['x-goog-iap-jwt-assertion'],{...c,accountEmail:statusReader},{now});
+     checked(reader?.email===statusReader&&typeof reader.subject==='string'&&reader.subject.length>0,'IDENTIDADE_NEGADA');
+     const value=await readProtectedStatus(c,env,{readGrant,journal,openDrive});
+     return safeResponse(res,200,JSON.stringify(value),{'Content-Type':'application/json; charset=utf-8'});
+   }
    const session=await identify(req.headers['x-goog-iap-jwt-assertion'],c,{now});
    checked(session?.uid===c.scope.founder&&session.email===c.accountEmail&&typeof session.subject==='string'&&session.subject.length>0,'IDENTIDADE_NEGADA');
-   if(u.pathname==='/consent/done')return safeResponse(res,200,'Retorno do consentimento. A publicação de teste é necessária para comprovar o acesso. '+(c.oauthMode==='testing'?'Modo Testing: acesso offline ao Drive pode expirar em sete dias.':'O acesso permanece válido enquanto a autorização do Google estiver ativa.'));
+   if(u.pathname==='/consent/done')return safeResponse(res,200,'Retorno do consentimento. Feche esta aba e volte à janela do EMPROVEX: o servidor verificará a autorização. A publicação de teste ainda é necessária. '+(c.oauthMode==='testing'?'Modo Testing: acesso offline ao Drive pode expirar em sete dias.':'O acesso permanece válido enquanto a autorização do Google estiver ativa.'));
    const storage=await journal(c.consentBucket);
    const cfg={...c.scope,enabled:true,clientId:c.clientId,clientSecret:c.clientSecret,redirectUri:c.redirectUri,
      authorize:async s=>Object.entries(c.scope).every(([k,v])=>s[k]===v)};
