@@ -23,7 +23,7 @@ function num(n:bigint):number{
   const v=Number(decimal);requireFiscal(Number.isFinite(v)&&exact(v)===n,422,'Quantidade ou valor fora da precisão segura.');return v;
 }
 function date(s:unknown){requireFiscal(typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s,422,'Data fiscal inválida.');return s;}
-function fiscalMeta(m:unknown,gate:Gate):FiscalMeta {
+export function fiscalMeta(m:unknown,gate:Gate):FiscalMeta {
   const v=m as FiscalMeta;const id=v&&fiscalIdentity(v);
   requireFiscal(id&&v.seriesVerified===true&&v.reviewed===true&&normalizeSupplierCnpj(v.destinatario)===gate.recipientCnpj&&isValidSupplierCnpj(gate.recipientCnpj)&&Array.isArray(v.itens)&&v.itens.length>0&&v.itens.length<=100,422,'Identidade, destinatário, série ou itens exigem revisão.');
   date(v.data);exact(v.total);
