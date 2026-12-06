@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {createDriveInbox} from './inbox-drive.mjs';
 
 export const scope = 'https://www.googleapis.com/auth/drive.file';
 const files = 'https://www.googleapis.com/drive/v3/files';
@@ -35,8 +36,9 @@ export async function connect(secret, fetcher = fetch) {
       file.permissions[0].type === 'user' && file.permissions[0].role === 'owner';
   }
   return {
+    inbox(config) { return createDriveInbox(request, config); },
     async createFolder(id, name, binding) {
-      checked(['Consulta', 'Entrada'].includes(name), 'DESTINO_INVALIDO');
+      checked(['Consulta', 'Entrada', 'Concluídas', 'Pendentes'].includes(name), 'DESTINO_INVALIDO');
       const r = await request(files, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, name, mimeType: 'application/vnd.google-apps.folder', appProperties: { prismaBinding: binding } }) });
       checked(r.ok || r.status === 409, 'CRIACAO_PASTA_FALHOU');
