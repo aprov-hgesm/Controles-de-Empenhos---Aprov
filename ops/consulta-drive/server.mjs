@@ -30,12 +30,20 @@ export async function openJournal(bucket, fetcher = fetch) {
   } };
 }
 
-function runtime() {
-  return { enabled: process.env.PRISMA_DRIVE_HOMOLOG === '1', async load() {
-    const config = JSON.parse(await readFile('/secrets/prisma/grant.json', 'utf8'));
-    const producer = await import('./producer.mjs'); // adaptador W01/W00 na imagem de integração
-    return { scope: config.scope, authorize: producer.authorize, produce: producer.produce,
-      drive: () => connect(config.oauth), journal: await openJournal(config.journalBucket) };
+export function runtime({env=process.env,loadGrant=async()=>JSON.parse(await readFile('/secrets/prisma/grant.json','utf8')),openDrive=connect,journal=openJournal}={}) {
+  // The packaged publisher is restricted to synthetic-only homologation. No fallback to operational data.
+  return { enabled: env.PRISMA_DRIVE_HOMOLOG === '1', publicationOnly:true, async load() {
+    const {pilotScope,validatePilotGrant,createSyntheticProducer}=await import('./pilot.mjs');
+    pilotScope(env);
+    let grant;
+    try { grant=await loadGrant(); } catch { throw new JobError('CONSENTIMENTO_AUSENTE'); }
+    const config=validatePilotGrant(grant,env);
+    const producer=await createSyntheticProducer(config.scope);
+    return { scope: config.scope, ...producer, drive: async()=>{
+      const drive=await openDrive(config.oauth);
+      checked(await drive.accountEmail()===config.accountEmail,'CONTA_DRIVE_DIVERGENTE');
+      return drive;
+    }, journal:await journal(config.journalBucket) };
   } };
 }
 export function service(deps = runtime(), clock = Date.now) {
