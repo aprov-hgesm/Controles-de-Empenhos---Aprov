@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g136eba929c84-62",
-  "sourceSha": "136eba929c843e61b8de2cdf348950422839e959",
-  "reason": "Publicação expressamente solicitada da etapa Danúzio 2 PR #578. Oito workflows do PR aprovados; 90/90 testes específicos, Application CI 47713167856, Core Protection 47713167850 e stage 47713167877 SUCCESS. Digest sha256:ea86278ec2eeff4bfcc656d4203b472ccd0ae3cdf2b5accc236637a82ff1702b. Promover revisão homologada via pipeline oficial com rollback; rotina das 22h segue bloqueada até infraestrutura, consentimento e piloto real."
+  "revision": "emprovex-cloudrun-candidate-g8d0029483e84-63",
+  "sourceSha": "8d0029483e84c7a3e521650758c1f3587fd076e1",
+  "reason": "Publicação do diagnóstico seguro Danúzio 3 PR #579 expressamente solicitada. 7/7 workflows PR aprovados; Application CI 47717684184, Core Protection 47717684185 e stage 47717684144 SUCCESS. Digest sha256:9c27b1cdd7dc7bd6b84fd6012bdbfd1515582ae93e6174ebb95f1c20da3c3714. Timeout 300s verificado pelo proprietário no Cloud Shell. Promover somente a revisão homologada via pipeline com rollback. Scheduler permanece PAUSED; não autoriza piloto ou ativação."
 }
