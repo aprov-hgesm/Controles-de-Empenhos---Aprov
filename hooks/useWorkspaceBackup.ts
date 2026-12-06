@@ -7,6 +7,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   createWorkspaceBackup,
+  copyExistingWorkspaceBackup,
   listWorkspaceBackupHistory,
   planWorkspaceRestore,
   restoreWorkspaceBackupMissingOnly,
@@ -15,7 +16,8 @@ import {
   type WorkspaceRestorePlan,
   type WorkspaceRestoreResult,
 } from '../lib/workspaceBackup';
-import type { WorkspaceBackupDriveFile } from '../lib/workspaceBackupDrive';
+import { reserveWorkspaceBackupCopyId, type WorkspaceBackupDriveFile } from '../lib/workspaceBackupDrive';
+import { getFounderBackupCopyDestination, isFounderBackupCopyScope } from '../lib/workspaceBackupCopy';
 import type { WorkspaceGoogleDriveSession } from '../lib/googleDriveWorkspace';
 import type { WorkspaceDriveSettings } from '../lib/workspaceDriveSettings';
 import {
@@ -43,6 +45,9 @@ export function useWorkspaceBackup({
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const autoAttemptKeyRef = useRef('');
+  const [copying, setCopying] = useState(false);
+  const [copyResult, setCopyResult] = useState<{fileId:string; ok:boolean; message:string; retryable:boolean} | null>(null);
+  const canCopy = isFounderBackupCopyScope(user, workspaceContext, session, settings);
 
   useEffect(() => {
     if (!isOperationalSectorContext(workspaceContext)) {
@@ -96,15 +101,38 @@ export function useWorkspaceBackup({
     setBackingUp(true);
     if (trigger === 'manual') setError(null);
     try {
+      let consultCopyId: string | undefined;
+      let copySetupFailed = false;
+      if (trigger === 'manual' && canCopy) {
+        setCopyResult(null);
+        try {
+          if (await getFounderBackupCopyDestination(user, workspaceContext, session, settings)) {
+            consultCopyId = await reserveWorkspaceBackupCopyId(session);
+          }
+        } catch { copySetupFailed = true; }
+      }
       const result = await createWorkspaceBackup({
         user,
         context: workspaceContext,
         session,
         settings,
         trigger,
+        consultCopyId,
       });
       setStatus(result.status);
-      await refreshHistory();
+      if (trigger === 'manual' && (consultCopyId || copySetupFailed)) {
+        if (copySetupFailed) {
+          setCopyResult({fileId:result.file.id, ok:false, retryable:false, message:'Backup salvo. Não foi possível reservar uma cópia segura; nenhuma cópia foi criada.'});
+        } else {
+          try {
+            await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId:result.file.id});
+            setCopyResult({fileId:result.file.id, ok:true, retryable:true, message:'Cópia em Consolidado de Dados verificada por SHA-256.'});
+          } catch {
+            setCopyResult({fileId:result.file.id, ok:false, retryable:true, message:'Backup salvo. A cópia não foi confirmada; repita somente a cópia.'});
+          }
+        }
+      }
+      await refreshHistory().catch(() => undefined);
       return result;
     } catch (backupError) {
       const message = backupError instanceof Error
@@ -115,7 +143,18 @@ export function useWorkspaceBackup({
     } finally {
       setBackingUp(false);
     }
-  }, [refreshHistory, session, settings, user, workspaceContext]);
+  }, [canCopy, refreshHistory, session, settings, user, workspaceContext]);
+
+  const retryCopy = useCallback(async (fileId: string) => {
+    if (!user || !session || !settings || !isOperationalSectorContext(workspaceContext) || !canCopy) return;
+    setCopying(true);
+    try {
+      await copyExistingWorkspaceBackup({user, context:workspaceContext, session, settings, fileId});
+      setCopyResult({fileId, ok:true, retryable:true, message:'Cópia em Consolidado de Dados verificada por SHA-256.'});
+    } catch {
+      setCopyResult({fileId, ok:false, retryable:true, message:'A cópia não foi confirmada. O backup original permanece preservado.'});
+    } finally { setCopying(false); }
+  }, [canCopy, session, settings, user, workspaceContext]);
 
   useEffect(() => {
     if (!user || !session || !settings || !isOperationalSectorContext(workspaceContext)) return;
@@ -187,6 +226,10 @@ export function useWorkspaceBackup({
     history,
     loadingHistory,
     backingUp,
+    copying,
+    canCopy,
+    copyResult: canCopy ? copyResult : null,
+    retryCopy,
     restoring,
     error,
     refreshHistory,

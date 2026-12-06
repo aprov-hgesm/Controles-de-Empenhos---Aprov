@@ -163,11 +163,21 @@ export function WorkspaceBackupSection({
             </div>
           )}
 
+          {backup.copyResult && (
+            <div role="status" className="mt-2 rounded-lg border border-indigo-100 bg-white p-2 text-[10px] text-slate-700">
+              <p className="font-black">Consolidado de Dados — {backup.copyResult.ok ? 'Verificado' : 'Não confirmado'}</p>
+              <p>{backup.copyResult.message}</p>
+              {!backup.copyResult.ok && backup.copyResult.retryable && (
+                <button type="button" disabled={backup.copying || backup.backingUp} onClick={() => void backup.retryCopy(backup.copyResult!.fileId)}
+                  className="mt-1 rounded border border-indigo-200 px-2 py-1 font-bold text-indigo-800">{backup.copying ? 'Verificando...' : 'Repetir somente a cópia'}</button>
+              )}
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => void handleManualBackup()}
-              disabled={backup.backingUp || backup.restoring}
+              disabled={backup.backingUp || backup.restoring || backup.copying}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-2 text-[10px] font-black text-white hover:bg-indigo-600 disabled:opacity-50"
             >
               {backup.backingUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <DatabaseBackup className="h-3.5 w-3.5" />}
@@ -192,6 +202,10 @@ export function WorkspaceBackupSection({
                     <p className="truncate text-[10px] font-black text-slate-700">{file.name}</p>
                     <p className="text-[9px] text-slate-400">{formatBytes(file.size)} · {formatDate(file.createdTime)}</p>
                   </div>
+                  {backup.canCopy && file.appProperties?.emprovexConsultCopyId && (
+                    <button type="button" disabled={backup.copying || backup.backingUp || backup.restoring}
+                      onClick={() => void backup.retryCopy(file.id)} className="shrink-0 rounded-md border border-indigo-200 px-2 py-1 text-[9px] font-bold text-indigo-800">Verificar/copiar</button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handlePlan(file.id, file.name)}

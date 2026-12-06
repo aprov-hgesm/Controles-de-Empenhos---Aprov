@@ -31,6 +31,7 @@ import type { SectorWorkspaceContext } from './workspaceContext';
 import type { WorkspaceDriveSettings } from './workspaceDriveSettings';
 import type { WorkspaceGoogleDriveSession } from './googleDriveWorkspace';
 import {
+  copyWorkspaceBackupBinary,
   deleteBackupFile,
   ensureWorkspaceBackupFolder,
   fetchBackupBlob,
@@ -38,6 +39,9 @@ import {
   uploadBackupBlob,
   type WorkspaceBackupDriveFile,
 } from './workspaceBackupDrive';
+
+import { isFounderBackupCopyScope, getFounderBackupCopyDestination } from './workspaceBackupCopy';
+import { COPY_ID_PROPERTY } from './backupConsultCopy.mjs';
 
 export const WORKSPACE_BACKUP_FORMAT = 'emprovex-workspace-backup' as const;
 export const WORKSPACE_BACKUP_SCHEMA_VERSION = 1 as const;
@@ -518,6 +522,7 @@ export async function createWorkspaceBackup(input: {
   session: WorkspaceGoogleDriveSession;
   settings: WorkspaceDriveSettings;
   trigger: WorkspaceBackupTrigger;
+  consultCopyId?: string;
 }): Promise<{ file: WorkspaceBackupDriveFile; status: WorkspaceBackupStatus }> {
   const { user, context, session, settings, trigger } = input;
   if (session.workspaceId !== context.workspaceId || settings.workspaceId !== context.workspaceId) {
@@ -584,6 +589,8 @@ export async function createWorkspaceBackup(input: {
         schemaVersion: String(WORKSPACE_BACKUP_SCHEMA_VERSION),
         sha256: envelope.integrity.sha256,
         createdAt: payload.createdAt,
+        ...(trigger === 'manual' && input.consultCopyId && isFounderBackupCopyScope(user, context, session, settings)
+          ? { [COPY_ID_PROPERTY]: input.consultCopyId } : {}),
       }
     );
 
@@ -619,6 +626,20 @@ export async function createWorkspaceBackup(input: {
   } finally {
     await releaseBackupLease(context, lease);
   }
+}
+
+// Called only after original success, or from an explicit retry by its original ID.
+// Uses the existing validation contract without rebuilding the payload or reading Firestore.
+export async function copyExistingWorkspaceBackup(input: {
+  user: User; context: SectorWorkspaceContext; session: WorkspaceGoogleDriveSession;
+  settings: WorkspaceDriveSettings; fileId: string;
+}) {
+  const { user, context, session, settings, fileId } = input;
+  const destination = await getFounderBackupCopyDestination(user, context, session, settings);
+  if (!destination) throw new Error('Cópia de consulta desativada.');
+  const verified = await readWorkspaceBackupFromDrive(session, context, fileId);
+  if (verified.payload.createdBy.uid !== user.uid) throw new Error('Backup não pertence ao fundador autenticado.');
+  return copyWorkspaceBackupBinary(session, fileId, destination, settings.rootFolderId);
 }
 
 export async function listWorkspaceBackupHistory(input: {

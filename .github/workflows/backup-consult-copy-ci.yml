@@ -1,0 +1,39 @@
+name: Backup consult copy — isolated tests
+on:
+  pull_request:
+    paths:
+      - 'lib/backupConsultCopy*'
+      - 'lib/workspaceBackup*'
+      - 'hooks/useWorkspaceBackup.ts'
+      - 'components/layout/WorkspaceBackupSection.tsx'
+      - 'app/api/admin/backup-consult-copy/**'
+      - 'scripts/backup-consult-copy.test.mjs'
+      - '.github/workflows/backup-consult-copy-ci.yml'
+permissions:
+  contents: read
+jobs:
+  binary-copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - run: node --test scripts/backup-consult-copy.test.mjs
+      - run: node scripts/verify-backup-recovery.mjs
+  disaster-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm run test:backup-recovery
