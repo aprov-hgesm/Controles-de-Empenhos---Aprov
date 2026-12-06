@@ -22,7 +22,7 @@ async function login(page,email,password){
  await page.getByTestId('sector-login-password').fill(password);
  await page.getByTestId('sector-login-submit').click();
  const legal=page.getByRole('heading',{name:'Termos e Privacidade'});
- const drive=page.getByRole('button',{name:/Armazenamento Google Drive do setor/});
+ const drive=page.locator('button[aria-controls="emprovex-drive-panel"]');
  await expect(legal.or(drive).first()).toBeVisible({timeout:45000});
  if(await legal.isVisible().catch(()=>false)){
   await page.getByRole('checkbox',{name:'Li e aceito os Termos de Serviço e a Política de Privacidade.'}).check();
