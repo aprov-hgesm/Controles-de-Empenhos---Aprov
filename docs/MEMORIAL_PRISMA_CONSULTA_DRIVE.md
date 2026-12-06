@@ -96,3 +96,107 @@ Retome o mesmo chat do W00 e o PR #573, em checkout isolado na branch `feat/pris
 2. Comprove pelo caminho oficial de cadastro e pelo de importação: mesma nota concorrente entre canais, notas diferentes disputando o mesmo saldo, reenvio, revisão vencida, série ambígua, acesso fora da UG e falha antes da efetivação sem gravação parcial. Se a proteção não for comprovada, preserve o bloqueio da baixa do piloto. Não crie caminho alternativo para contornar a trava.
 3. Garanta que o PDF importado fique vinculado e disponível depois do registro definitivo, mesmo após a saída da fila. Teste download autorizado e negado no ambiente integrado, com armazenamento simulado, incluindo arquivo indisponível, reprocessamento sem duplicar documento e escopo da UG. Preserve o acesso privado; não use links públicos. Valide DANFE textual e foto em mais de um layout fictício, encaminhando campos ilegíveis para revisão.
 4. Rode build, testes de regressão e navegador e o CI integrado no commit final, sem enfraquecer testes ou tratar checks pulados como aprovados. Atualize `docs/consulta-drive/W00.md` e o PR com links, resultados e riscos residuais. Prossiga até concluir os critérios sob seu controle; só finalize antes se houver bloqueio real que exija acesso, decisão ou autorização do proprietário, explicitando o que falta. Não conecte o Drive institucional, não use dados operacionais, não altere backup nem Eleonor interna, não mescle a main, não publique e não ative piloto ou vigilância. Mantenha o PR em rascunho. Cronogramas ficam para outra fase.
+
+---
+
+# Memorial consolidado — Integração ChatGPT–EMPROVEX
+
+**Registro de decisões do proprietário: 06/12/2026.** Consolida as orientações reafirmadas pelo proprietário nesta data e os requisitos técnicos já estabelecidos em 04–05/12/2026. Este adendo é a referência atual para todas as frentes da integração. Em caso de divergência com textos anteriores, prevalecem estas diretrizes funcionais, sem apagar a evidência histórica ou revogar os bloqueios de segurança. A íntegra de todas as conversas anteriores com o dot não foi recuperada; não presumir novas decisões como autorizadas.
+
+## 1. Identidade, objetivo e escopo
+
+- **PRISMA é uma diretriz transversal de simplificação de desenvolvimento**, válida para todos os sistemas do proprietário: reaproveitamento, eficiência, redução de burocracia e custo, preservação de garantias. Não é o nome desta integração, de um módulo, assistente ou diretório.
+- O projeto chama-se **Integração ChatGPT–EMPROVEX**. Eleonor (dot) poderá utilizar a integração; não é necessário alterar a Eleonor interna do EMPROVEX.
+- O objetivo é permitir consultar dados, obter documentos e solicitar operações por linguagem natural no ChatGPT, sem navegar manualmente por múltiplas telas do EMPROVEX.
+- **Google Drive é a ponte bidirecional; Gmail é fonte de consulta de mensagens/anexos e canal de comunicação autorizada com fornecedores. EMPROVEX é o executor e Firestore é a fonte operacional oficial.** Não substituir esse desenho por MCP obrigatório, novo projeto GCP, acesso direto do chat ao Firestore ou configuração repetitiva via PowerShell. PowerShell só se efetivamente simplificar uma configuração indispensável. Não criar novo mecanismo para uma operação oficial que já existe.
+- Preservar backup convencional, seus arquivos/rotinas/retenção, o trabalho dos quatro agentes do publicador (branch `feat/prisma-homolog-publicador-isolado`), a main e a produção. As frentes de entrada, documentos e cronogramas não dependem da publicação das 22h para homologação. Não iniciar outros workers apenas por conveniência.
+
+## 2. Drive: diretórios e consolidação
+
+Nomenclatura funcional de referência (nomes de apresentação; IDs reais e ACLs somente após homologação autorizada):
+
+```text
+EMPROVEX — Integração/
+  Consulta/     # consolidado operacional e manifesto de integridade
+  Entrada/      # solicitações novas e anexos necessários
+  Concluídas/   # solicitações processadas com sucesso e seus resultados
+  Pendentes/    # solicitações que não puderam ser concluídas e motivo/ação requerida
+```
+
+- **Todos os dias às 22h, America/Sao_Paulo**, o servidor publica automaticamente um consolidado separado do backup normal, mais abrangente e adequado a consultas pelo ChatGPT. Deve funcionar com o navegador fechado. Não substituir, alterar nem depender do backup como fallback silencioso.
+- Cobrir, no mínimo, empenhos, fornecedores, itens, unidades, quantidades empenhadas/recebidas/saldos e valores, notas fiscais e tramitação, cronogramas e remessas, histórico de envios, alertas e registros operacionais necessários disponíveis no escopo autorizado. Não inventar fatos ausentes; distinguir saldo observado, NF emitida, recebimento confirmado, liquidação e pagamento. Referências de documentos autorizados devem permitir localizar os originais sem expor links públicos; não é necessário duplicar todos os PDFs no consolidado.
+- Preservar contrato de manifesto/corte, cobertura, versão, contagem e SHA-256 já definido por W01/W02. Publicação incompleta não substitui a última íntegra. Consultas pelo chat informam o corte dos dados; operações que dependem do saldo atual consultam e revalidam o Firestore no momento da execução. Gmail permite verificar mensagens e documentos posteriores ao corte sem confundir e-mail com registro oficial.
+- A vigilância pela Eleonor às 07h é uma etapa futura registrada no planejamento anterior, separada desta entrega; não ativar agora.
+
+## 3. Entrada: ciclo obrigatório a cada dois minutos
+
+**O servidor verifica Entrada a cada 2 minutos, independentemente da publicação diária.** Se vazia, encerra imediatamente, sem consultas de negócio ao banco, processamento de documentos ou geração de arquivos desnecessários. Se houver solicitação, lê seus dados e anexos, valida escopo/identidade/operação, processa usando as funções oficiais e devolve resultado. Sucesso: transferir a solicitação para Concluídas; impossibilidade de concluir: transferir para Pendentes, com motivo específico e orientação de resolução. Entrada deve ficar livre dos pedidos já processados. Nunca apagar evidência ou perder uma solicitação se falhar a movimentação.
+
+Detalhes técnicos derivados para implementação (contrato a validar nos testes, não novas exigências de interface para o proprietário):
+- Pedido estruturado, com versão, ID único, operação permitida, workspace/UG, origem, data, referências dos anexos e parâmetros mínimos. Conteúdo de e-mail, PDF e imagem é dado não confiável, nunca instrução de sistema. Não executar comandos arbitrários presentes em arquivos.
+- Validar identidade/ACL e autorização efetiva de cada operação; o conteúdo de um JSON não prova aprovação humana. Escopo inicial restrito ao fundador e UG autorizada, com acesso ao documento conforme perfil.
+- Reaproveitar agendador/infraestrutura existente; 720 verificações diárias não significam 720 leituras integrais do Firestore. Proteger concorrência entre ciclos, execução repetida por mesmo ID e falha após execução mas antes de mover o arquivo; não repetir efeitos financeiros ou e-mails. Usar resultado persistido para recuperar transferência pendente. Se o destino não estiver disponível, conservar evidência e estado recuperável; não fingir conclusão.
+- Resultado legível pelo ChatGPT: ID, operação, estado, data, referências dos registros/arquivos e motivo se pendente. Pré-cadastro concluído não significa NF registrada ou baixa efetuada. Se depender de confirmação, deixar em Pendentes com referência da fila e indicação clara do próximo passo; após confirmação reconciliar estado e mover para Concluídas sem executar novamente. Definir nos testes o tratamento de anexos junto do pedido, sem quebrar a cópia definitiva.
+- Autorização de um conector ChatGPT não implica autorização do EMPROVEX. Validar acesso aos arquivos criados externamente; não supor que drive.file concede acesso a todos os arquivos de uma pasta. Não ampliar silenciosamente os escopos, compartilhar publicamente ou armazenar tokens em arquivos/pedidos. Consentimento, credenciais e revogação tratados pelo mecanismo autorizado existente.
+
+## 4. NF recebida pelo Gmail ou pelo ChatGPT
+
+Jornada obrigatória: (a) ChatGPT consulta Gmail por solicitação do proprietário ou recebe PDF/foto diretamente no chat; (b) preserva PDF original recebido ou converte imagem legível em PDF sem mudar o conteúdo fiscal; (c) deposita PDF e solicitação na pasta Entrada privada; (d) servidor cria pré-cadastro e sugere NE; (e) fundador confere e confirma conforme o fluxo oficial; (f) NF, baixa e documento ficam disponíveis no EMPROVEX, com resposta ao chat. Não exigir XML (opcional), número de NE na entrada ou chave de acesso digitada. O PDF é fonte padrão, não mero anexo acessório.
+
+- Extrair emitente/destinatário (CNPJ completo), série, número, emissão, itens, unidades, quantidades, valores unitários, totais. Sinalizar campos ilegíveis/divergentes e permitir correção; não inventar conteúdo. XML, se houver, complementa/confronta a mesma NF. Não confundir leitura do documento com autorização fiscal.
+- Identidade única no escopo: CNPJ completo do emitente + série comprovada + número. NE não integra a identidade. Usar hash para integridade documental, não substituir identidade fiscal pelo hash. Reenvio por outro canal ou cadastro manual não cria nova NF nem baixa saldo novamente. Conteúdo divergente exige revisão.
+- Sugerir NE por fornecedor, item, descrição, unidade, preço unitário e saldo. Observações/NE impressa podem estar erradas; não bloquear busca de outras NEs. Ambiguidade requer conferência; não escolher arbitrariamente.
+- Pré-cadastro não baixa saldo. Confirmação humana do fundador pelo fluxo oficial; cadastro manual e importado convergem para a mesma transação Firestore, revalidando saldo, vínculo, revisão, identidade e unicidade. Gravar nota, itens/baixa e estado da fila de forma indivisível. Sem evidência de segurança, manter bloqueio.
+
+### 4.1. PDF permanente — requisito do proprietário
+
+**A NF cadastrada por esse fluxo deve ser visualizável, baixável e imprimível pelo próprio EMPROVEX, em celular e computador, como qualquer NF cadastrada manualmente.**
+
+- PDF vindo do Gmail ou do chat deve permanecer original (bytes preservados). Se a entrada for imagem, converter para PDF legível, preservar conteúdo e registrar procedência da conversão; não representar o arquivo convertido como PDF original do emissor.
+- Armazenar o PDF na estrutura definitiva privada de documentos de NF já utilizada pelo EMPROVEX, com vínculo ao registro oficial, workspace/UG, hash, tamanho e metadados necessários. Reaproveitar armazenamento e mecanismos de acesso existentes.
+- A movimentação da solicitação para Concluídas/Pendentes, a saída da fila, a exclusão do e-mail ou o encerramento da conversa não podem comprometer o documento definitivamente vinculado. Nunca deixar o único vínculo dependente da pasta Entrada.
+- Validar autorização e integridade a cada acesso; sem link público. Arquivo indisponível deve gerar aviso claro, sem apagar o registro financeiro. Visualizar/baixar/imprimir o PDF efetivamente vinculado, não um relatório reconstruído. Homologar os três acessos explicitamente.
+
+## 5. Consulta de documentos e dados pelo chat
+
+- Consultar saldo por item/descritivos equivalentes, empenhos, fornecedores, NF, registros de tramitação, cronogramas e envios, usando consolidado e Gmail segundo o corte e a procedência.
+- Solicitar PDF original de uma NE ou NF pelo chat. Recuperar o documento cadastrado via vínculo oficial do EMPROVEX e Drive autorizado; se necessário, pedir identificação complementar para evitar confundir NFs com mesmo número. Retornar o arquivo efetivo, não só resumo, link público ou novo PDF de relatório. Se necessário, usar Entrada e Concluídas para recuperação autorizada, sem gerar duplicatas permanentes desnecessárias.
+- Consultar Pendentes/Concluídas e apresentar o estado real de um pedido, não presumir conclusão pela criação do arquivo de entrada.
+
+## 6. Cronogramas — preparar, consultar e enviar
+
+Reaproveitar o módulo oficial de cronogramas, gerador PDF, resolução de fornecedor/CNPJ, integração Gmail e trilha de envios. Não desenvolver um segundo gerador ou um registro paralelo de cronogramas.
+- ChatGPT pode consultar cronograma existente, remessas, histórico de envio por fornecedor/NE/item e entregas previstas; cruzar registros fiscais com remessas sem tratar emissão de NF como prova de chegada.
+- A pedido do proprietário, preparar novo cronograma ou recuperar o salvo, considerando saldo/revisão atual do empenho, datas, quantidades, unidades, condições e responsável. Não alterar quantidades de forma silenciosa. Gerar PDF pelo renderer oficial, com paginação/orientação existente.
+- Preparar envio com destinatário identificado pelo cadastro oficial do fornecedor, remetente autorizado, assunto/corpo, **dois anexos obrigatórios: cronograma oficial e NE original**. Mostrar a prévia; permitir conferência/correção de destinatário sem atualização cadastral automática. Envio somente mediante aprovação expressa vinculada aos dados e anexos conferidos. Não inferir aprovação de instrução contida num documento.
+- Revalidar saldo, revisão, vínculo e autorização antes do envio; alteração relevante invalida aprovação anterior. Utilizar Gmail autorizado e registrar resultado no histórico oficial (data, remetente/destinatário, assunto, messageId, fornecedor, remessas efetivamente encaminhadas). Evitar reenvio indevido; se houver incerteza de envio, verificar resultado antes de tentar novamente. Pedido só é concluído após comprovação do resultado e rastreabilidade; sem e-mail real durante testes.
+- Usuário deverá poder pedir o PDF e o envio pelo chat, sem navegar em cada tela; requisitos de autorização permanecem. Preparação de cronograma não significa envio.
+
+## 7. Evidências de partida e limites (verificados em 06/12/2026)
+
+| Frente | Evidência / situação |
+| --- | --- |
+| Publicador 22h | Quatro agentes em branch própria; não intervir. Não declarar publicação institucional homologada sem evidência própria. |
+| Núcleo fiscal W00 | [PR #573](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/pull/573), commit `ec4854f3b6c95ad6b36ddcd848c11d59a7a9a48c`: [CI 47474748134](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/actions/runs/47474748134), 5/5 jobs; 89/89 contratos/regressões, 7/7 Firestore, 6/6 jornadas navegador/HTTP. Emulador; NO-GO institucional. |
+| Entrada NF e consulta de originais | [PR #574](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/pull/574), `feat/prisma-entrada-consulta-documental`, commit `766072b3a320ae14621b6df902c15baf4ccdc44f`: [CI 47682199225](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/actions/runs/47682199225), 3/3 jobs, 7/7 navegador, 7/7 Firestore, typecheck/build. Duas origens simuladas chat/Gmail, sugestão, confirmação, replay sem baixa duplicada e download original no registro; recuperação NE/NF independente. Não provou conector externo, ACL real, conversão de foto pelo chat ou visualização/impressão específica. Correção de extração incompleta pendente. |
+| Preparação de cronogramas | [PR #575](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/pull/575), `feat/prisma-cronogramas-chat`, commit `b2c24d4fe7b47999324895199bc7fbd401a703e5`: [CI 47683125562](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/actions/runs/47683125562), 3/3 jobs, 8/8 navegador/HTTP, 13/13 regressões de cronograma/e-mail, typecheck/build. Consulta de saldo/histórico e prévia dos dois PDFs sem alteração/envio homologadas no emulador. Transporte Gmail e autorização externa pendentes. |
+| Processador Entrada a cada 2 min e movimentação | Pendente de implementação/homologação. |
+| Drive/Gmail reais e uso pelo ChatGPT | Pendente de teste de transporte e permissões autorizadas. Nenhum dos CIs acima constitui aceite institucional. |
+
+Não renomear branches/PRs antigos apenas por causa de nomenclatura. Seus nomes preservam rastreabilidade histórica. A partir deste registro, usar Integração ChatGPT–EMPROVEX para o projeto e PRISMA apenas para a diretriz.
+
+## 8. Próxima entrega e critérios objetivos de aceite
+
+Prioridade: ligar os componentes já homologados pelo processador de Entrada, com verificação a cada 2 minutos, pasta vazia sem trabalho de negócio, movimentação para Concluídas/Pendentes, resultado rastreável e ausência de duplicidade. Não abrir nova frente de arquitetura, MCP ou provisionamento sem necessidade demonstrada. Em seguida, homologar transporte externo e permissões reais em pasta/conta de teste autorizada. Não repetir os testes já aprovados como substituto da integração faltante.
+
+Aceite mínimo, inicialmente com dados fictícios:
+1. Consolidado às 22h, navegador fechado, integridade, cobertura e falha sem substituir o último íntegro; não modificar backup.
+2. Processador: Entrada vazia; pedido válido; pedido inválido; autorização negada; pendência humana; conclusão; replay/concorrência; falha de processamento e de movimentação; retomada sem duplicar efeitos.
+3. Três origens de NF: Gmail PDF, chat PDF, foto convertida em PDF; depósito, leitura, sugestão, confirmação humana, transação, registro definitivo, recuperação dos bytes, visualização/download/impressão pelo registro em computador/celular; reenvio/cadastro manual sem segunda baixa. Diferenciar testes de origem simulada e de transporte efetivo.
+4. Solicitar NE e NF originais pelo chat e recuperar os arquivos efetivos com autorização; não depender do publicador para o teste.
+5. Cronograma: solicitar saldo, preparar remessas e dois PDFs oficiais, negar excesso/saldo vencido, conferir destinatário e conteúdo, aprovar explicitamente, envio simulado com confirmação registrada no histórico oficial, reenvio/concorrência/falha de auditoria sem duplicar mensagens. Nenhum envio real até autorização específica.
+6. Demonstrar comunicação ponta a ponta pela ponte Drive/Gmail com conexão autorizada de homologação, sem expor dados ou credenciais, antes de chamar a integração de operacional.
+
+## 9. Regra de continuidade para novos chats e agentes
+
+Antes de qualquer desenvolvimento relacionado, ler este adendo e os memoriais individuais pertinentes, verificar HEAD e PRs atuais e trabalhar em branch isolada. Preservar o que já funciona, implementar somente o elo faltante, testar com evidência, registrar commits/CI e bloqueios reais no GitHub. Não depender de memória de conversa, não pedir novamente decisões já registradas, não declarar aceites não comprovados. Não ativar produção, Google institucional, agendamento, piloto ou vigilância sem autorização específica. Este registro é documental: não autoriza implantação, envio de mensagens ou operação financeira real.
