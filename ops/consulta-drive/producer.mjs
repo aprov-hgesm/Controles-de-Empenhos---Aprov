@@ -57,8 +57,10 @@ export function createRuntimeProducer({env=process.env,fetcher=fetch,tokenProvid
      seen.add(id);
      const data=decode(doc.fields||{});
      checked((data.workspaceId===undefined||data.workspaceId===workspace)&&(data.ug===undefined||data.ug===ug)&&(data.fiscalUg===undefined||data.fiscalUg===ug),'FONTE_DIVERGENTE');
+     checked(seen.size<=50000,'VOLUME_ACIMA_DO_LIMITE');
+     // The real release excludes administrative/system notices without an explicit operational source.
+     if(expectedEmail&&path===root+'/alerts'&&!['EMPENHO','NOTA_FISCAL'].includes(data.source)&&!(data.source===undefined&&typeof data.empenhoId==='string'&&data.empenhoId))continue;
      docs.push({id,ref:{path:path+'/'+id},data:()=>data});
-     checked(docs.length<=50000,'VOLUME_ACIMA_DO_LIMITE');
     }
     token=page.nextPageToken;
     if(token){checked(typeof token==='string'&&!pages.has(token)&&pages.size<500,'PAGINACAO_INVALIDA');pages.add(token);}

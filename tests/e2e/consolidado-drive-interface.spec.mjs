@@ -84,3 +84,28 @@ for(const width of [1440,390]){
   await expect(panel.getByRole('button',{name:/Ativar Google Drive|Reconectar Drive|Desconectar sessão/})).toBeVisible();
  });
 }
+
+test('founder real-mode UI sends only manual request ID and retries it after failure',async({page})=>{
+ test.setTimeout(120000);await page.setViewportSize({width:390,height:900});
+ const ids=[];
+ await page.route('**'+statusPath,async route=>{
+  const real=await route.fetch();if(!real.ok())return route.fulfill({response:real});
+  await route.fulfill({response:real,json:{available:true,state:'authorized',scope:'aprov',oauthMode:'production',manualEnabled:true,scheduleEnabled:false,lastConfirmedPublication:null}});
+ });
+ await page.route('**/api/admin/consulta-drive/consolidado-manual',async route=>{
+  const data=route.request().postDataJSON();
+  expect(Object.keys(data)).toEqual(['requestId']);expect(route.request().method()).toBe('POST');
+  ids.push(data.requestId);
+  if(ids.length===1)return route.fulfill({status:503,json:{error:'PUBLICACAO_NAO_CONFIRMADA'}});
+  return route.fulfill({status:200,json:{status:'PUBLICADO',requestId:data.requestId,referenceDate:'2026-06-01',asOf:'2026-06-01T21:23:45Z',scheduleEnabled:false}});
+ });
+ const id=fixtureIdentity(),panel=await login(page,id.email,id.password);
+ const section=panel.getByTestId('daily-consolidated-drive');
+ await expect(section.getByText('Autorizada',{exact:true})).toBeVisible({timeout:30000});
+ await section.getByRole('button',{name:'Gerar consolidado agora'}).click();
+ await expect(section.getByRole('alert')).toContainText('Publicação não confirmada');
+ await section.getByRole('button',{name:'Verificar / repetir solicitação'}).click();
+ await expect(section.getByText(/Publicado e relido/)).toBeVisible();
+ expect(ids.length).toBe(2);expect(ids[0]).toBe(ids[1]);
+ await expect(section.getByText(/Agendamento: desativado/)).toBeVisible();
+});

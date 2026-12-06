@@ -65,12 +65,16 @@ test('real producer reads only fixed domains via GET and rejects foreign fiscal 
   if(path===WORKSPACE)return Response.json({name:prefix,fields:{ug:{stringValue:UG},status:{stringValue:'active'},authorizedEmail:{stringValue:'fixture@example.invalid'}}});
   assert.ok(domains.includes(path));
   if(path==='invoices')return Response.json({documents:[{name:prefix+'/invoices/fixture',fields:{id:{stringValue:'fixture'},fiscalUg:{stringValue:bad?'000001':UG},supplier:{stringValue:'FICTICIO'},privateField:{stringValue:'DO-NOT-EXPORT'}}}]});
+  if(path==='alerts')return Response.json({documents:[
+    {name:prefix+'/alerts/operational',fields:{id:{stringValue:'operational'},source:{stringValue:'EMPENHO'},title:{stringValue:'FICTICIO'}}},
+    {name:prefix+'/alerts/platform',fields:{id:{stringValue:'platform'},source:{stringValue:'SISTEMA'},title:{stringValue:'DO-NOT-EXPORT'}}}
+  ]});
   return Response.json({documents:[]});
  };
  const p=createRuntimeProducer({env:{...env,PRISMA_DRIVE_HOMOLOG:'1'},fetcher,tokenProvider:async()=> 'fixture-token',project:'demo-fixture',database:'(default)',expectedEmail:'fixture@example.invalid',now:()=>new Date(now)});
  const request={...scope,referenceDate:day,timezone:'America/Sao_Paulo',revision:1};
  assert.equal(await p.authorize({...request,ug:'000001'}),false);assert.equal(requests.length,0);
- const complete=await p.produce(request);assert.equal(complete.manifest.status,'complete');assert.ok(!complete.canonicalContent.includes('DO-NOT-EXPORT'));
+ const complete=await p.produce(request);assert.equal(complete.manifest.status,'complete');assert.ok(!complete.canonicalContent.includes('DO-NOT-EXPORT'));assert.equal(complete.projection.records.alerts.length,1);
  bad=true;const rejected=await p.produce(request);assert.equal(rejected.manifest.status,'incomplete');assert.equal(rejected.canonicalContent,undefined);
 });
 test('manual publisher renews each execution, verifies both files and retries same ID without source re-read or duplicates',async()=>{
