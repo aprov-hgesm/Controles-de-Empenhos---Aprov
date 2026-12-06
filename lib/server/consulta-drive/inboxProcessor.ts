@@ -119,12 +119,22 @@ async function processPackage(db:FiscalFirestore,request:Request,transport:Inbox
   try{result=await execute(db,request,j,transport,packageId);}catch(e){result=reply(j.id,j.operacao,'pendente',errorText(e));}
   // All supported operations are read-only or idempotent intake. A future mail/send operation
   // MUST have a durable approval + external side-effect reconciliation, not this retry path.
-  await transport.writeResult(packageId,result);
-  await db.transaction(async tx=>{
-    const [current]=await tx.getMany([path]);
-    requireFiscal(current?.data.owner===owner&&current.data.fingerprint===fingerprint,409,'Processamento assumido por outro ciclo.');
-    tx.put(path,{...current.data,result:compact(result),leaseUntil:0,finishedAt:now()});
-  });
+  try{
+    await transport.writeResult(packageId,result);
+    await db.transaction(async tx=>{
+      const [current]=await tx.getMany([path]);
+      requireFiscal(current?.data.owner===owner&&current.data.fingerprint===fingerprint,409,'Processamento assumido por outro ciclo.');
+      tx.put(path,{...current.data,result:compact(result),leaseUntil:0,finishedAt:now()});
+    });
+  }catch(e){
+    // Release only our unfinished lease. All supported operations are idempotent or read-only.
+    // A crash that prevents release still recovers after the bounded lease expires.
+    await db.transaction(async tx=>{
+      const [current]=await tx.getMany([path]);
+      if(current?.data.owner===owner&&!current.data.result)tx.put(path,{...current.data,leaseUntil:0});
+    }).catch(()=>undefined);
+    throw e;
+  }
   await transport.move(packageId,'Entrada',destination(result));
   return {packageId,state:result.estado};
 }
