@@ -43,6 +43,7 @@ export function WorkspaceDriveControl({user,workspaceContext,onNotify}:Workspace
       setPosition({left,top:rect.bottom+10,width,maxHeight:Math.max(100,window.innerHeight-rect.bottom-22)});
     };
     place();
+    panelRef.current?.focus({preventScroll:true});
     const outside=(event:Event)=>{
       const target=event.target;
       if(target instanceof Node&&!triggerRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);
@@ -90,7 +91,7 @@ export function WorkspaceDriveControl({user,workspaceContext,onNotify}:Workspace
         <ChevronDown className={`emprovex-header-control__chevron h-3 w-3 transition-transform ${open?'rotate-180':''}`} aria-hidden="true"/>
       </button>
       {mounted&&typeof document!=='undefined'&&createPortal(
-        <div ref={panelRef} id="emprovex-drive-panel" role="dialog" aria-label="Google Drive do setor" hidden={!open}
+        <div ref={panelRef} id="emprovex-drive-panel" role="dialog" aria-label="Google Drive do setor" tabIndex={-1} hidden={!open}
           style={{...position,display:open?'block':'none'}}
           className="fixed z-[100] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-[0_20px_65px_rgba(2,8,23,0.26)]">
           <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-4">

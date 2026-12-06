@@ -129,8 +129,8 @@ export function WorkspaceBackupSection({
   const busy=backup.backingUp||backup.copying||backup.restoring;
   const shownResult=backup.copyResult;
   const currentFile=shownResult?backup.history.find(file=>file.id===shownResult.fileId):latestCopy;
-  const state=shownResult?(shownResult.ok?'verified':'pending'):latestState;
   const currentId=shownResult?.fileId||currentFile?.id;
+  const state=(currentId?backup.copyChecks[currentId]:undefined)??(shownResult?(shownResult.ok?'verified':'pending'):latestState);
   return (
     <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4" aria-label="Backup e recuperação">
       <div className="flex items-center justify-between gap-3">
@@ -146,7 +146,7 @@ export function WorkspaceBackupSection({
       {backup.canCopy&&(shownResult||latestCopy)&&<div role="status" className="mt-3 border-t border-slate-200 pt-3 text-xs leading-relaxed">
         {state==='verified'?<div className="flex items-center gap-2 text-emerald-800"><CheckCircle2 className="h-4 w-4 shrink-0"/><span className="font-semibold">Cópia de consulta protegida</span></div>:
           state==='pending'?<><p className="font-semibold text-amber-800">Backup salvo. Cópia de consulta pendente.</p><button type="button" disabled={busy} onClick={()=>currentId&&void backup.retryCopy(currentId)} className="mt-2 min-h-9 rounded-lg border border-amber-300 bg-white px-3 font-semibold text-amber-900 disabled:opacity-50">{backup.copying?'Recuperando...':'Tentar novamente'}</button></>:
-          state==='unavailable'?<><p className="text-slate-600">Não foi possível consultar a cópia de segurança.</p>{currentFile&&<button type="button" disabled={busy||!!backup.checkingCopy} onClick={()=>void backup.checkCopy(currentFile)} className="mt-2 min-h-9 font-semibold text-[#00288e]">Atualizar situação</button>}<p className="mt-1 text-slate-500">Se necessário, tente recuperar a cópia no histórico.</p></>:
+          state==='unavailable'?<><p className="text-slate-600">Não foi possível consultar a cópia de segurança.</p>{currentId&&<button type="button" disabled={busy||!!backup.checkingCopy} onClick={()=>void backup.retryCopy(currentId)} className="mt-2 min-h-9 rounded-lg border border-slate-200 bg-white px-3 font-semibold text-[#00288e]">Recuperar cópia</button>}<p className="mt-1 text-slate-500">O backup original não será gerado novamente.</p></>:
           <p className="text-slate-500">Consultando a situação da cópia...</p>}
         {state==='verified'&&<p className="ml-6 mt-0.5 text-slate-500">Consolidado de Dados · {currentFile?formatDate(currentFile.createdTime):'integridade confirmada'}</p>}
       </div>}
