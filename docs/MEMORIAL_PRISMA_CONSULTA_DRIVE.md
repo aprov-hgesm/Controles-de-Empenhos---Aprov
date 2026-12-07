@@ -214,3 +214,6 @@ Fundador confirmou criação dos segredos de Entrada, configuração versão 1 e
 
 ### Refinamento pós-publicação D4 — integração no shell
 Aba Integração ChatGPT na Central operacional da conta fundadora, reutilizando o shell e fila, sem substituir perfis de outros setores. Erros de pausa, consentimento e acesso documental separados. Acesso granular via Picker para teste inicial, dependente da configuração da API/chave restrita; futura entrada externa automática não é provada por seleção individual. Preservados backup 22h, agendador pausado e gate fiscal bloqueado.
+
+### D4 — acesso permanente
+Decisão: identidade de serviço dedicada, sem chave, ACL exata em raiz restrita, tokens temporários. Remetente reserva arquivos de resposta sob propriedade institucional para superar ausência de cota no Meu Drive. PDF avulso tem recibo Firestore sem criação de pacote. Picker removido, grant antigo não é reutilizado. Gate fiscal e job permanecem bloqueados até piloto comprovado. Consultas de PDFs oficiais fora da raiz ainda não homologadas.
