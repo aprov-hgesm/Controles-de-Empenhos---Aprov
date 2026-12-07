@@ -1,8 +1,9 @@
 export type Scope = { uid: string; workspace: string; ug: string };
-export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number; linha?: number };
+export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number; linha?: number; descricaoOficial?:string; assistida?:boolean; fornecedor?:string };
 export type FiscalDraft={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;itens:{description:string;unit:string;quantity:string;price:string}[]};
 export type Pending = {
   correcao?:FiscalDraft;
+  previewOnly?:boolean; fornecedor?:string; assistida?:boolean; conferida?:boolean; empenhoConferido?:string;
   emitente?: string; emissao?: string; total?: string;
   serie?: string; accessKey?: string; xml?: boolean; confirmavel?: boolean;
   // chave é o identificador opaco da pendência; 44 dígitos mantêm a compatibilidade XML legada.
@@ -14,6 +15,7 @@ export type Pending = {
 export interface PanelSource {
   list(scope: Scope): Promise<Pending[]>;
   evidence(scope: Scope, chave: string, format: 'xml' | 'danfe'): Promise<Uint8Array | null>;
+  reviewAssisted?(scope:Scope,id:string,revision:number,empenho:string,empenhoRevision:number):Promise<boolean>;
   correct?(scope:Scope,id:string,revision:number,metadata:unknown,reason:string):Promise<boolean>;
   confirm?(scope:Scope,id:string,revision:number,empenho:string,empenhoRevision:number):Promise<{state:string;recordKey:string}>;
   // CAS da revisão da fila (inclui alterações de evidência/sugestão); jamais grava NF ou saldo.
@@ -47,6 +49,14 @@ export async function panelRequest(req: Request, config: {
   }
   if (req.method !== 'POST') return json({ erro: 'Método inválido.' }, 405);
   const body = await req.json().catch(() => null);
+  if(body?.acao==='conferir'){
+    if(!source.reviewAssisted)return json({erro:'Conferência assistida indisponível.'},409);
+    if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1||
+      typeof body.empenho!=='string'||!Number.isSafeInteger(body.empenhoRevision)||body.empenhoRevision<1)
+      return json({erro:'Selecione o empenho e confira os itens.'},400);
+    const changed=await source.reviewAssisted(who,body.chave,body.revisao,body.empenho,body.empenhoRevision);
+    return changed?json({mensagem:'Conferência salva com os descritivos oficiais. Nenhuma baixa realizada.'}):json({erro:'Dados alterados. Atualize a nota.'},409);
+  }
   if(body?.acao==='corrigir'){
     if(!source.correct)return json({erro:'Correção indisponível.'},409);
     if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1||

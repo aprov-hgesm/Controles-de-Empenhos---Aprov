@@ -15,7 +15,7 @@ export const INPUT_FOLDER='prisma-private-input-demo';
 export type Origin='chat-pdf'|'gmail-pdf'|'foto-pdf'|'drive-pdf';
 const hashOf=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const idOf=(hash:string)=>hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20,32);
-export type OriginalReader={readPdf(packageId:string,fileId:string):Promise<{bytes:Buffer;name:string}>};
+export type OriginalReader={readPdf(packageId:string,fileId:string):Promise<{bytes:Buffer;name:string}>;readAnalysis?(packageId:string):Promise<unknown>};
 export function operationalInboxEnabled(){return d4OperationalEnabled(process.env)&&!fiscalEmulator();}
 export function previewInboxEnabled(){return d4PreviewEnabled(process.env)&&!fiscalEmulator();}
 function enabled(originals?:OriginalReader){requireFiscal(fiscalEmulator()||!!originals&&operationalInboxEnabled(),409,'Entrada privada não autorizada.');}
