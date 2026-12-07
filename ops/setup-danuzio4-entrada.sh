@@ -33,19 +33,16 @@ if [[ -n "$(g secrets versions list emprovex-entrada-config --format='value(name
  echo 'Configuração existente preservada.'; exit 0
 fi
 # All folder IDs and the external probe hash are supplied locally; never commit them.
-read -rp 'Client ID OAuth web (produção/interno): ' CLIENT
-read -rp 'Modo (production/internal): ' MODE
+CLIENT="${D4_CLIENT:-}"; MODE="${D4_MODE:-}"
+[[ -n "$CLIENT" ]] || read -rp 'Client ID OAuth web (produção/interno): ' CLIENT
+[[ -n "$MODE" ]] || read -rp 'Modo (production/internal): ' MODE
 [[ "$MODE" == production || "$MODE" == internal ]]
 [[ "$CLIENT" =~ ^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$ ]]
-read -rp 'ID da raiz Integração: ' ROOT
-read -rp 'ID Entrada: ' ENTRY
-read -rp 'ID Pendentes: ' PENDING
-read -rp 'ID Concluídas: ' DONE
-read -rp 'ID PDF fictício externo: ' PROBE
-read -rp 'SHA256 do PDF fictício: ' HASH
+ROOT="${D4_ROOT:-}"; ENTRY="${D4_ENTRY:-}"; PENDING="${D4_PENDING:-}"; DONE="${D4_DONE:-}"; PROBE="${D4_PROBE:-}"; HASH="${D4_HASH:-}"; PACKAGE="${D4_PACKAGE:-}"; PDF="${D4_PDF:-}"
+for v in ROOT ENTRY PENDING DONE PROBE HASH PACKAGE PDF; do [[ -n "${!v}" ]] || read -rp "$v: " "$v"; done
 [[ "$HASH" =~ ^[a-f0-9]{64}$ ]]
 read -rsp 'Client secret OAuth (não cole no chat): ' SECRET; echo
 [[ "${#SECRET}" -ge 8 ]]
-printf '%s' "$SECRET" | python3 -c 'import sys,re,json; client,mode,sub,root,entry,pending,done,probe,digest=sys.argv[1:]; ids=[root,entry,pending,done,probe]; assert len(set(ids))==5 and all(re.fullmatch(r"[A-Za-z0-9_-]{1,200}",x) for x in ids); print(json.dumps(dict(enabled=True,clientId=client,clientSecret=sys.stdin.read(),oauthMode=mode,schedulerSubject=sub,rootId=root,folders={"Entrada":entry,"Pendentes":pending,"Concluídas":done},probe=dict(id=probe,sha256=digest))))' "$CLIENT" "$MODE" "$SUB" "$ROOT" "$ENTRY" "$PENDING" "$DONE" "$PROBE" "$HASH" | g secrets versions add emprovex-entrada-config --data-file=- --quiet >/dev/null
+printf '%s' "$SECRET" | python3 -c 'import sys,re,json; client,mode,sub,root,entry,pending,done,probe,digest,package,pdf=sys.argv[1:]; ids=[root,entry,pending,done,probe,package,pdf]; assert len(set(ids))==7 and all(re.fullmatch(r"[A-Za-z0-9_-]{1,200}",x) for x in ids); print(json.dumps(dict(enabled=True,clientId=client,clientSecret=sys.stdin.read(),oauthMode=mode,schedulerSubject=sub,rootId=root,folders={"Entrada":entry,"Pendentes":pending,"Concluídas":done},probe=dict(id=probe,sha256=digest),pilot=dict(packageId=package,fileId=pdf,sha256=digest))))' "$CLIENT" "$MODE" "$SUB" "$ROOT" "$ENTRY" "$PENDING" "$DONE" "$PROBE" "$HASH" "$PACKAGE" "$PDF" | g secrets versions add emprovex-entrada-config --data-file=- --quiet >/dev/null
 unset SECRET
 echo 'Entrada preparada e PAUSED. Não altera backup ou tráfego. Flags e gate devem ser ativados somente após revisão e piloto.'

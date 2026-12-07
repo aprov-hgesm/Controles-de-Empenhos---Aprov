@@ -1,5 +1,5 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import firebase from '../../../firebase-applet-config.json';
 import {HGESM_UG,HGESM_WORKSPACE_ID,HGESM_SECTOR_EMAIL} from '../../hgesmWorkspace';
 import {getCloudRunAccessToken} from '../cloudRunServiceIdentity.mjs';
@@ -12,7 +12,7 @@ import {gateData} from './fiscalReceipt';
 import {runInboxCycle,reconcileInboxPending,type InboxTransport} from './inboxProcessor';
 import {verifyFounderFirebaseRequest} from '../firebaseFounderAuth';
 import {verifyFounderSession} from '../sectorProvisioningAdmin';
-import {cursorBatch,validateD4Config,validSchedulerClaims} from './d4Contracts.mjs';
+import {cursorBatch,validateD4Config,validSchedulerClaims,validTransportPilot} from './d4Contracts.mjs';
 
 const project=firebase.projectId;
 const endpoint='https://emprovex-cloudrun-candidate-kvcz7oikxq-rj.a.run.app/api/admin/consulta-drive/agendador';
@@ -22,7 +22,7 @@ const origin='https://emprovex.com.br';
 const prefix='projects/'+project+'/databases/'+firebase.firestoreDatabaseId+'/documents';
 const secrets='https://secretmanager.googleapis.com/v1/projects/'+project+'/secrets/';
 const configName='emprovex-entrada-config',grantName='emprovex-entrada-grant';
-type Config=OfflineConfig&{schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};};
+type Config=OfflineConfig&{schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};pilot:{packageId:string;fileId:string;sha256:string};};
 function scope(){
  const uid=process.env.PRISMA_FUNDADOR_UID||'';
  requireFiscal(operationalInboxEnabled()&&uid&&process.env.PRISMA_WORKSPACE===HGESM_WORKSPACE_ID&&process.env.PRISMA_UG===HGESM_UG,409,'Integração desativada.');
@@ -49,7 +49,7 @@ async function secret(c:Cloud,name:string,version:string){
 async function config(c:Cloud):Promise<Config>{
  const v=await secret(c,configName,'latest');
  requireFiscal(validateD4Config(v),503,'Configuração de Entrada pendente.');
- return {...validateConfig({clientId:v.clientId,clientSecret:v.clientSecret,origin,oauthMode:v.oauthMode,...c.s}),schedulerSubject:v.schedulerSubject,rootId:v.rootId,folders:v.folders,probe:v.probe};
+ return {...validateConfig({clientId:v.clientId,clientSecret:v.clientSecret,origin,oauthMode:v.oauthMode,...c.s}),schedulerSubject:v.schedulerSubject,rootId:v.rootId,folders:v.folders,probe:v.probe,pilot:v.pilot};
 }
 const statePath=(c:Cloud)=>c.db.path('integrationRequests','d4-authorization');
 async function connect(cfg:Config,token:string){
@@ -128,6 +128,12 @@ export async function d4Schedule(req:Request){
  if(state.runEnabled!==true){
   if(state.pilotVersion===state.version)return {state:'disabled'};
   await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);
+  const manifest=await transport.read(cfg.pilot.packageId);
+  requireFiscal(validTransportPilot(manifest,cfg.pilot,c.s.workspace,c.s.ug),409,'Pacote de teste externo divergente.');
+  const original=await transport.readPdf(cfg.pilot.packageId,cfg.pilot.fileId),digest=createHash('sha256').update(original.bytes).digest('hex');
+  requireFiscal(digest===cfg.pilot.sha256,409,'Integridade do piloto divergente.');
+  await transport.writeResult(cfg.pilot.packageId,{id:'D4-HOMOLOGACAO-001',operacao:'testar-transporte',estado:'concluida',motivo:'Teste de transporte sem valor fiscal; nenhuma leitura de negócio ou baixa.',data:new Date().toISOString(),anexos:[{nome:'FICTICIO-SEM-VALOR-FISCAL.pdf',sha256:digest,base64:original.bytes.toString('base64')}]});
+  await transport.move(cfg.pilot.packageId,'Entrada','Concluídas');
   const p=statePath(c);await c.db.transaction(async tx=>{const [current]=await tx.getMany([p]);requireFiscal(current&&current.data.authorized===true&&current.data.version===state.version,409,'Autorização alterada.');tx.put(p,{...current.data,pilotVersion:state.version,pilotAt:new Date().toISOString()});});
   return {state:'pilot-verified'};
  }

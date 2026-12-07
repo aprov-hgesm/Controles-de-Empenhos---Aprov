@@ -5,7 +5,7 @@ const files='https://www.googleapis.com/drive/v3/files';
 const upload='https://www.googleapis.com/upload/drive/v3/files';
 const folderMime='application/vnd.google-apps.folder';
 const fields='id,name,mimeType,parents,trashed,ownedByMe,permissions(type,role),appProperties,size';
-const idPattern=/^[A-Za-z0-9_-]{1,200}$/;
+const idPattern={test:v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(v)};
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 function checkResponse(r,message){
@@ -96,7 +96,7 @@ export function createDriveInbox(request,config){
       check(rootId&&workspace==='hgesm-aprov'&&ug==='160416','Escopo de entrada inválido');
       const parent=await folder('Entrada'),rows=await children(parent);
       // Normalize only privately owned PDFs. Incomplete uploads are never executed.
-      const loose=rows.filter(m=>m.mimeType==='application/pdf').slice(0,5);
+      const loose=rows.filter(m=>m.mimeType==='application/pdf'&&Number(m.size)>5&&Number(m.size)<=maxPdf).slice(0,5);
       for(const m of loose){
         check(Number(m.size)>5&&Number(m.size)<=maxPdf,'PDF avulso acima do limite');
         const name='NF-'+m.id,existing=rows.filter(x=>x.name===name);
