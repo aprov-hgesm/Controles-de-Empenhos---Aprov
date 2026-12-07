@@ -92,6 +92,34 @@ export function createDriveInbox(request,config){
       const m=await meta(id);check(child(m,rootId)&&m.id===id&&m.mimeType==='application/pdf','Prova externa fora da raiz');
       check(hash(await bytes(m,maxPdf))===digest,'Prova externa divergente');return true;
     },
+    async prepareLoosePdfs(workspace,ug){
+      check(rootId&&workspace==='hgesm-aprov'&&ug==='160416','Escopo de entrada inválido');
+      const parent=await folder('Entrada'),rows=await children(parent);
+      // Normalize only privately owned PDFs. Incomplete uploads are never executed.
+      const loose=rows.filter(m=>m.mimeType==='application/pdf').slice(0,5);
+      for(const m of loose){
+        check(Number(m.size)>5&&Number(m.size)<=maxPdf,'PDF avulso acima do limite');
+        const name='NF-'+m.id,existing=rows.filter(x=>x.name===name);
+        check(existing.length<=1,'Pacote duplicado');let id=existing[0]?.id;
+        if(id){check(existing[0].mimeType===folderMime&&existing[0].appProperties?.looseSource===m.id,'Pacote avulso divergente');}
+        else{
+          const reserve=await request(files+'/generateIds?count=1&space=drive');checkResponse(reserve,'Reserva indisponível');id=(await reserve.json()).ids?.[0];check(idPattern.test(id),'Reserva inválida');
+          const made=await request(files,{method:'POST',headers:jsonHeaders,body:JSON.stringify({id,name,parents:[parent],mimeType:folderMime,appProperties:{looseSource:m.id}})});checkResponse(made,'Criação de pacote indisponível');
+        }
+        const target=await packageMeta(id);check(target.appProperties?.looseSource===m.id&&target.parents[0]===parent,'Pacote avulso divergente');
+        const q=new URLSearchParams({addParents:id,removeParents:parent,fields});
+        const moved=await request(api(m.id,q.toString()),{method:'PATCH',headers:jsonHeaders,body:'{}'});checkResponse(moved,'Movimentação do PDF indisponível');
+      }
+      // Recover a crash between moving the PDF and committing the manifest.
+      const fresh=await children(parent);
+      for(const pack of fresh.filter(m=>m.mimeType===folderMime&&idPattern.test(m.appProperties?.looseSource)).slice(0,5)){
+        const filesIn=await children(pack.id);if(filesIn.some(m=>m.name==='solicitacao.json'))continue;
+        const src=filesIn.find(m=>m.id===pack.appProperties.looseSource&&m.mimeType==='application/pdf');if(!src)continue;
+        const content=await bytes(src,maxPdf),digest=hash(content);
+        const manifest={version:1,id:'drive-'+hash(Buffer.from(src.id)),workspace,ug,origem:'drive',operacao:'pre-cadastrar-nf',parametros:{fileId:src.id,sha256:digest,documentoOrigem:'pdf'}};
+        await output(pack.id,'solicitacao.json','application/json',Buffer.from(JSON.stringify(manifest)),'manifest');
+      }
+    },
     async list(name){
       const parent=await folder(name);
       // Only a package containing solicitacao.json is eligible. Incomplete uploads stay untouched.

@@ -11,13 +11,13 @@ import {conciliar} from '../../consulta-drive/conciliacao';
 import type {Empenho} from '../../types';
 
 export const INPUT_FOLDER='prisma-private-input-demo';
-export type Origin='chat-pdf'|'gmail-pdf'|'foto-pdf';
+export type Origin='chat-pdf'|'gmail-pdf'|'foto-pdf'|'drive-pdf';
 const hashOf=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const idOf=(hash:string)=>hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20,32);
 export type OriginalReader={readPdf(packageId:string,fileId:string):Promise<{bytes:Buffer;name:string}>};
 export function operationalInboxEnabled(){return process.env.PRISMA_D4_ENABLED==='1'&&process.env.K_SERVICE==='emprovex-cloudrun-candidate'&&!!process.env.K_REVISION&&!fiscalEmulator();}
 function enabled(originals?:OriginalReader){requireFiscal(fiscalEmulator()||!!originals&&operationalInboxEnabled(),409,'Entrada privada não autorizada.');}
-function validOrigin(origin:unknown):origin is Origin{return origin==='chat-pdf'||origin==='gmail-pdf'||origin==='foto-pdf';}
+function validOrigin(origin:unknown):origin is Origin{return origin==='chat-pdf'||origin==='gmail-pdf'||origin==='foto-pdf'||origin==='drive-pdf';}
 export function draftReady(meta:Data,gate:ReturnType<typeof gateData>){
   if(!Array.isArray(meta.warnings)||meta.warnings.length!==0)return false;
   try{fiscalMeta({...meta,reviewed:true,seriesVerified:true},gate);return true;}catch{return false;}

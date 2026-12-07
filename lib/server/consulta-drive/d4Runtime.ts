@@ -77,15 +77,18 @@ async function session(c:Cloud,cfg:Config){
  await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);
  return {transport,token,state};
 }
+export async function openD4Session(){
+ const c=await cloud(),cfg=await config(c);return session(c,cfg);
+}
 export async function openD4Originals():Promise<InboxTransport>{
- const c=await cloud(),cfg=await config(c);return (await session(c,cfg)).transport;
+ return (await openD4Session()).transport;
 }
 export async function d4Status(req:Request){
  await authorizeFounder(req);
  const c=await cloud(),cfg=await config(c),state=(await c.db.get(statePath(c)))?.data;
  let verified=false;if(state?.authorized){try{await session(c,cfg);verified=true;}catch{}}
  const cycle=(await c.db.get(c.db.path('integrationRequests','d4-cycle')))?.data;
- return {available:true,clientId:cfg.clientId,authorized:verified,enabled:verified&&state?.runEnabled===true,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
+ return {available:true,clientId:cfg.clientId,authorized:verified,enabled:verified&&state?.runEnabled===true,pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
 }
 export async function d4Authorize(req:Request){
  requireFiscal(req.headers.get('origin')===origin&&req.headers.get('x-requested-with')==='XMLHttpRequest',403,'Origem não autorizada.');
@@ -100,10 +103,11 @@ export async function d4Authorize(req:Request){
   const saved=await c.request(secrets+grantName+':addVersion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payload:{data:Buffer.from(JSON.stringify(grant)).toString('base64')}})});
   requireFiscal(saved.ok,503,'Não foi possível guardar a autorização.');
   const name=(await saved.json()).name,version=typeof name==='string'&&name.includes('/secrets/'+grantName+'/versions/')?name.split('/').at(-1):'';
-  requireFiscal(/^\d+$/.test(version),503,'Versão de autorização inválida.');
+  requireFiscal(typeof version==='string'&&/^\d+$/.test(version),503,'Versão de autorização inválida.');
   await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal((current?.updateTime??null)===(old?.updateTime??null),409,'Autorização alterada.');tx.put(path,{uid:c.s.uid,version,authorized:true,runEnabled:false,authorizedAt:new Date().toISOString()});});
  }else if(v?.action==='enable'&&Object.keys(v).length===1){
   await session(c,cfg);gateData((await c.db.get(c.db.path('settings','fiscalReceiptV2')))?.data,c.s.ug);
+  requireFiscal(old?.data.pilotVersion===old?.data.version&&typeof old?.data.version==='string',409,'Primeiro teste autônomo ainda não comprovado.');
   await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal(current&&current.updateTime===old?.updateTime&&current.data.authorized===true,409,'Autorização alterada.');tx.put(path,{...current.data,runEnabled:true});});
  }else if(v?.action==='disable'&&Object.keys(v).length===1){
   if(old)await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal(current&&current.updateTime===old.updateTime,409,'Autorização alterada.');tx.put(path,{...current.data,runEnabled:false});});
@@ -118,8 +122,15 @@ export async function d4Schedule(req:Request){
  const c=await cloud(),cfg=await config(c);
  requireFiscal(validSchedulerClaims(claims,schedulerEmail,cfg.schedulerSubject),403,'Identidade do agendador divergente.');
  const state=(await c.db.get(statePath(c)))?.data;
- if(state?.runEnabled!==true)return {state:'disabled'};
+ if(state?.authorized!==true)return {state:'disabled'};
  const {transport,token}=await session(c,cfg);
+ // Before activation, scheduler invocations perform only the isolated external-file pilot.
+ if(state.runEnabled!==true){
+  if(state.pilotVersion===state.version)return {state:'disabled'};
+  await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);
+  const p=statePath(c);await c.db.transaction(async tx=>{const [current]=await tx.getMany([p]);requireFiscal(current&&current.data.authorized===true&&current.data.version===state.version,409,'Autorização alterada.');tx.put(p,{...current.data,pilotVersion:state.version,pilotAt:new Date().toISOString()});});
+  return {state:'pilot-verified'};
+ }
  // No fiscal collection reads when the input is empty; only the isolated cursor/control records.
  const path=c.db.path('integrationRequests','d4-cycle'),lease=randomUUID(),start=Date.now(),deadline=start+85000;
  const acquired=await c.db.transaction(async tx=>{
@@ -131,6 +142,7 @@ export async function d4Schedule(req:Request){
  let entryCursor=String(acquired.entryCursor||''),pendingCursor=String(acquired.pendingCursor||''),lastReconcile=Number(acquired.lastReconcile||0),lastState='success';
  try{
   const internal=new Request('http://localhost/integration',{method:'POST',headers:{'x-emprovex-drive-token':token}});
+  await transport.prepareLoosePdfs(c.s.workspace,c.s.ug);
   const input=cursorBatch(await transport.list('Entrada'),entryCursor,5);
   const result=await runInboxCycle(c.db,internal,transport,{operational:true,packageIds:input,deadline});
   for(const item of result.resultados)entryCursor=item.packageId;

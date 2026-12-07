@@ -1,9 +1,11 @@
 import { HGESM_WORKSPACE_ID,HGESM_UG } from '../../hgesmWorkspace';
+import {verifyFounderSession} from '../sectorProvisioningAdmin';
 import {verifyFounderFirebaseRequest} from '../firebaseFounderAuth';
 import {FiscalFirestore,FiscalError,requireFiscal,fiscalEmulator} from './fiscalFirestore';
 export async function fiscalAccess(req:Request){
   const {uid}=await verifyFounderFirebaseRequest(req.headers.get('authorization'));
   requireFiscal(!!process.env.PRISMA_FUNDADOR_UID&&uid===process.env.PRISMA_FUNDADOR_UID&&process.env.PRISMA_WORKSPACE===HGESM_WORKSPACE_ID&&process.env.PRISMA_UG===HGESM_UG,403,'Acesso fiscal restrito ao fundador e à UG autorizada.');
+  if(!fiscalEmulator()){const live=await verifyFounderSession(req.headers.get('authorization')!.slice(7));requireFiscal(live.uid===uid,403,'Sessão alterada.');}
   return FiscalFirestore.open({uid,workspace:HGESM_WORKSPACE_ID,ug:HGESM_UG});
 }
 export function fiscalEnabled(){

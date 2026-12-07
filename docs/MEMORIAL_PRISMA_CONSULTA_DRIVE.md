@@ -205,3 +205,6 @@ Acesse `aprov-hgesm/Controles-de-Empenhos---Aprov`. Leia integralmente este aden
 
 ### Danúzio 4 — registro de continuidade (06/12/2026)
 Branch `feat/danuzio4-entrada-consulta` criada sobre main `adab84565719f65399a0af9a1c802f22ba5c9c38`. [PR #580](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/pull/580) em rascunho, sem merge ou deploy. Evidências detalhadas e pendências em [DANUZIO4.md](consulta-drive/DANUZIO4.md). CI inicial 47725978441: 5/5 jobs; correção assistida e melhorias do processador em commits posteriores com CI próprio. O NO-GO operacional permanece até homologação e autorizações específicas. D4.8 e vigilância 07h não executadas.
+
+### D4 — continuidade operacional
+Autorização do fundador recebida. Pastas privadas e transporte Gmail → ChatGPT → Drive comprovados até a gravação externa; runtime, painel e bootstrap em desenvolvimento no PR #580. Consultar memorial individual para evidências e bloqueios. O consentimento Google e o piloto independente continuam exigindo comprovação efetiva; backup preservado.

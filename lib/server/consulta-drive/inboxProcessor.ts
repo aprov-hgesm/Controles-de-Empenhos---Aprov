@@ -4,6 +4,7 @@ import {FiscalFirestore,FiscalError,fiscalEmulator,requireFiscal,type Data} from
 import {ingestDemoPdf,ingestOperationalPdf,operationalInboxEnabled} from './fiscalIntake';
 import {registeredEmpenhoPdf} from './empenhoPdfDownload';
 import {registeredFiscalPdf,verifyDefinitivePdf} from './fiscalPdf';
+import {normalizeSupplierCnpj,normalizeInvoiceNumber} from '../../invoiceIdentity';
 import {prepareCronogramaPreview,readCronogramaContext} from './cronogramaPreview';
 
 export type Destination='Concluídas'|'Pendentes';
@@ -24,9 +25,9 @@ const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const hashPattern=/^[a-f0-9]{64}$/;
 const now=()=>new Date().toISOString();
 type CycleOptions={operational?:boolean;packageIds?:string[];deadline?:number};
-const operations=['pre-cadastrar-nf','obter-ne','obter-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
+const operations=['pre-cadastrar-nf','obter-ne','obter-nf','buscar-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
 type Operation=typeof operations[number];
-type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor';operacao:Operation;parametros:Data};
+type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor'|'drive';operacao:Operation;parametros:Data};
 function canonical(v:unknown):string{
   if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number')return JSON.stringify(v);
   if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
@@ -36,7 +37,7 @@ function canonical(v:unknown):string{
 function validate(raw:unknown,db:FiscalFirestore):Job{
   const j=raw as Job;
   requireFiscal(j&&typeof j==='object'&&j.version===1&&typeof j.id==='string'&&idPattern.test(j.id)&&
-    j.workspace===db.scope.workspace&&j.ug===db.scope.ug&&['chat','gmail','eleonor'].includes(j.origem)&&
+    j.workspace===db.scope.workspace&&j.ug===db.scope.ug&&['chat','gmail','eleonor','drive'].includes(j.origem)&&
     operations.includes(j.operacao)&&j.parametros&&typeof j.parametros==='object'&&!Array.isArray(j.parametros),422,'Pedido inválido, operação não permitida ou escopo divergente.');
   requireFiscal(canonical(j).length<=64000,422,'Pedido acima do limite.');
   return j;
@@ -60,7 +61,7 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
     requireFiscal(typeof p.fileId==='string'&&idPattern.test(p.fileId)&&typeof p.sha256==='string'&&hashPattern.test(p.sha256),422,'PDF e hash obrigatórios.');
     const input=await transport.readPdf(packageId,p.fileId);
     requireFiscal(sha(input.bytes)===p.sha256&&(p.documentoOrigem===undefined||p.documentoOrigem==='pdf'||p.documentoOrigem==='foto'),422,'Origem ou integridade do PDF divergente.');
-    const origin=p.documentoOrigem==='foto'?'foto-pdf':j.origem==='chat'?'chat-pdf':'gmail-pdf';
+    const origin=p.documentoOrigem==='foto'?'foto-pdf':j.origem==='drive'?'drive-pdf':j.origem==='chat'?'chat-pdf':'gmail-pdf';
     const r=operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
     if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
     return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
@@ -68,6 +69,17 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
   if(j.operacao==='obter-ne'){
     requireFiscal(typeof p.empenho==='string'&&idPattern.test(p.empenho),422,'NE inválida.');
     return reply(j.id,j.operacao,'concluida','PDF original recuperado.',{anexos:[await pdfOutput(await registeredEmpenhoPdf(db,sub({empenho:p.empenho})),'NE_'+p.empenho+'.pdf')]});
+  }
+  if(j.operacao==='buscar-nf'){
+    requireFiscal(Object.keys(p).every(k=>['numero','emitente','serie','fornecedor','de','ate'].includes(k))&&Object.keys(p).length>0&&Object.values(p).every(v=>typeof v==='string'&&v.trim().length>0&&v.length<=180),422,'Informe os filtros da NF.');
+    const cnpj=p.emitente?normalizeSupplierCnpj(p.emitente):'',number=p.numero?normalizeInvoiceNumber(p.numero):'',name=p.fornecedor?String(p.fornecedor).trim().toLowerCase():'';
+    requireFiscal(!p.emitente||cnpj.length===14,422,'CNPJ inválido.');requireFiscal(!p.numero||!!number,422,'Número inválido.');
+    for(const d of [p.de,p.ate])requireFiscal(!d||/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d)),422,'Data inválida.');
+    requireFiscal(!p.de||!p.ate||p.de<=p.ate,422,'Período inválido.');
+    const history=await db.transaction(tx=>tx.list('invoices'));
+    const rows=history.filter(({data:v})=>(!v.fiscalUg||v.fiscalUg===db.scope.ug)&&(!cnpj||normalizeSupplierCnpj(v.supplierCnpj)===cnpj)&&(!number||normalizeInvoiceNumber(v.id)===number)&&(!p.serie||String(v.fiscalSeries||'')===String(p.serie))&&(!name||String(v.supplier||'').toLowerCase().includes(name))&&(!p.de||String(v.issueDate||'')>=p.de)&&(!p.ate||String(v.issueDate||'')<=p.ate));
+    requireFiscal(rows.length<=50,409,'Muitos resultados. Refine os filtros.');
+    return reply(j.id,j.operacao,'concluida','Pesquisa corrente; escolha o registro exato antes de recuperar o PDF.',{dados:{observadoEm:now(),notas:rows.map(x=>({recordKey:x.path.split('/').at(-1),numero:x.data.id,serie:x.data.fiscalSeries||null,serieComprovada:x.data.fiscalSeriesVerified===true,fornecedor:x.data.supplier,cnpj:x.data.supplierCnpj,data:x.data.issueDate,empenho:x.data.empenhoId,total:x.data.totalValue,pdf:!!x.data.notaFiscalPdf,referencia:x.updateTime}))}});
   }
   if(j.operacao==='obter-nf'){
     requireFiscal(typeof p.recordKey==='string'&&/^[A-Za-z0-9_.%~-]{1,200}$/.test(p.recordKey),422,'Identificador da NF inválido.');
