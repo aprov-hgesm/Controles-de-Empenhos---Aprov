@@ -75,7 +75,7 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
   if(j.operacao==='consultar-empenho'){
     requireFiscal(typeof p.empenho==='string'&&idPattern.test(p.empenho)&&Object.keys(p).every(k=>k==='empenho'),422,'Informe somente o identificador da NE.');
     const row=await db.get(db.path('empenhos',p.empenho)),emp=row?.data;
-    requireFiscal(emp?.id===p.empenho&&Array.isArray(emp.items)&&emp.items.length<=500,404,'Empenho não localizado ou acima do limite.');
+    requireFiscal(row&&emp?.id===p.empenho&&Array.isArray(emp.items)&&emp.items.length<=500,404,'Empenho não localizado ou acima do limite.');
     requireFiscal(emp.items.every((i:Data)=>typeof i.quantity==='number'&&Number.isFinite(i.quantity)&&typeof i.received==='number'&&Number.isFinite(i.received)&&typeof i.unitPrice==='number'&&Number.isFinite(i.unitPrice)),409,'Dados de saldo ou preço incompletos.');
     return reply(j.id,j.operacao,'concluida','Consulta ao registro corrente, sem alteração.',{dados:{empenho:emp.id,fornecedor:emp.supplier,cnpj:emp.supplierCnpj,status:emp.status,revisao:emp.revision??0,referencia:row.updateTime,observadoEm:now(),itens:emp.items.map((i:Data)=>({id:i.id,descricao:i.name,unidade:i.unit,quantidade:i.quantity,recebido:i.received,saldo:i.quantity-i.received,precoUnitario:i.unitPrice}))}});
   }

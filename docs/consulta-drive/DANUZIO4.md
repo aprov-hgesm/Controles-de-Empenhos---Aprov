@@ -31,3 +31,6 @@ gcloud scheduler jobs describe emprovex-backup-22h --project="$P" --location="$R
 gcloud scheduler jobs list --project="$P" --location="$R" --filter='name:emprovex-entrada' --format='table(name,state,schedule,timeZone)'
 ```
 Após validação e autorização própria: preparar job separado com cron */2, IAM mínimo e segredos exclusivos; confirmar PAUSED antes do piloto, não ativar até aceite; rollback restrito ao novo job/flags/revisão, sem tocar backup.
+
+### Correção do CI
+O job build de [47726939597](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/actions/runs/47726939597), commit 79c5eaccfbe09b183d96206e054312a8e3e2a146, falhou no TS18047 (row possivelmente nulo); contracts aprovado. Corrigida a guarda explícita de existência do registro antes do acesso ao updateTime, mantendo fail-closed e sem alterar testes. CI deve ser revalidado na nova ponta. npm ci também reportou 11 alertas de dependências (7 moderados, 2 altos, 2 críticos); versões não foram alteradas nesta missão, análise de impacto antes de produção.
