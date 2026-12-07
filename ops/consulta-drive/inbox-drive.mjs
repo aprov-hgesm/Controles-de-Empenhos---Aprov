@@ -92,7 +92,7 @@ export function createDriveInbox(request,config){
       id=(await reserved.json()).ids?.[0];check(idPattern.test(id),'ID de resultado inválido');
     }
     const props={integrationRole:role,integrationPackage:parent,integrationDigest:digest};
-    const metadata=old?{...(reserved?{name,mimeType}:{}),appProperties:props}:{id,name,parents:[parent],mimeType:mime,appProperties:props};
+    const metadata=old?{...(reserved?{name,mimeType:mime}:{}),appProperties:props}:{id,name,parents:[parent],mimeType:mime,appProperties:props};
     const boundary='emprovex-'+randomUUID();
     const body=Buffer.concat([Buffer.from('--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: '+mime+'\r\n\r\n'),content,Buffer.from('\r\n--'+boundary+'--\r\n')]);
     const res=await request(upload+(old?'/'+encodeURIComponent(id):'')+'?uploadType=multipart',{method:old?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
