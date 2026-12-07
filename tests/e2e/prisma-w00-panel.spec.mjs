@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {fixtureIdentity,signInFixture} from '../../scripts/prisma-w00-browser-fixture.mjs';
 import {registerEmulatedBillingPortal} from './emulatedBillingPortal.mjs';
-import {registerEmulatedLegalAcceptance} from './emulatedLegalAcceptance.mjs';
+// The production legal route supports the loopback emulator. Do not intercept it with the external-sector-only mock.
 
 const path = '/api/admin/consulta-drive';
 for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
@@ -25,17 +25,32 @@ for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
 
     await page.setViewportSize(viewport);
     await registerEmulatedBillingPortal(page.context());
-    await registerEmulatedLegalAcceptance(page.context());
+    // Use real authenticated legal API against the demo emulator, including founder scope.
+    const legal=await request.get('/api/legal-acceptance?workspaceId='+identity.workspace,{headers});
+    expect(legal.status(), 'Founder legal gate in emulator').toBe(200);
+    if(!(await legal.json()).accepted){
+      const accepted=await request.post('/api/legal-acceptance',{headers,data:{workspaceId:identity.workspace,confirm:true}});
+      expect(accepted.status()).toBe(200);
+      expect((await accepted.json()).accepted).toBe(true);
+    }
+    expect((await request.get('/api/legal-acceptance?workspaceId='+identity.workspace,{headers})).status()).toBe(200);
     await page.goto('/central-empenhos');
     await expect(page.getByTestId('sector-login-email')).toBeVisible({timeout:30000});
     await page.getByTestId('sector-login-email').fill(identity.email);
     await page.getByTestId('sector-login-password').fill(identity.password);
     await page.getByTestId('sector-login-submit').click();
-    await page.waitForTimeout(2500);
-    await page.goto('/central-empenhos?tab=integracao-chatgpt',{waitUntil:'domcontentloaded'});
+    await expect(page.getByTestId('operational-active-content')).toBeVisible({timeout:45000});
+    if(viewport.width<1024)await page.getByRole('button',{name:'Abrir menu principal'}).click();
+    const navigation=page.getByTestId('nav-eleonor');
+    await expect(navigation).toHaveText(/Integração ChatGPT/);
+    await expect(navigation).toBeVisible();
+    await navigation.click();
     await expect(page.getByTestId('chatgpt-integration-surface')).toBeVisible({timeout:30000});
     await expect(page.getByRole('heading',{name:'Integração ChatGPT',exact:true})).toBeVisible();
     await expect(page.getByTestId('operational-active-content')).toBeVisible();
+    // Verify the canonical direct link too, without skipping the actual menu click above.
+    await page.goto('/central-empenhos?tab=integracao-chatgpt',{waitUntil:'domcontentloaded'});
+    await expect(page.getByTestId('chatgpt-integration-surface')).toBeVisible({timeout:30000});
     const note = page.getByRole('button',{name:/NF 001/});
     await expect(note).toBeVisible({timeout:30000});
     const search=page.getByLabel('Buscar nota, CNPJ ou empenho');

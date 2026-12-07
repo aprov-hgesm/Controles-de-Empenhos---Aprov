@@ -80,7 +80,10 @@ jobs:
         if: always()
         with:
           name: prisma-w00-synthetic-browser-evidence
-          path: test-results/**/painel-*.png
+          path: |
+            test-results/**/painel-*.png
+            test-results/**/error-context.md
+            test-results/**/trace.zip
           if-no-files-found: ignore
           retention-days: 7
   firestore:
