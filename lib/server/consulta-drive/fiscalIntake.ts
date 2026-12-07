@@ -1,0 +1,101 @@
+// Isolated preview of the private-folder -> fiscal queue handoff. No financial write on ingest.
+import {createHash} from 'node:crypto';
+import {extractDanfe} from '../../../ops/consulta-drive/danfe-extract.mjs';
+import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
+import {fiscalIdentity,fiscalKey} from '../../danfeIdentity';
+import {FiscalFirestore,fiscalEmulator,requireFiscal,type Data} from './fiscalFirestore';
+import {gateData,fiscalMeta,confirmFiscalReceipt} from './fiscalReceipt';
+import {stageFiscalPdf} from './fiscalStage';
+import {verifyDefinitivePdf} from './fiscalPdf';
+import {conciliar} from '../../consulta-drive/conciliacao';
+import type {Empenho} from '../../types';
+
+export const INPUT_FOLDER='prisma-private-input-demo';
+export type Origin='chat-pdf'|'gmail-pdf'|'foto-pdf';
+const hashOf=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
+const idOf=(hash:string)=>hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20,32);
+function enabled(){requireFiscal(fiscalEmulator(),409,'Entrada privada ainda restrita à homologação isolada.');}
+function validOrigin(origin:unknown):origin is Origin{return origin==='chat-pdf'||origin==='gmail-pdf'||origin==='foto-pdf';}
+export function draftReady(meta:Data,gate:ReturnType<typeof gateData>){
+  if(!Array.isArray(meta.warnings)||meta.warnings.length!==0)return false;
+  try{fiscalMeta({...meta,reviewed:true,seriesVerified:true},gate);return true;}catch{return false;}
+}
+// Provider fixture mirrors the private folder boundary; never reads a live Drive.
+export async function readPrivateDemoInput(db:FiscalFirestore,fileId:string){
+  enabled();
+  const doc=await db.get(db.path('fiscalTestPdf',fileId)),m=doc?.data.metadata;
+  requireFiscal(doc&&m?.id===fileId&&m.mimeType==='application/pdf'&&m.trashed===false&&
+    m.parents?.length===1&&m.parents[0]===INPUT_FOLDER&&m.workspace===db.scope.workspace&&m.ug===db.scope.ug&&
+    m.permissions?.length===1&&m.permissions[0].type==='user'&&m.permissions[0].role==='owner'&&validOrigin(m.origin)&&
+    typeof doc.data.base64==='string'&&doc.data.base64.length<=700000,403,'Documento fora da pasta privada de teste.');
+  const bytes=Buffer.from(doc.data.base64,'base64');
+  requireFiscal(bytes.length===Number(m.size)&&bytes.length<=500000,422,'Tamanho da entrada inválido.');
+  return {bytes,origin:m.origin as Origin,name:String(m.name||'danfe.pdf').slice(0,180)};
+}
+export async function ingestPrivateDemoInput(db:FiscalFirestore,fileId:string){
+  return ingestDemoPdf(db,fileId,await readPrivateDemoInput(db,fileId));
+}
+export async function ingestDemoPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string}){
+  enabled();
+  const {bytes,origin,name}=input;
+  requireFiscal(Buffer.isBuffer(bytes)&&bytes.length<=500000&&validOrigin(origin)&&typeof name==='string'&&name.length<=180,422,'PDF de entrada inválido.');
+  const file=new File([new Uint8Array(bytes)],name,{type:'application/pdf'});
+  await assertWorkspacePdfIsSafeForStorage(file);
+  const sha=hashOf(bytes),id=idOf(sha),path=db.path('fiscalQueue',id),rawPath=db.path('fiscalTestPdf','input-'+sha);
+  const gatePath=db.path('settings','fiscalReceiptV2');
+  const parsed=extractDanfe(bytes);
+  const metadata={...parsed.metadata,reviewed:false,seriesVerified:false} as Data;
+  return db.transaction(async tx=>{
+    const [g,old,raw]=await tx.getMany([gatePath,path,rawPath]);
+    const gate=gateData(g?.data,db.scope.ug);
+    if(old){
+      requireFiscal(old.data.ug===db.scope.ug&&(old.data.inputSha===sha||old.data.pdf?.storage?.sha256===sha),409,'Identidade documental divergente.');
+      return {id,state:old.data.state,duplicate:true,recordKey:old.data.recordKey||null};
+    }
+    const identity=fiscalIdentity(metadata);
+    const invoice=identity?(await tx.getMany([db.path('invoices',fiscalKey(identity))]))[0]:null;
+    if(invoice&&invoice.data.fiscalUg===db.scope.ug&&invoice.data.notaFiscalPdf?.storage?.sha256===sha)return {id,state:'existente',duplicate:true,recordKey:invoice.data.recordKey};
+    const peers=await tx.list('fiscalQueue');
+    const conflicting=!!identity&&peers.some(q=>q.data.ug===db.scope.ug&&!['rejeitada','confirmada'].includes(q.data.state)&&
+      fiscalIdentity(q.data.metadata)&&fiscalKey(fiscalIdentity(q.data.metadata)!)===fiscalKey(identity));
+    const state=!invoice&&!conflicting&&draftReady(metadata,gate)?'recebida':'revisão manual';
+    if(!raw)tx.put(rawPath,{base64:bytes.toString('base64'),sha,ug:db.scope.ug,workspace:db.scope.workspace});
+    else requireFiscal(raw.data.sha===sha&&raw.data.ug===db.scope.ug&&raw.data.base64===bytes.toString('base64'),409,'Original divergente.');
+    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,draft:true,createdAt:new Date().toISOString()});
+    return {id,state,duplicate:false,recordKey:null};
+  });
+}
+export async function draftBytes(db:FiscalFirestore,row:Data){
+  enabled();
+  requireFiscal(row.ug===db.scope.ug&&/^[a-f0-9]{64}$/.test(row.inputSha),403,'Original fora da UG.');
+  const raw=await db.get(db.path('fiscalTestPdf','input-'+row.inputSha));
+  requireFiscal(raw?.data.ug===db.scope.ug&&raw.data.workspace===db.scope.workspace&&typeof raw.data.base64==='string',404,'Original não encontrado.');
+  const bytes=Buffer.from(raw.data.base64,'base64');
+  requireFiscal(bytes.length<=500000&&hashOf(bytes)===row.inputSha,409,'Original alterado.');
+  return bytes;
+}
+// Called only by the authenticated human confirmation path. Existing fiscal transaction remains authoritative.
+export async function confirmDraft(db:FiscalFirestore,request:Request,id:string,revision:number,empenho:string,empenhoRevision:number){
+  enabled();
+  const path=db.path('fiscalQueue',id),gatePath=db.path('settings','fiscalReceiptV2');
+  const row=await db.get(path);
+  requireFiscal(row?.data.draft===true&&row.data.state==='recebida'&&row.data.revision===revision&&row.data.ug===db.scope.ug,409,'Pré-cadastro alterado.');
+  const gate=gateData((await db.get(gatePath))?.data,db.scope.ug);
+  requireFiscal(draftReady(row.data.metadata,gate),409,'Conferência documental necessária.');
+  const meta=fiscalMeta({...row.data.metadata,reviewed:true,seriesVerified:true},gate);
+  const eligible=await db.transaction(tx=>tx.list('empenhos'));
+  const comparison=conciliar({cnpj:meta.emitente,linhas:meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}))},eligible.map(e=>e.data as Empenho));
+  requireFiscal(comparison.resultado==='unico'&&comparison.candidatos.some(c=>c.empenhoId===empenho&&c.revisao===empenhoRevision&&c.situacao==='compativel'),409,'Empenho ou saldo mudou. Atualize a fila.');
+  const bytes=await draftBytes(db,row.data),form=new FormData();
+  form.set('pdf',new File([new Uint8Array(bytes)],row.data.inputName,{type:'application/pdf'}));
+  for(const [key,value] of Object.entries({emitente:meta.emitente,serie:meta.serie,numero:meta.numero,empenho}))form.set(key,value);
+  const pdf=await stageFiscalPdf(db,request,form);
+  const nextRevision=revision+1;
+  await db.transaction(async tx=>{
+    const [current,g]=await tx.getMany([path,gatePath]);
+    const currentGate=gateData(g?.data,db.scope.ug);
+    requireFiscal(current?.updateTime===row.updateTime&&current.data.draft===true&&currentGate.invoicesFolderId===gate.invoicesFolderId&&currentGate.recipientCnpj===gate.recipientCnpj,409,'Pré-cadastro ou configuração alterados.');
+    tx.put(path,{...current.data,draft:false,metadata:meta,pdf,revision:nextRevision,reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()});
+  });
+  return confirmFiscalReceipt(db,{channel:'import',queueId:id,revision:nextRevision,empenho,empenhoRevision},p=>verifyDefinitivePdf(db,request,p));
+}

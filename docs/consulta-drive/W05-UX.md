@@ -1,0 +1,20 @@
+# W05 · Complemento de UX e identidade visual
+## Segunda etapa, após a retomada funcional do PR #572
+
+Este complemento não altera nem substitui o memorial original ou o trabalho funcional concluído. Inicie somente depois de encerrar a retomada funcional do W05 e registrar a evidência no PR #572. Continue no mesmo chat lógico de trabalho, na branch existente feat/prisma-consulta-drive-w05 e na ponta verificada do PR #572. Não abra PR duplicado. O W00 virá depois, por ativação do proprietário.
+
+### Missão
+Transforme a tela de conferência de NF-e do fundador em uma área nativa, rápida e reconhecível do EMPROVEX. A prioridade é que alguém na correria consiga abrir a fila, localizar a nota e entender se há algo para decidir, sem decifrar termos técnicos. Preserve contratos, dados, controles de acesso, download autorizado e comportamento de fail-closed. Não vá além da tela, dos componentes de apresentação e dos testes/ajustes estritamente necessários à experiência.
+
+### Execução
+1. Antes de desenhar, inspecione a Central de Empenhos, Notas Fiscais e o layout administrativo oficial. Identifique e cite os componentes e estilos reaproveitados: navegação, tipografia, tons, espaçamento, cards, botões, ícones, badges, alertas, foco e estados de carregamento/animações. Reaproveite tokens e componentes existentes em vez de criar uma segunda identidade. Não acrescente dependências ou efeitos que não ajudem a entender o estado da tarefa.
+2. Organize a fila pela decisão que importa. Mostre número da NF, fornecedor, data, situação e próximo passo na primeira leitura. Separe o que precisa de ação do que está em conferência ou já foi tratado. Use linguagem curta em português. Mostre a procedência, o corte e os documentos no detalhe, deixando informações técnicas como SHA-256 recolhidas por padrão, mas acessíveis quando necessárias.
+3. Exiba por que a sugestão bate ou não, com diferença concreta por item: unidade, quantidade da NF, saldo disponível e preço unitário. Mostre resultados principal/alternativos com motivo, sem tratar o empenho escrito na nota como prova. Quando houver conflito ou confirmação indisponível, explique o bloqueio e a ação possível na própria tela; não induza o usuário a confirmar nem altere saldo. Evite deixar um botão desabilitado sem explicação.
+4. Desktop: use a hierarquia e a densidade do EMPROVEX; mantenha a lista e os detalhes navegáveis sem esconder a ação principal. Celular: ofereça leitura em uma coluna, alvos confortáveis, comparação sem rolagem horizontal contínua e ação visível sem cobrir o conteúdo. Preserve a seleção e os dados digitados ao alternar detalhes ou atualizar quando for seguro. Evite telas que recarregam por inteiro para ações locais.
+5. Cubra explícita e visualmente carregando, vazio, erro recuperável, nota selecionada, candidato único, candidatos ambíguos, saldo insuficiente e restrição de acesso. Use texto mais ícone/cor, contraste e foco visível; confira teclado e prefers-reduced-motion. Use transições do sistema apenas para orientar e confirmar; não coloque animações longas, overlays dispensáveis ou efeitos que atrasem a operação.
+6. Valide com dados sintéticos no navegador em desktop 1440 px e celular 360/390 px, além de teclado e movimento reduzido. Demonstre a jornada localizar NF → entender o motivo → decidir o próximo passo, o cenário de erro e o de bloqueio. Registre evidências visuais sanitizadas e resultados, incluindo o que não conseguiu provar. Não use documentos reais nem alegue homologação visual só porque build/lint passou.
+
+### Critérios para devolver ao W00
+- A área parece parte do EMPROVEX em desktop e celular; cite os padrões concretos reaproveitados.
+- A fila, a evidência e a próxima decisão ficam claras sem rolagem/menus desnecessários. Os testes de versão, duplicidade, negação de acesso e bloqueio de confirmação não regrediram.
+- PR #572 e memorial individual atualizados com commit, checks, testes, evidências desktop/celular e limites claros. Deixe o W00 conferir a jornada visual e funcional integrada. Não altere main, produção, backup, flags, OAuth real ou vigilância.
