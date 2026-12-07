@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g1133183090c7-65",
-  "sourceSha": "1133183090c76a847b5f40a42c24f0f63c361094",
-  "reason": "Publicação autorizada pelo fundador da correção visual e de navegação PR #581. CI do commit c948eff4: 10/10 workflows, D4 5/5. Main Application CI 47737429291, Core 47737429292, staging 47737429283 SUCCESS. Digest sha256:4e7ff5739f6e4881e9e086887464777f2a9c649fd7dc84b2cf118d0c67f94741. Preservar PRISMA_D4_OPERATIONAL=0, agendador Entrada pausado, backup 22h e Rules. Promover revisão homologada via pipeline com rollback."
+  "revision": "emprovex-cloudrun-candidate-g906892fb6725-66",
+  "sourceSha": "906892fb67251b1a3b2b5e4ca4ceac501c0620b6",
+  "reason": "Publicação autorizada pelo fundador da arquitetura de acesso permanente D4, PR #582. CI commit 27d43e51 7/7 workflows, D4 5/5. Main Application CI 47741896394, Core 47741896419, staging 47741896404 SUCCESS. Digest sha256:6f1676f1ec17271aa06219b38a8fc25cea1b43aa7665bf7bf01aa169c4ee402f. IAM e compartilhamento restrito verificados; acesso efetivo do servidor ainda depende de piloto. Preservar PRISMA_D4_OPERATIONAL=0, agendador Entrada pausado, backup 22h e Rules. Promover revisão homologada via pipeline com rollback."
 }
