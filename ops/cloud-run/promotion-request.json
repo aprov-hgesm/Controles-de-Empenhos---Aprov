@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g8d0029483e84-63",
-  "sourceSha": "8d0029483e84c7a3e521650758c1f3587fd076e1",
-  "reason": "Publicação do diagnóstico seguro Danúzio 3 PR #579 expressamente solicitada. 7/7 workflows PR aprovados; Application CI 47717684184, Core Protection 47717684185 e stage 47717684144 SUCCESS. Digest sha256:9c27b1cdd7dc7bd6b84fd6012bdbfd1515582ae93e6174ebb95f1c20da3c3714. Timeout 300s verificado pelo proprietário no Cloud Shell. Promover somente a revisão homologada via pipeline com rollback. Scheduler permanece PAUSED; não autoriza piloto ou ativação."
+  "revision": "emprovex-cloudrun-candidate-g064bf9b729f9-64",
+  "sourceSha": "064bf9b729f92b900ae6af53b9b129a56f2a15ab",
+  "reason": "Publicação do piloto documental DANÚZIO 4 expressamente autorizada pelo fundador. PR #580, CI específico 47731568189 5/5, Core/Fast/W4/VISUAL/Backup aprovados. Main Application CI 47732554588, Core 47732554523 e staging 47732554565 SUCCESS. Digest sha256:2ad0cd8db5580f68497e752e329a1cdda8fcb3b5b31a0f6ae8d45060b52ed214. PRISMA_D4_OPERATIONAL=0. Agendador Entrada permanece PAUSED; nenhuma alteração de Rules, gate fiscal ou backup. Promover revisão homologada via pipeline com rollback."
 }
