@@ -32,7 +32,10 @@ for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
     await page.getByTestId('sector-login-password').fill(identity.password);
     await page.getByTestId('sector-login-submit').click();
     await page.waitForTimeout(2500);
-    await page.goto('/admin/consulta-drive',{waitUntil:'domcontentloaded'});
+    await page.goto('/central-empenhos?tab=integracao-chatgpt',{waitUntil:'domcontentloaded'});
+    await expect(page.getByTestId('chatgpt-integration-surface')).toBeVisible({timeout:30000});
+    await expect(page.getByRole('heading',{name:'Integração ChatGPT',exact:true})).toBeVisible();
+    await expect(page.getByTestId('operational-active-content')).toBeVisible();
     const note = page.getByRole('button',{name:/NF 001/});
     await expect(note).toBeVisible({timeout:30000});
     const search=page.getByLabel('Buscar nota, CNPJ ou empenho');

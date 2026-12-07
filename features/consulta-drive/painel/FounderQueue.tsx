@@ -26,7 +26,8 @@ export function PanelFrame({children}:{children:React.ReactNode}) {
   </div>;
 }
 export class PanelError extends Error { constructor(public statusCode:number,message:string){super(message);} }
-const accessError=(error:unknown)=>error instanceof PanelError&&([401,403].includes(error.statusCode)||(error.statusCode===404&&error.message==='Painel desativado.'));
+const accessError=(error:unknown)=>error instanceof PanelError&&[401,403].includes(error.statusCode);
+const pilotPending=(error:unknown)=>error instanceof PanelError&&error.statusCode===404&&error.message==='Painel desativado.';
 export type Transport=(suffix?:string,body?:object)=>Promise<Response>;
 type State={rows:Pending[]; selected:string; query:string; filter:Group|'todas'; drafts:Drafts; busy:boolean; loading:boolean; error:string; restricted:boolean; notice:string; reject:boolean};
 export class FounderQueue extends React.Component<{request:Transport},State> {
@@ -48,7 +49,7 @@ export class FounderQueue extends React.Component<{request:Transport},State> {
     try{await operation();}
     catch(error){
       const restricted=accessError(error);
-      if(this.alive)this.setState(previous=>({rows:[],drafts:restricted?{}:previous.drafts,selected:restricted?'':previous.selected,restricted,loading:false,error:restricted?'Acesso restrito ou painel indisponível.':error instanceof Error?error.message:'Não foi possível concluir a operação.'}));
+      if(this.alive)this.setState(previous=>({rows:[],drafts:restricted?{}:previous.drafts,selected:restricted?'':previous.selected,restricted,loading:false,error:restricted?'Acesso exclusivo da conta fundadora.':pilotPending(error)?'Fila aguardando a liberação da integração.':error instanceof Error?error.message:'Não foi possível concluir a operação.'}));
     }finally{this.running=false;if(this.alive)this.setState({busy:false});}
   }
   private choose(row:Pending){
@@ -102,7 +103,7 @@ export class FounderQueue extends React.Component<{request:Transport},State> {
         <button className={button} disabled={busy} onClick={()=>void this.run(()=>this.reload())}><RefreshCw size={16} aria-hidden/> Atualizar fila</button>
       </div>
       {busy&&<p role="status" className="flex items-center gap-2 text-sm font-medium text-slate-600"><Loader2 size={16} className="motion-safe:animate-spin" aria-hidden/>{loading?'Carregando fila…':'Atualizando dados…'}</p>}
-      {error&&<section role="alert" className={card+' border-rose-200 bg-rose-50'}><p className="flex items-center gap-2 font-bold text-rose-900"><AlertTriangle size={18} aria-hidden/>{error}</p><p className="mt-2 text-sm text-slate-700">{restricted?'Entre com a conta fundadora autorizada. Nenhum documento foi exibido.':'Nenhum dado antigo será usado para decidir. Tente atualizar a fila.'}</p><button className={button+' mt-3'} disabled={busy} onClick={()=>{this.setState({restricted:false});void this.run(()=>this.reload());}}>Tentar novamente</button></section>}
+      {error&&<section role={error==='Fila aguardando a liberação da integração.'?'status':'alert'} className={card+(error==='Fila aguardando a liberação da integração.'?' border-blue-100 bg-blue-50':' border-rose-200 bg-rose-50')}><p className={'flex items-center gap-2 font-bold '+(error==='Fila aguardando a liberação da integração.'?'text-[#00288e]':'text-rose-900')}><AlertTriangle size={18} aria-hidden/>{error}</p><p className="mt-2 text-sm text-slate-700">{restricted?'Entre com a conta fundadora autorizada. Nenhum documento foi exibido.':error==='Fila aguardando a liberação da integração.'?'A conexão e o primeiro teste do servidor precisam ser concluídos. Nenhuma nota ou saldo será alterado nesta etapa.':'Nenhum dado antigo será usado para decidir. Tente atualizar a fila.'}</p><button className={button+' mt-3'} disabled={busy} onClick={()=>{this.setState({restricted:false});void this.run(()=>this.reload());}}>Tentar novamente</button></section>}
       {notice&&<p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">{notice}</p>}
       {!loading&&!error&&!restricted&&<>
         <div className="grid grid-cols-3 gap-2 sm:gap-3">{groups.map(g=><button key={g.id} aria-pressed={filter===g.id} onClick={()=>this.setState({filter:filter===g.id?'todas':g.id})} className={card+' flex flex-col items-start justify-between gap-1 text-left sm:flex-row sm:items-center sm:gap-3 '+(filter===g.id?'ring-2 ring-[#00288e]':'hover:border-blue-300')}><span className="text-xs font-bold sm:text-sm">{g.label}</span><span className="text-xl font-extrabold tabular-nums text-[#00288e]">{rows.filter(r=>group(r)===g.id).length}</span></button>)}</div>

@@ -211,3 +211,6 @@ Autorização do fundador recebida. Pastas privadas e transporte Gmail → ChatG
 
 ### D4 — infraestrutura e piloto documental
 Fundador confirmou criação dos segredos de Entrada, configuração versão 1 e agendador a cada dois minutos PAUSED, backup 22h ENABLED. CI anterior integralmente aprovado. Preparação de release de piloto documental com trava independente PRISMA_D4_OPERATIONAL=0; nenhuma alteração de Rules, gate fiscal ou saldos. Somente após staging e consentimento real pode ser comprovado o piloto com o navegador fechado.
+
+### Refinamento pós-publicação D4 — integração no shell
+Aba Integração ChatGPT na Central operacional da conta fundadora, reutilizando o shell e fila, sem substituir perfis de outros setores. Erros de pausa, consentimento e acesso documental separados. Acesso granular via Picker para teste inicial, dependente da configuração da API/chave restrita; futura entrada externa automática não é provada por seleção individual. Preservados backup 22h, agendador pausado e gate fiscal bloqueado.

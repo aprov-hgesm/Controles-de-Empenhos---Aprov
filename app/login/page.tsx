@@ -23,6 +23,7 @@ import type { OperationalActiveTab } from '../../lib/operationalSubscriptionPlan
 import { countPendingNotices } from '../../features/avisos/domain/noticeLifecycle';
 import { canAccessWarehouseModule } from '../../lib/platformModuleAccess';
 import { checkSectorBillingAccess, showBillingRequired } from '../../lib/sectorBillingGate';
+import { HGESM_SECTOR_EMAIL, HGESM_WORKSPACE_ID } from '../../lib/hgesmWorkspace';
 
 const InicioView = lazy(() =>
   import('../../features/inicio/components/InicioView').then((module) => ({
@@ -53,6 +54,8 @@ const EleonorExperience = lazy(() =>
     default: module.EleonorExperience,
   }))
 );
+
+const ChatGptIntegration = lazy(() => import('../../features/consulta-drive/painel/IntegrationSurface').then(module => ({default:module.IntegrationSurface})));
 
 export default function Home() {
   const { mode, hydrated: visualModeReady, clear: clearVisualMode } = useVisualMode();
@@ -101,7 +104,9 @@ export default function Home() {
   useEffect(() => {
     const tab = new URLSearchParams(window.location.search).get('tab');
     if (tab === 'cronogramas') setActiveTab('cronogramas');
-    if (tab === 'eleonor') setActiveTab('eleonor');
+    if (tab === 'nova_nf') setActiveTab('nova_nf');
+    if (tab === 'empenhos') setActiveTab('empenhos');
+    if (tab === 'eleonor' || tab === 'integracao-chatgpt') setActiveTab('eleonor');
   }, []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -121,6 +126,7 @@ export default function Home() {
     formatDateTime, formatDateOnly
   } = operationalData;
 
+  const founderIntegration = !!user?.emailVerified && user.email === HGESM_SECTOR_EMAIL && workspaceContext.status === 'sector' && workspaceContext.workspaceId === HGESM_WORKSPACE_ID;
   const currentBillingIdentity = user && !loadingAuth
     ? user.uid + ':' + (workspaceContext.status === 'sector'
         ? workspaceContext.workspaceId + ':' + (workspaceContext.ug ?? '')
@@ -370,6 +376,7 @@ export default function Home() {
 
         <AppSidebar
           activeTab={activeTab}
+          founderIntegration={founderIntegration}
           open={sidebarOpen}
           userDisplayName={user?.displayName || (workspaceContext.status === 'sector' ? workspaceContext.workspaceName : '') || 'Operador EMPROVEX'}
           noticeCount={pendingNoticeCount}
@@ -454,7 +461,8 @@ export default function Home() {
               ) : null}
             </Suspense>
           )}
-          <Suspense fallback={null}>
+          {founderIntegration && user && activeTab === 'eleonor' && <Suspense fallback={<OperationalSurfaceLoading />}><ChatGptIntegration key={user.uid} user={user}/></Suspense>}
+          {!founderIntegration && <Suspense fallback={null}>
             <EleonorExperience
               key={`${user?.uid || 'anonymous'}:${workspaceContext.status === 'sector' ? workspaceContext.workspaceId : 'platform'}`}
               user={user}
@@ -464,7 +472,7 @@ export default function Home() {
                 setSidebarOpen(false);
               }}
             />
-          </Suspense>
+          </Suspense>}
         </main>
       </div>
 
