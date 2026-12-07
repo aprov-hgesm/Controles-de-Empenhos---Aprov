@@ -107,6 +107,10 @@ await run(process.execPath, ['scripts/firestore-multitenancy-security.test.mjs']
 // usar contas fictícias isentas; cobrança real e Rules continuam intactas.
 await run(process.execPath, ['scripts/e2e-billing-fixture.mjs']);
 
+// Fixture PRISMA exclusivamente no servidor Next dev isolado.
+const prismaFixtureEnv = process.env.PRISMA_W00_BROWSER === '1'
+  ? await (await import('./prisma-w00-browser-fixture.mjs')).prismaFixtureEnv() : {};
+
 // A versão atual do Firestore Emulator não suporta Rules de múltiplos bancos
 // no mesmo processo. A Central usa uma segunda instância dedicada em 8081.
 const warehouseEnv = { ...process.env };
@@ -175,6 +179,7 @@ try {
         EMPROVEX_E2E_WAREHOUSE_FIRESTORE_PORT: '8081',
         NEXT_TELEMETRY_DISABLED: '1',
         DISABLE_HMR: 'true',
+        ...prismaFixtureEnv,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     }

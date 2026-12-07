@@ -1,6 +1,9 @@
 'use client';
 
 import type React from 'react';
+import { getDoc } from 'firebase/firestore';
+import { operationalSettingsDocRef } from '../../../lib/operationalPaths';
+import { confirmManualFiscal } from '../../../lib/manualFiscalReceipt';
 import type { User } from 'firebase/auth';
 import type { Alert, Comissao, ComissaoVistoResponsavel, Empenho, Invoice, InvoiceItem, InvoicePdfDocument } from '../../../lib/types';
 import { commitAllComissoesDeletion, commitAllInvoicesDeletion, commitInvoiceDeletion, commitInvoiceReceiptChanges, saveAlert, saveInvoice, removeComissao, saveComissao } from '../../../lib/firebaseSync';
@@ -71,7 +74,24 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
   };
 
   // Save or Edit registered Invoice ("Salvar Recebimento")
-  const handleSaveInvoice = async (invoicePdfFile?: File | null): Promise<boolean> => {
+  const handleSaveInvoice = async (invoicePdfFile?: File | null, fiscal?: {emitente:string;serie:string;destinatario:string;total:string;reviewed:boolean}): Promise<boolean> => {
+    // The IAM-only gate is read before any legacy receipt. Failure never falls back.
+    if(!user){showToast('Sessão indisponível.','error');return false;}
+    try{
+      const scope=getCurrentOperationalScope(user.uid);
+      const gate=await getDoc(operationalSettingsDocRef(scope,'fiscalReceiptV2'));
+      if(gate.exists()){
+        if(editingInvoice)throw Error('Edição de recebimento fiscal exige revisão pelo servidor.');
+        if(gate.data().enabled!==true)throw Error('Confirmação fiscal bloqueada nesta UG.');
+        const emp=empenhos.find(e=>e.id===selectedNFCommitmentId);
+        const result=await confirmManualFiscal(user,scope.workspaceId,emp,nfNumber,nfDate,nfQuantities,fiscal,invoicePdfFile);
+        if(result.empenho){const updated=result.empenho;setEmpenhos(prev=>prev.map(e=>e.id===updated.id?updated:e));}
+        setInvoices(prev=>[result.invoice,...prev.filter(inv=>getInvoiceRecordKey(inv)!==getInvoiceRecordKey(result.invoice))]);
+        setNfNumber('');setNfQuantities({});setEditingInvoice(null);setNfSubTab('acompanhar');
+        showToast(result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Recebimento registrado com PDF.','success');return true;
+      }
+    }catch(error){showToast(error instanceof Error?error.message:'Não foi possível validar a confirmação fiscal.','error');return false;}
+
     // 1. Revert effect of editingInvoice on empenhos first if in edit mode
     let baseEmpenhos = empenhos;
     if (editingInvoice) {

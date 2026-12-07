@@ -5,6 +5,7 @@ import type { User } from 'firebase/auth';
 import { Download, Eye, FileText, Loader2, Printer, ShieldCheck, Upload } from 'lucide-react';
 import {
   deleteInvoicePdfUpload,
+  downloadRegisteredInvoicePdf,
   runInvoicePdfAction,
   uploadInvoicePdf,
 } from '../lib/invoiceDocuments';
@@ -39,7 +40,8 @@ export function InvoiceDocumentActions({
     if (!user || !currentDocument) return;
     setBusyAction(action);
     try {
-      await runInvoicePdfAction(user, currentDocument, action);
+      if (action === 'download') await downloadRegisteredInvoicePdf(user, getInvoiceRecordKey(invoice), currentDocument);
+      else await runInvoicePdfAction(user, currentDocument, action);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Falha ao abrir o documento.', 'error');
     } finally {
@@ -103,8 +105,8 @@ export function InvoiceDocumentActions({
               <button type="button" onClick={() => executeAction('print')} disabled={busyAction !== null} className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-purple-100 bg-purple-50 text-purple-700 hover:bg-purple-100 disabled:opacity-50 text-xs font-bold transition-all" title="Imprimir Nota Fiscal sem baixar">
                 {busyAction === 'print' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />} Imprimir
               </button>
-              <button type="button" onClick={() => executeAction('download')} disabled={busyAction !== null} className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-emerald-100 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 text-xs font-bold transition-all" title="Baixar Nota Fiscal">
-                {busyAction === 'download' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Baixar
+              <button type="button" onClick={() => executeAction('download')} disabled={busyAction !== null} className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-emerald-100 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 text-xs font-bold transition-all" title="Baixar PDF da Nota Fiscal">
+                {busyAction === 'download' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Baixar PDF
               </button>
             </>
           )}
