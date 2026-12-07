@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g064bf9b729f9-64",
-  "sourceSha": "064bf9b729f92b900ae6af53b9b129a56f2a15ab",
-  "reason": "Publicação do piloto documental DANÚZIO 4 expressamente autorizada pelo fundador. PR #580, CI específico 47731568189 5/5, Core/Fast/W4/VISUAL/Backup aprovados. Main Application CI 47732554588, Core 47732554523 e staging 47732554565 SUCCESS. Digest sha256:2ad0cd8db5580f68497e752e329a1cdda8fcb3b5b31a0f6ae8d45060b52ed214. PRISMA_D4_OPERATIONAL=0. Agendador Entrada permanece PAUSED; nenhuma alteração de Rules, gate fiscal ou backup. Promover revisão homologada via pipeline com rollback."
+  "revision": "emprovex-cloudrun-candidate-g1133183090c7-65",
+  "sourceSha": "1133183090c76a847b5f40a42c24f0f63c361094",
+  "reason": "Publicação autorizada pelo fundador da correção visual e de navegação PR #581. CI do commit c948eff4: 10/10 workflows, D4 5/5. Main Application CI 47737429291, Core 47737429292, staging 47737429283 SUCCESS. Digest sha256:4e7ff5739f6e4881e9e086887464777f2a9c649fd7dc84b2cf118d0c67f94741. Preservar PRISMA_D4_OPERATIONAL=0, agendador Entrada pausado, backup 22h e Rules. Promover revisão homologada via pipeline com rollback."
 }
