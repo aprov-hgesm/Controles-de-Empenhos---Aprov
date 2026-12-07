@@ -2351,6 +2351,7 @@ service cloud.firestore {
         'notaFiscalPdf','notaFiscalPdfVersions'
       ]);
     }
+    match /workspaces/{workspaceId}/integrationRequests/{id} { allow read, write: if false; }
     match /workspaces/{workspaceId}/fiscalQueue/{id} { allow read, write: if false; }
     match /workspaces/{workspaceId}/fiscalNumberLocks/{id} { allow read, write: if false; }
     match /workspaces/{workspaceId}/fiscalPdfLocks/{id} { allow read, write: if false; }

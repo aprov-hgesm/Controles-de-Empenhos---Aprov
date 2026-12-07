@@ -1,7 +1,7 @@
 // Single orchestration layer; no financial confirmation or mail-send operation is exposed.
 import {createHash,randomUUID} from 'node:crypto';
 import {FiscalFirestore,FiscalError,fiscalEmulator,requireFiscal,type Data} from './fiscalFirestore';
-import {ingestDemoPdf} from './fiscalIntake';
+import {ingestDemoPdf,ingestOperationalPdf,operationalInboxEnabled} from './fiscalIntake';
 import {registeredEmpenhoPdf} from './empenhoPdfDownload';
 import {registeredFiscalPdf,verifyDefinitivePdf} from './fiscalPdf';
 import {prepareCronogramaPreview,readCronogramaContext} from './cronogramaPreview';
@@ -23,6 +23,7 @@ const sha=(v:string|Uint8Array)=>createHash('sha256').update(v).digest('hex');
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const hashPattern=/^[a-f0-9]{64}$/;
 const now=()=>new Date().toISOString();
+type CycleOptions={operational?:boolean;packageIds?:string[];deadline?:number};
 const operations=['pre-cadastrar-nf','obter-ne','obter-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
 type Operation=typeof operations[number];
 type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor';operacao:Operation;parametros:Data};
@@ -49,10 +50,10 @@ function errorText(e:unknown){return e instanceof FiscalError?e.message:'Operaç
 async function pdfOutput(response:Response,nome:string):Promise<DocumentOutput>{
   requireFiscal(response.ok,response.status,'PDF original indisponível.');
   const bytes=Buffer.from(await response.arrayBuffer());
-  requireFiscal(bytes.length>5&&bytes.length<=500000&&bytes.subarray(0,5).toString()==='%PDF-',422,'PDF inválido ou acima do limite de homologação.');
+  requireFiscal(bytes.length>5&&bytes.length<=(fiscalEmulator()?500000:10*1024*1024)&&bytes.subarray(0,5).toString()==='%PDF-',422,'PDF inválido ou acima do limite de homologação.');
   return {nome,sha256:sha(bytes),base64:bytes.toString('base64')};
 }
-async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxTransport,packageId:string):Promise<Result>{
+async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxTransport,packageId:string,operational=false):Promise<Result>{
   const p=j.parametros;
   const sub=(body:Data)=>new Request('http://localhost/integration',{method:'POST',headers:request.headers,body:JSON.stringify(body)});
   if(j.operacao==='pre-cadastrar-nf'){
@@ -60,7 +61,7 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
     const input=await transport.readPdf(packageId,p.fileId);
     requireFiscal(sha(input.bytes)===p.sha256&&(p.documentoOrigem===undefined||p.documentoOrigem==='pdf'||p.documentoOrigem==='foto'),422,'Origem ou integridade do PDF divergente.');
     const origin=p.documentoOrigem==='foto'?'foto-pdf':j.origem==='chat'?'chat-pdf':'gmail-pdf';
-    const r=await ingestDemoPdf(db,p.fileId,{...input,origin});
+    const r=operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
     if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
     return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
   }
@@ -83,6 +84,7 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
     const {emp,stored,sent}=await readCronogramaContext(db,p.empenho);
     return reply(j.id,j.operacao,'concluida','Saldo observado e histórico recuperados.',{dados:{empenho:emp.id,revisao:emp.revision??0,fornecedor:emp.supplier,items:emp.items.map(i=>({id:i.id,nome:i.name,unidade:i.unit,saldo:i.quantity-i.received,precoUnitario:i.unitPrice})),cronograma:stored??null,envios:sent}});
   }
+  requireFiscal(!operational,422,'Preparação de cronogramas não autorizada nesta etapa.');
   const preview=await prepareCronogramaPreview(db,request,p);
   const {anexos,...dados}=preview;
   return reply(j.id,j.operacao,'concluida','Prévia preparada; nenhum e-mail enviado.',{dados,anexos});
@@ -92,8 +94,8 @@ function compact(r:Result){
   const {anexos,dados,...rest}=r;
   return {...rest,anexos:anexos?.map(({nome,sha256})=>({nome,sha256}))||[]};
 }
-function enabled(){requireFiscal(fiscalEmulator(),409,'Processador restrito à homologação isolada.');}
-async function processPackage(db:FiscalFirestore,request:Request,transport:InboxTransport,packageId:string){
+function enabled(options?:CycleOptions){requireFiscal(fiscalEmulator()||options?.operational===true&&operationalInboxEnabled(),409,'Processador não autorizado.');}
+async function processPackage(db:FiscalFirestore,request:Request,transport:InboxTransport,packageId:string,operational=false){
   let raw:unknown,j:Job;
   try{raw=await transport.read(packageId);}catch(e){
     // A transport failure is not an invalid request: leave the original in Entrada for recovery.
@@ -127,7 +129,7 @@ async function processPackage(db:FiscalFirestore,request:Request,transport:Inbox
       if(current?.data.owner===owner&&!current.data.result)tx.put(path,{...current.data,leaseUntil:0});
     }).catch(()=>undefined);
   let result:Result;
-  try{result=await execute(db,request,j,transport,packageId);}catch(e){
+  try{result=await execute(db,request,j,transport,packageId,operational);}catch(e){
     if((e instanceof FiscalError&&(e.status===408||e.status===429||e.status>=500))||(e&&typeof e==='object'&&'retryable' in e&&e.retryable===true)||e instanceof TypeError){
       await release();return {packageId,state:'retomar',motivo:'Falha transitória; pedido preservado na Entrada.'};
     }
@@ -159,22 +161,24 @@ export function inboxWindow(packages:string[],at=Date.now()){
   const start=(Math.floor(at/120000)*size)%sorted.length;
   return [...sorted.slice(start),...sorted.slice(0,start)].slice(0,size);
 }
-export async function runInboxCycle(db:FiscalFirestore,request:Request,transport:InboxTransport){
-  enabled();
-  const packages=await transport.list('Entrada');
+export async function runInboxCycle(db:FiscalFirestore,request:Request,transport:InboxTransport,options?:CycleOptions){
+  enabled(options);
+  const packages=options?.packageIds??await transport.list('Entrada');
   // No business database reads on an empty input folder.
   if(packages.length===0)return {verificados:0,resultados:[]};
   const results=[];
-  for(const packageId of inboxWindow(packages)){
-    try{requireFiscal(idPattern.test(packageId),422,'Pacote inválido.');results.push(await processPackage(db,request,transport,packageId));}
+  for(const packageId of options?.packageIds??inboxWindow(packages)){
+    if(options?.deadline&&Date.now()>=options.deadline)break;
+    try{requireFiscal(idPattern.test(packageId),422,'Pacote inválido.');results.push(await processPackage(db,request,transport,packageId,options?.operational));}
     catch(e){results.push({packageId,state:'retomar',motivo:errorText(e)});}
   }
   return {verificados:results.length,resultados:results};
 }
 // Explicit separate reconciliation after human confirmation; not an expensive scan on an empty Entrada.
-export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTransport){
-  enabled();const packages=await transport.list('Pendentes'),results=[];
-  for(const packageId of inboxWindow(packages)){
+export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTransport,options?:CycleOptions,request=new Request('http://localhost/integration/reconcile',{method:'POST'})){
+  enabled(options);const packages=options?.packageIds??await transport.list('Pendentes'),results=[];
+  for(const packageId of options?.packageIds??inboxWindow(packages)){
+    if(options?.deadline&&Date.now()>=options.deadline)break;
     try{
       const j=validate(await transport.read(packageId),db);
       if(j.operacao!=='pre-cadastrar-nf')continue;
@@ -186,7 +190,7 @@ export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTr
       if(q?.data.ug!==db.scope.ug||q.data.state!=='confirmada'||typeof q.data.recordKey!=='string')continue;
       const invoice=await db.get(db.path('invoices',q.data.recordKey));
       requireFiscal(invoice?.data.fiscalUg===db.scope.ug&&invoice.data.recordKey===q.data.recordKey&&!!invoice.data.notaFiscalPdf,409,'Registro definitivo não comprovado.');
-      await verifyDefinitivePdf(db,new Request('http://localhost/integration/reconcile',{method:'POST'}),invoice.data.notaFiscalPdf);
+      await verifyDefinitivePdf(db,request,invoice.data.notaFiscalPdf);
       const done=reply(j.id,j.operacao,'concluida','NF confirmada no fluxo oficial; PDF vinculado.',{queueId:result.queueId,recordKey:q.data.recordKey});
       await transport.writeResult(packageId,done);
       await db.transaction(async tx=>{

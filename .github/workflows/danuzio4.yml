@@ -33,6 +33,8 @@ jobs:
         run: |
           node --test scripts/consulta-drive-w04.test.mjs scripts/prisma-painel-w05.test.mjs scripts/prisma-painel-w05-ux.test.mjs scripts/prisma-painel-w05-journey.mjs
           python3 -B -m unittest discover -s ops/consulta_drive_entrada
+      - name: Runtime operational contracts (isolated fixtures)
+        run: node --test scripts/danuzio4-runtime.test.mjs
       - name: Controle de Crédito regression
         run: npm run test:controle-credito
   build:

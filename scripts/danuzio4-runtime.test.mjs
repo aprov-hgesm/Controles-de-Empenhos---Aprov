@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {cursorBatch,validateD4Config,validSchedulerClaims} from '../lib/server/consulta-drive/d4Contracts.mjs';
+import {createDriveInbox} from '../ops/consulta-drive/inbox-drive.mjs';
+import {createHash} from 'node:crypto';
+const cfg={enabled:true,clientId:'fixture.apps.googleusercontent.com',clientSecret:'synthetic-secret',oauthMode:'production',schedulerSubject:'1234567890123',rootId:'root-fixture',folders:{Entrada:'entry',Pendentes:'pending','Concluídas':'done'},probe:{id:'probe',sha256:'a'.repeat(64)}};
+test('runtime configuration rejects missing probe, testing OAuth, reused IDs and scheduler subjects',()=>{
+ assert.equal(validateD4Config(cfg),true);
+ for(const bad of [{probe:null},{oauthMode:'testing'},{folders:{...cfg.folders,Entrada:cfg.rootId}},{schedulerSubject:'backup'},{enabled:false}])assert.equal(validateD4Config({...cfg,...bad}),false);
+});
+test('OIDC identity must match exact service account and subject',()=>{
+ const c={email:'scheduler@example.invalid',email_verified:true,sub:'123'};
+ assert.equal(validSchedulerClaims(c,c.email,'123'),true);
+ for(const bad of [{sub:'456'},{email_verified:false},{email:'backup@example.invalid'}])assert.equal(validSchedulerClaims({...c,...bad},c.email,'123'),false);
+});
+test('persistent cursor covers stable and changing queue, without duplicate work in a slice',()=>{
+ const a=['a','b','c','d','e','f'];assert.deepEqual(cursorBatch(a,'',3),['a','b','c']);assert.deepEqual(cursorBatch(a,'c',3),['d','e','f']);assert.deepEqual(cursorBatch(['a','b','g'],'f',3),['g','a','b']);assert.deepEqual(cursorBatch(['x','x'],'',5),['x']);assert.throws(()=>cursorBatch(['../bad'],'',5));
+});
+test('real-mode transport binds owner-only hierarchy, verifies external PDF and rejects altered bytes',async()=>{
+ const pdf=Buffer.from('%PDF-'+ 'x'.repeat(600000)),digest=createHash('sha256').update(pdf).digest('hex'),mime='application/vnd.google-apps.folder';
+ const owner={ownedByMe:true,trashed:false,permissions:[{type:'user',role:'owner'}]};
+ const rows=new Map([[cfg.rootId,{...owner,id:cfg.rootId,name:'Integração ChatGPT–EMPROVEX',mimeType:mime}],...Object.entries(cfg.folders).map(([name,id])=>[id,{...owner,id,name,mimeType:mime,parents:[cfg.rootId]}]),['probe',{...owner,id:'probe',name:'probe.pdf',mimeType:'application/pdf',size:String(pdf.length),parents:[cfg.rootId]}]]);
+ const request=async url=>{const u=new URL(url),m=rows.get(u.pathname.split('/').at(-1));return !m?new Response(null,{status:404}):u.searchParams.get('alt')==='media'?new Response(new Uint8Array(pdf)):Response.json(m);};
+ const drive=createDriveInbox(request,{...cfg,binding:'fixture'});
+ await drive.verifyFolders();assert.equal(await drive.verifyProbe('probe',digest),true);await assert.rejects(()=>drive.verifyProbe('probe','0'.repeat(64)));
+ rows.get('entry').parents=['outside'];await assert.rejects(()=>drive.verifyFolders());rows.get('entry').parents=[cfg.rootId];rows.get('probe').permissions=[{type:'anyone',role:'reader'}];await assert.rejects(()=>drive.verifyProbe('probe',digest));
+});
