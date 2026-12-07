@@ -6,29 +6,29 @@ import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
 import {confirmFiscalReceipt,gateData} from './fiscalReceipt';
 import {verifyDefinitivePdf,fiscalStorage} from './fiscalPdf';
 import {draftReady,draftBytes,confirmDraft,correctDraft,operationalInboxEnabled,type OriginalReader} from './fiscalIntake';
-export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOriginals?:()=>Promise<OriginalReader>):PanelSource{
+export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOriginals?:()=>Promise<OriginalReader>,preview=false):PanelSource{
   const check=(scope:Scope)=>requireFiscal(scope.uid===db.scope.uid&&scope.workspace===db.scope.workspace&&scope.ug===db.scope.ug,403,'Acesso fora da UG.');
   const originalReader=async()=>fiscalEmulator()?undefined:openOriginals?await openOriginals():undefined;
-  const readyMode=fiscalEmulator()||operationalInboxEnabled()&&!!openOriginals;
+  const readyMode=!preview&&(fiscalEmulator()||operationalInboxEnabled()&&!!openOriginals);
   const gatePath=db.path('settings','fiscalReceiptV2');
   const str=(x:unknown)=>x==null?'':String(x);
   return {
     async list(scope){
       check(scope);
       return db.transaction(async tx=>{
-        const gate=gateData((await tx.getMany([gatePath]))[0]?.data,scope.ug);
+        const gate=preview?null:gateData((await tx.getMany([gatePath]))[0]?.data,scope.ug);
         const queue=await tx.list('fiscalQueue'),empenhos=(await tx.list('empenhos')).map(d=>d.data as Empenho);
-        return queue.filter(q=>q.data.ug===scope.ug).map(q=>{
+        return queue.filter(q=>q.data.ug===scope.ug&&(!preview||q.data.previewOnly===true)).map(q=>{
           const m=q.data.metadata||{},itens:Pending['itens']=(Array.isArray(m.itens)?m.itens:[]).map((i:any)=>({descricao:str(i.description),unidade:str(i.unit),quantidade:str(i.quantity),preco:str(i.price)}));
           const result=conciliar({cnpj:str(m.emitente),linhas:itens.map(i=>({descricao:i.descricao,unidade:i.unidade,quantidade:i.quantidade,precoUnitario:i.preco}))},empenhos);
           const conflitos=[...(Array.isArray(m.warnings)?m.warnings:[]),...result.motivos];
-          const ready=q.data.draft===true?readyMode&&draftReady(m,gate)&&(fiscalEmulator()||m.reviewed===true&&m.seriesVerified===true):m.reviewed===true&&m.seriesVerified===true&&!!fiscalIdentity(m);
+          const ready=!preview&&(q.data.draft===true?readyMode&&!!gate&&draftReady(m,gate)&&(fiscalEmulator()||m.reviewed===true&&m.seriesVerified===true):m.reviewed===true&&m.seriesVerified===true&&!!fiscalIdentity(m));
           const confirmavel=q.data.state==='recebida'&&ready&&result.resultado==='unico';
           if(q.data.draft===true)conflitos.push('Pré-cadastro: confira o PDF original e a série antes da confirmação.');
           if(!confirmavel&&q.data.state!=='confirmada'&&q.data.state!=='rejeitada')conflitos.push('Conferir identidade, evidência e saldo antes de cadastrar.');
           return {chave:q.path.split('/').at(-1)!,numero:str(m.numero)||'Não identificado',serie:str(m.serie),emitente:str(m.emitente),emissao:str(m.data),total:str(m.total),
             correcao:q.data.draft===true&&readyMode&&!['confirmada','rejeitada'].includes(q.data.state)?{emitente:str(m.emitente),destinatario:str(m.destinatario),serie:str(m.serie),numero:str(m.numero),data:str(m.data),total:str(m.total),itens:itens.map(i=>({description:i.descricao,unit:i.unidade,quantity:i.quantidade,price:i.preco}))}:undefined,
-            origem:str(q.data.origin),digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:confirmavel?result.resultado:'revisao',
+            origem:str(q.data.origin),digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:preview?result.resultado:confirmavel?result.resultado:'revisao',
             estado:q.data.state,revisao:q.data.revision,conflitos,danfe:!!q.data.pdf||q.data.draft===true,xml:false,confirmavel,justificativa:q.data.reason,
             candidatos:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
               [{empenho:c.empenhoId,item:'Sem mapeamento',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])} as Pending;
@@ -37,8 +37,8 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
     },
     async evidence(scope,id,format){
       check(scope);if(format!=='danfe')return null;
-      gateData((await db.get(gatePath))?.data,scope.ug);
-      const q=await db.get(db.path('fiscalQueue',id));if(!q||q.data.ug!==scope.ug)return null;
+      if(!preview)gateData((await db.get(gatePath))?.data,scope.ug);
+      const q=await db.get(db.path('fiscalQueue',id));if(!q||q.data.ug!==scope.ug||preview&&q.data.previewOnly!==true)return null;
       if(q.data.draft===true)return draftBytes(db,q.data,await originalReader());
       if(!q.data.pdf)return null;
       const pdf=q.data.pdf as InvoicePdfDocument;
@@ -51,16 +51,16 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
       return bytes;
     },
     async decide(scope,id,revision,action,reason){
-      check(scope);const path=db.path('fiscalQueue',id);
+      check(scope);requireFiscal(!preview,409,'Decisões bloqueadas durante o piloto.');const path=db.path('fiscalQueue',id);
       return db.transaction(async tx=>{
         const [gate,q]=await tx.getMany([gatePath,path]);gateData(gate?.data,scope.ug);
         if(!q||q.data.ug!==scope.ug||q.data.revision!==revision||['confirmada','rejeitada'].includes(q.data.state))return false;
         tx.put(path,{...q.data,state:action==='rejeitar'?'rejeitada':'revisão manual',reason,revision:revision+1});return true;
       });
     },
-    async correct(scope,id,revision,metadata,reason){check(scope);return correctDraft(db,id,revision,metadata,reason,await originalReader());},
+    async correct(scope,id,revision,metadata,reason){check(scope);requireFiscal(!preview,409,'Correções bloqueadas durante o piloto.');return correctDraft(db,id,revision,metadata,reason,await originalReader());},
     async confirm(scope,id,revision,empenho,empenhoRevision){
-      check(scope);
+      check(scope);requireFiscal(!preview,409,'Confirmação fiscal bloqueada durante o piloto.');
       const row=await db.get(db.path('fiscalQueue',id));
       const result=row?.data.draft===true?await confirmDraft(db,request,id,revision,empenho,empenhoRevision,await originalReader()):await confirmFiscalReceipt(db,{channel:'import',queueId:id,revision,empenho,empenhoRevision},pdf=>verifyDefinitivePdf(db,request,pdf));
       return {state:result.state,recordKey:result.invoice.recordKey!};
