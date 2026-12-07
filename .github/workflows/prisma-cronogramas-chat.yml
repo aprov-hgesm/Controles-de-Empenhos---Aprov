@@ -1,0 +1,120 @@
+name: PRISMA Cronogramas Chat — isolated preview
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: prisma-cronogramas-chat-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  consent-pilot:
+    if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Targeted offline consent and publication-only pilot (no external services)
+        run: node --experimental-transform-types --test ops/consulta-drive/consent-server.test.mjs scripts/consolidado-interface.test.mjs ops/consulta-drive/real-publisher.test.mjs
+  build:
+    if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:cronograma-email
+      - run: npm run test:harden-a1-pdf
+      - name: Publisher contracts and offline renewal (synthetic only)
+        run: node --experimental-transform-types --test tests/consulta-drive/w01.test.mjs ops/consulta-drive/projection-adapter.test.mjs ops/consulta-drive/publication.test.mjs ops/consulta-drive/producer.test.mjs
+      - name: Build and smoke-test private publisher image (no Google credentials)
+        run: |
+          docker build -f ops/consulta-drive/Dockerfile -t emprovex-publisher-test .
+          docker run --rm emprovex-publisher-test node --input-type=module -e "await import('./ops/consulta-drive/pilot.mjs'); await import('./ops/consulta-drive/consent-server.mjs'); console.log('Synthetic producer and consent loaded')"
+          docker run --rm -d --name emprovex-publisher-test -p 127.0.0.1:18080:8080 emprovex-publisher-test
+          trap 'docker stop emprovex-publisher-test >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -sS -o /tmp/publisher-result -X POST http://127.0.0.1:18080/publish; then break; fi
+            sleep 1
+          done
+          grep -qx PILOTO_DESLIGADO /tmp/publisher-result
+      - name: Build separate Aprov publisher and verify no operational source in image
+        run: |
+          docker build -f ops/consulta-drive/Dockerfile.aprov -t emprovex-aprov-publisher-test .
+          docker run --rm emprovex-aprov-publisher-test node --input-type=module -e "await import('./ops/consulta-drive/real-publisher.mjs'); await import('./ops/consulta-drive/real-consent-server.mjs'); console.log('Aprov manual runtime loaded')"
+          docker run --rm emprovex-aprov-publisher-test sh -c 'test ! -e /app/firebase-applet-config.json && test ! -e /app/ops/consulta-drive/producer.mjs && test ! -d /app/tests'
+      - run: npm run typecheck
+      - run: npm run build
+  firestore:
+    if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOOGLE_CLOUD_PROJECT: demo-emprovex-security
+      PRISMA_FISCAL_EMULATOR: '1'
+      NEXT_PUBLIC_EMPROVEX_E2E_PROJECT_ID: demo-emprovex-security
+      EMPROVEX_E2E_SERVER_AUTH: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Install synthetic DANFE extraction tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
+      - name: Firestore regressions and integration inbox (demo only)
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node --experimental-transform-types scripts/prisma-fiscal-firestore-emulator.mjs && node --experimental-transform-types scripts/integration-inbox-emulator.mjs"
+  fiscal-browser:
+    if: github.head_ref == 'feat/prisma-cronogramas-chat' || github.ref == 'refs/heads/feat/prisma-cronogramas-chat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOOGLE_CLOUD_PROJECT: demo-emprovex-security
+      PRISMA_W00_BROWSER: '1'
+      PRISMA_W00_FISCAL_BROWSER: '1'
+      PRISMA_CONSOLIDADO_INTERFACE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false @playwright/test@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Install synthetic DANFE extraction tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
+      - name: Authenticated Firestore paths and responsive browser
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/prisma-fiscal-firestore.spec.mjs tests/e2e/consolidado-drive-interface.spec.mjs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prisma-cronogramas-chat-browser-evidence
+          path: test-results/**/fiscal-*.png
+          if-no-files-found: ignore
+          retention-days: 7

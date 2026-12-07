@@ -16,12 +16,13 @@ export async function run(scheduledAt, deps, now = Date.now()) {
   checked(clock === '22:00:00', 'JANELA_INVALIDA');
   const { scope, authorize, produce, drive, journal } = await deps.load();
   const { founder, workspace, ug, output, input } = scope;
-  checked([founder, workspace, ug, output, input].every(v => typeof v === 'string' && v.length) &&
-    output !== input && await authorize({ founder, workspace, ug }) === true, 'ESCOPO_NEGADO');
+  checked([founder, workspace, ug, output].every(v => typeof v === 'string' && v.length) &&
+    (deps.publicationOnly === true || (typeof input === 'string' && input.length && output !== input)) &&
+    await authorize({ founder, workspace, ug }) === true, 'ESCOPO_NEGADO');
   const binding = hash(JSON.stringify([founder, workspace, ug]));
   const destination = await drive();
   await destination.folder(output, 'Consulta', binding);
-  await destination.folder(input, 'Entrada', binding);
+  if (deps.publicationOnly !== true) await destination.folder(input, 'Entrada', binding);
   const override = scope.correction?.referenceDate === day ? scope.correction : undefined;
   const revision = override ? override.revision : 1;
   checked(!override || (Number.isSafeInteger(revision) && revision > 1 && typeof override.reason === 'string' &&

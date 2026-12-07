@@ -11,11 +11,11 @@ import {conciliar} from '../../consulta-drive/conciliacao';
 import type {Empenho} from '../../types';
 
 export const INPUT_FOLDER='prisma-private-input-demo';
-export type Origin='chat-pdf'|'gmail-pdf';
+export type Origin='chat-pdf'|'gmail-pdf'|'foto-pdf';
 const hashOf=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const idOf=(hash:string)=>hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20,32);
 function enabled(){requireFiscal(fiscalEmulator(),409,'Entrada privada ainda restrita à homologação isolada.');}
-function validOrigin(origin:unknown):origin is Origin{return origin==='chat-pdf'||origin==='gmail-pdf';}
+function validOrigin(origin:unknown):origin is Origin{return origin==='chat-pdf'||origin==='gmail-pdf'||origin==='foto-pdf';}
 export function draftReady(meta:Data,gate:ReturnType<typeof gateData>){
   if(!Array.isArray(meta.warnings)||meta.warnings.length!==0)return false;
   try{fiscalMeta({...meta,reviewed:true,seriesVerified:true},gate);return true;}catch{return false;}
@@ -33,7 +33,12 @@ export async function readPrivateDemoInput(db:FiscalFirestore,fileId:string){
   return {bytes,origin:m.origin as Origin,name:String(m.name||'danfe.pdf').slice(0,180)};
 }
 export async function ingestPrivateDemoInput(db:FiscalFirestore,fileId:string){
-  const {bytes,origin,name}=await readPrivateDemoInput(db,fileId);
+  return ingestDemoPdf(db,fileId,await readPrivateDemoInput(db,fileId));
+}
+export async function ingestDemoPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string}){
+  enabled();
+  const {bytes,origin,name}=input;
+  requireFiscal(Buffer.isBuffer(bytes)&&bytes.length<=500000&&validOrigin(origin)&&typeof name==='string'&&name.length<=180,422,'PDF de entrada inválido.');
   const file=new File([new Uint8Array(bytes)],name,{type:'application/pdf'});
   await assertWorkspacePdfIsSafeForStorage(file);
   const sha=hashOf(bytes),id=idOf(sha),path=db.path('fiscalQueue',id),rawPath=db.path('fiscalTestPdf','input-'+sha);

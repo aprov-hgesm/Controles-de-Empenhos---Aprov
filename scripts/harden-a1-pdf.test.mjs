@@ -42,6 +42,7 @@ test('AutoTable 5 funciona pela API nomeada sem extensão implícita de prototyp
 test('toolkit e consumidores preservam carregamento sob demanda', () => {
   const toolkit = read('lib/pdfToolkit.ts');
   const cronogramas = read('features/cronogramas/hooks/useCronogramaActions.ts');
+  const cronogramaRenderer = read('features/cronogramas/domain/buildCronogramaPdf.ts');
   const relatorios = read('features/relatorios/hooks/useDocumentActions.ts');
   const allocation = read('features/warehouse/pdf/WarehouseAllocationSheet.ts');
   const outbound = read('features/warehouse/pdf/WarehouseOutboundDocuments.ts');
@@ -50,7 +51,9 @@ test('toolkit e consumidores preservam carregamento sob demanda', () => {
   assert.match(toolkit, /import\('jspdf-autotable'\)/);
   assert.match(toolkit, /\{ jsPDF \}/);
   assert.match(toolkit, /\{ autoTable \}/);
-  assert.match(cronogramas, /loadJsPdfWithAutoTable/);
+  assert.match(cronogramas, /await buildCronogramaPdf\(/);
+  assert.match(cronogramaRenderer, /await loadJsPdfWithAutoTable\(/);
+  assert.doesNotMatch(cronogramaRenderer, /(?:import|export)\s+[^\n]+\s+from\s+['"]jspdf(?:-autotable)?['"]/);
   assert.match(relatorios, /loadJsPdfWithAutoTable/);
   assert.match(allocation, /await import\('jspdf'\)/);
   assert.match(outbound, /await import\('jspdf'\)/);
