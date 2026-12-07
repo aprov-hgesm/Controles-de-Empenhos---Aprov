@@ -23,7 +23,7 @@ import type { OperationalActiveTab } from '../../lib/operationalSubscriptionPlan
 import { countPendingNotices } from '../../features/avisos/domain/noticeLifecycle';
 import { canAccessWarehouseModule } from '../../lib/platformModuleAccess';
 import { checkSectorBillingAccess, showBillingRequired } from '../../lib/sectorBillingGate';
-import { HGESM_SECTOR_EMAIL, HGESM_WORKSPACE_ID } from '../../lib/hgesmWorkspace';
+import { canAccessFounderIntegration } from '../../features/consulta-drive/painel/access';
 
 const InicioView = lazy(() =>
   import('../../features/inicio/components/InicioView').then((module) => ({
@@ -126,7 +126,7 @@ export default function Home() {
     formatDateTime, formatDateOnly
   } = operationalData;
 
-  const founderIntegration = !!user?.emailVerified && user.email === HGESM_SECTOR_EMAIL && workspaceContext.status === 'sector' && workspaceContext.workspaceId === HGESM_WORKSPACE_ID;
+  const founderIntegration = canAccessFounderIntegration(user, workspaceContext);
   const currentBillingIdentity = user && !loadingAuth
     ? user.uid + ':' + (workspaceContext.status === 'sector'
         ? workspaceContext.workspaceId + ':' + (workspaceContext.ug ?? '')
