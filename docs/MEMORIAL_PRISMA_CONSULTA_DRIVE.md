@@ -220,3 +220,6 @@ Decisão: identidade de serviço dedicada, sem chave, ACL exata em raiz restrita
 
 ### Piloto real após transporte comprovado
 Separação do pré-cadastro (PRISMA_D4_PREVIEW) e confirmação fiscal. Piloto somente leitura de empenhos e escrita de fila/recibos privados; UI sem confirmação/decisões; sugestões de mapeamento não substituem revisão humana; backup e Rules intocados. Transporte documental de 07/12 comprovado. NF Jacoby 72693 ainda precisa passar pelo novo executor em produção.
+
+### D4 — Conferência assistida, sem burocracia
+Preservar manifesto/recibo existentes. JSON auxiliar opcional analise.json no pacote privado, vinculado a SHA e identidade; candidatos por linha e ID do item do empenho. Sempre usar descrição oficial lida do empenho, preservar texto extraído e PDF original. Conferência em uma tela, checkbox + salvar sem justificativa; validação corrente e CAS, sem registro fiscal/baixa. Jacoby real já na fila; JSON privado preparado. Não confundir conferência com confirmação definitiva. Manter missão de fechamento consolidada posterior.

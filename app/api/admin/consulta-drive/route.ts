@@ -13,7 +13,7 @@ async function handle(req: Request) {
   try {
     if(previewInboxEnabled()&&!source){
       const db=await d4PreviewAccess(req);
-      if(req.method!=='GET')return Response.json({erro:'Confirmação e decisões bloqueadas durante o piloto.'},{status:409,headers:{'Cache-Control':'private, no-store'}});
+      if(req.method!=='GET'&&(req.method!=='POST'||(await req.clone().json().catch(()=>null))?.acao!=='conferir'))return Response.json({erro:'Confirmação e decisões bloqueadas durante o piloto.'},{status:409,headers:{'Cache-Control':'private, no-store'}});
       return await panelRequest(req,{enabled:true,allowed:db.scope,identify:async()=>db.scope,source:firestoreFiscalPanel(db,req,openD4PreviewOriginals,true)});
     }
     const operational=process.env.PRISMA_PAINEL_ATIVO==='1'&&!source&&fiscalEnabled()?firestoreFiscalPanel(await fiscalAccess(req),req,openD4Originals):source;

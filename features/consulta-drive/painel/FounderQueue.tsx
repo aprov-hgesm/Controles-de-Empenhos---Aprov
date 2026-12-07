@@ -2,6 +2,7 @@
 import React from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronRight, FileDown, FileText, Loader2, LockKeyhole, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import type { Pending, FiscalDraft } from './service';
+import {AssistedQueue} from './AssistedQueue';
 import { FiscalDraftEditor } from './FiscalDraftEditor';
 import { dateLabel, decimal, group, keepDrafts, matches, status, type Drafts, type Group } from './presentation';
 
@@ -35,8 +36,9 @@ export class FounderQueue extends React.Component<{request:Transport},State> {
   private alive=false;
   private running=false;
   private detail=React.createRef<HTMLHeadingElement>();
-  componentDidMount(){this.alive=true;void this.run(()=>this.reload());}
-  componentWillUnmount(){this.alive=false;}
+  componentDidMount(){this.alive=true;window.addEventListener('emprovex-d4-refresh',this.refreshEvent);void this.run(()=>this.reload());}
+  componentWillUnmount(){this.alive=false;window.removeEventListener('emprovex-d4-refresh',this.refreshEvent);}
+  private refreshEvent=()=>{void this.run(()=>this.reload());};
   private async reload(){
     const response=await this.props.request();
     const rows:Pending[]=await response.json();
@@ -82,6 +84,9 @@ export class FounderQueue extends React.Component<{request:Transport},State> {
       const result=await response.json();await this.reload();if(this.alive)this.setState({notice:result.mensagem});
     });
   }
+  private reviewAssisted(row:Pending,c:Pending['candidatos'][number]){
+    void this.run(async()=>{const response=await this.props.request('',{acao:'conferir',chave:row.chave,revisao:row.revisao,empenho:c.empenho,empenhoRevision:c.revisao});const result=await response.json();await this.reload();if(this.alive)this.setState({notice:result.mensagem});});
+  }
   private download(row:Pending,format:'xml'|'danfe'){
     void this.run(async()=>{
       const response=await this.props.request('?'+new URLSearchParams({formato:format,chave:row.chave}));
@@ -93,6 +98,7 @@ export class FounderQueue extends React.Component<{request:Transport},State> {
   }
   render(){
     const {rows,query,filter,selected,drafts,busy,loading,error,restricted,notice,reject}=this.state;
+    if(!loading&&!error&&!restricted&&rows.length>0&&rows.every(r=>r.previewOnly))return <>{notice&&<p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-800">{notice}</p>}<AssistedQueue rows={rows} busy={busy} refresh={()=>void this.run(()=>this.reload())} download={r=>this.download(r,'danfe')} review={(r,c)=>this.reviewAssisted(r,c)}/></>;
     const visible=rows.filter(r=>matches(r,query)&&(filter==='todas'||group(r)===filter));
     const row=visible.find(r=>r.chave===selected);
     const reason=row&&drafts[row.chave]?.revision===row.revisao?drafts[row.chave].value:'';

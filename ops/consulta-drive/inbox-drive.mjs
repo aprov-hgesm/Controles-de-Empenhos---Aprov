@@ -159,6 +159,15 @@ export function createDriveInbox(request,config){
       const raw=await bytes(matches[0],64000);
       try{return JSON.parse(raw.toString('utf8'));}catch{return null;}
     },
+    async readAnalysis(id){
+      const pack=await packageMeta(id);
+      if(pack.mimeType!==folderMime)return null;
+      const matches=(await children(id)).filter(x=>x.name==='analise.json');
+      if(!matches.length)return null;
+      check(matches.length===1&&matches[0].mimeType==='application/json','Análise auxiliar inválida ou duplicada');
+      const raw=await bytes(matches[0],64000);
+      try{return JSON.parse(raw.toString('utf8'));}catch{return null;}
+    },
     async readPdf(id,fileId){
       const pack=await packageMeta(id);const m=await meta(fileId);
       check((service&&pack.mimeType==='application/pdf'?fileId===id&&permitted(m)&&m.parents?.length===1&&Object.values(folders).includes(m.parents[0]):child(m,id))&&m.mimeType==='application/pdf'&&typeof m.name==='string'&&m.name.length<=180,'PDF fora do pacote privado');
