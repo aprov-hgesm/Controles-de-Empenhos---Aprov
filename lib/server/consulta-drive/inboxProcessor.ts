@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {FiscalFirestore,FiscalError,fiscalEmulator,requireFiscal,type Data} from './fiscalFirestore';
 import {ingestDemoPdf} from './fiscalIntake';
 import {registeredEmpenhoPdf} from './empenhoPdfDownload';
-import {registeredFiscalPdf} from './fiscalPdf';
+import {registeredFiscalPdf,verifyDefinitivePdf} from './fiscalPdf';
 import {prepareCronogramaPreview,readCronogramaContext} from './cronogramaPreview';
 
 export type Destination='Concluídas'|'Pendentes';
@@ -23,7 +23,7 @@ const sha=(v:string|Uint8Array)=>createHash('sha256').update(v).digest('hex');
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const hashPattern=/^[a-f0-9]{64}$/;
 const now=()=>new Date().toISOString();
-const operations=['pre-cadastrar-nf','obter-ne','obter-nf','consultar-cronograma','preparar-cronograma'] as const;
+const operations=['pre-cadastrar-nf','obter-ne','obter-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
 type Operation=typeof operations[number];
 type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor';operacao:Operation;parametros:Data};
 function canonical(v:unknown):string{
@@ -72,6 +72,13 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
     requireFiscal(typeof p.recordKey==='string'&&/^[A-Za-z0-9_.%~-]{1,200}$/.test(p.recordKey),422,'Identificador da NF inválido.');
     return reply(j.id,j.operacao,'concluida','PDF original recuperado.',{anexos:[await pdfOutput(await registeredFiscalPdf(db,sub({recordKey:p.recordKey})),'NF_'+p.recordKey+'.pdf')]});
   }
+  if(j.operacao==='consultar-empenho'){
+    requireFiscal(typeof p.empenho==='string'&&idPattern.test(p.empenho)&&Object.keys(p).every(k=>k==='empenho'),422,'Informe somente o identificador da NE.');
+    const row=await db.get(db.path('empenhos',p.empenho)),emp=row?.data;
+    requireFiscal(emp?.id===p.empenho&&Array.isArray(emp.items)&&emp.items.length<=500,404,'Empenho não localizado ou acima do limite.');
+    requireFiscal(emp.items.every((i:Data)=>typeof i.quantity==='number'&&Number.isFinite(i.quantity)&&typeof i.received==='number'&&Number.isFinite(i.received)&&typeof i.unitPrice==='number'&&Number.isFinite(i.unitPrice)),409,'Dados de saldo ou preço incompletos.');
+    return reply(j.id,j.operacao,'concluida','Consulta ao registro corrente, sem alteração.',{dados:{empenho:emp.id,fornecedor:emp.supplier,cnpj:emp.supplierCnpj,status:emp.status,revisao:emp.revision??0,referencia:row.updateTime,observadoEm:now(),itens:emp.items.map((i:Data)=>({id:i.id,descricao:i.name,unidade:i.unit,quantidade:i.quantity,recebido:i.received,saldo:i.quantity-i.received,precoUnitario:i.unitPrice}))}});
+  }
   if(j.operacao==='consultar-cronograma'){
     const {emp,stored,sent}=await readCronogramaContext(db,p.empenho);
     return reply(j.id,j.operacao,'concluida','Saldo observado e histórico recuperados.',{dados:{empenho:emp.id,revisao:emp.revision??0,fornecedor:emp.supplier,items:emp.items.map(i=>({id:i.id,nome:i.name,unidade:i.unit,saldo:i.quantity-i.received,precoUnitario:i.unitPrice})),cronograma:stored??null,envios:sent}});
@@ -115,8 +122,17 @@ async function processPackage(db:FiscalFirestore,request:Request,transport:Inbox
   if(claim.state==='finalizado'){
     await transport.move(packageId,'Entrada',destination(claim.result));return {packageId,state:claim.result.estado,replay:true};
   }
+  const release=()=>db.transaction(async tx=>{
+      const [current]=await tx.getMany([path]);
+      if(current?.data.owner===owner&&!current.data.result)tx.put(path,{...current.data,leaseUntil:0});
+    }).catch(()=>undefined);
   let result:Result;
-  try{result=await execute(db,request,j,transport,packageId);}catch(e){result=reply(j.id,j.operacao,'pendente',errorText(e));}
+  try{result=await execute(db,request,j,transport,packageId);}catch(e){
+    if((e instanceof FiscalError&&(e.status===408||e.status===429||e.status>=500))||(e&&typeof e==='object'&&'retryable' in e&&e.retryable===true)||e instanceof TypeError){
+      await release();return {packageId,state:'retomar',motivo:'Falha transitória; pedido preservado na Entrada.'};
+    }
+    result=reply(j.id,j.operacao,'pendente',errorText(e));
+  }
   // All supported operations are read-only or idempotent intake. A future mail/send operation
   // MUST have a durable approval + external side-effect reconciliation, not this retry path.
   try{
@@ -129,14 +145,19 @@ async function processPackage(db:FiscalFirestore,request:Request,transport:Inbox
   }catch(e){
     // Release only our unfinished lease. All supported operations are idempotent or read-only.
     // A crash that prevents release still recovers after the bounded lease expires.
-    await db.transaction(async tx=>{
-      const [current]=await tx.getMany([path]);
-      if(current?.data.owner===owner&&!current.data.result)tx.put(path,{...current.data,leaseUntil:0});
-    }).catch(()=>undefined);
+    await release();
     throw e;
   }
   await transport.move(packageId,'Entrada',destination(result));
   return {packageId,state:result.estado};
+}
+// The bounded window rotates with the two-minute slot, rather than permanently
+// retrying the first 30 packages while later packages starve on a stable listing.
+export function inboxWindow(packages:string[],at=Date.now()){
+  const sorted=[...new Set(packages)].sort(),size=30;
+  if(sorted.length<=size)return sorted;
+  const start=(Math.floor(at/120000)*size)%sorted.length;
+  return [...sorted.slice(start),...sorted.slice(0,start)].slice(0,size);
 }
 export async function runInboxCycle(db:FiscalFirestore,request:Request,transport:InboxTransport){
   enabled();
@@ -144,7 +165,7 @@ export async function runInboxCycle(db:FiscalFirestore,request:Request,transport
   // No business database reads on an empty input folder.
   if(packages.length===0)return {verificados:0,resultados:[]};
   const results=[];
-  for(const packageId of packages.slice(0,30)){
+  for(const packageId of inboxWindow(packages)){
     try{requireFiscal(idPattern.test(packageId),422,'Pacote inválido.');results.push(await processPackage(db,request,transport,packageId));}
     catch(e){results.push({packageId,state:'retomar',motivo:errorText(e)});}
   }
@@ -153,7 +174,7 @@ export async function runInboxCycle(db:FiscalFirestore,request:Request,transport
 // Explicit separate reconciliation after human confirmation; not an expensive scan on an empty Entrada.
 export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTransport){
   enabled();const packages=await transport.list('Pendentes'),results=[];
-  for(const packageId of packages.slice(0,30)){
+  for(const packageId of inboxWindow(packages)){
     try{
       const j=validate(await transport.read(packageId),db);
       if(j.operacao!=='pre-cadastrar-nf')continue;
@@ -165,6 +186,7 @@ export async function reconcileInboxPending(db:FiscalFirestore,transport:InboxTr
       if(q?.data.ug!==db.scope.ug||q.data.state!=='confirmada'||typeof q.data.recordKey!=='string')continue;
       const invoice=await db.get(db.path('invoices',q.data.recordKey));
       requireFiscal(invoice?.data.fiscalUg===db.scope.ug&&invoice.data.recordKey===q.data.recordKey&&!!invoice.data.notaFiscalPdf,409,'Registro definitivo não comprovado.');
+      await verifyDefinitivePdf(db,new Request('http://localhost/integration/reconcile',{method:'POST'}),invoice.data.notaFiscalPdf);
       const done=reply(j.id,j.operacao,'concluida','NF confirmada no fluxo oficial; PDF vinculado.',{queueId:result.queueId,recordKey:q.data.recordKey});
       await transport.writeResult(packageId,done);
       await db.transaction(async tx=>{

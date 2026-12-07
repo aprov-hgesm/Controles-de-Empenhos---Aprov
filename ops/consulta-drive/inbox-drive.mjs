@@ -8,6 +8,10 @@ const fields='id,name,mimeType,parents,trashed,ownedByMe,permissions(type,role),
 const idPattern=/^[A-Za-z0-9_-]{1,200}$/;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const check=(ok,message)=>{if(!ok)throw Error(message);};
+function checkResponse(r,message){
+  if(!r.ok){const e=new Error(message);e.retryable=r.status===408||r.status===429||r.status>=500;throw e;}
+}
+
 const privateOwned=m=>m?.ownedByMe===true&&m.trashed===false&&m.permissions?.length===1&&m.permissions[0].type==='user'&&m.permissions[0].role==='owner';
 const child=(m,id)=>privateOwned(m)&&m.parents?.length===1&&m.parents[0]===id;
 const jsonHeaders={'Content-Type':'application/json'};
@@ -18,7 +22,7 @@ export function createDriveInbox(request,config){
   async function meta(id){
     check(idPattern.test(id),'ID inválido');
     const r=await request(api(id,'fields='+encodeURIComponent(fields)));
-    check(r.ok,'Metadados indisponíveis');return r.json();
+    checkResponse(r,'Metadados indisponíveis');return r.json();
   }
   async function folder(name){
     const m=await meta(folders[name]);
@@ -26,14 +30,15 @@ export function createDriveInbox(request,config){
     return m.id;
   }
   async function children(parent){
-    const rows=[];let pageToken;
+    const rows=[];let pageToken;const tokens=new Set();
     do{
-      const q=new URLSearchParams({q:"'"+parent+"' in parents and trashed = false",fields:'nextPageToken,files('+fields+')',pageSize:'100',orderBy:'createdTime'});
+      const q=new URLSearchParams({q:"'"+parent+"' in parents and trashed = false",fields:'nextPageToken,incompleteSearch,files('+fields+')',pageSize:'100',orderBy:'createdTime'});
       if(pageToken)q.set('pageToken',pageToken);
-      const r=await request(files+'?'+q);check(r.ok,'Listagem indisponível');
-      const data=await r.json();check(Array.isArray(data.files),'Listagem inválida');
+      const r=await request(files+'?'+q);checkResponse(r,'Listagem indisponível');
+      const data=await r.json();check(Array.isArray(data.files)&&data.incompleteSearch!==true,'Listagem inválida ou incompleta');
       for(const m of data.files){check(child(m,parent)&&idPattern.test(m.id),'Arquivo fora da pasta privada');rows.push(m);}
       pageToken=data.nextPageToken;
+      if(pageToken){check(typeof pageToken==='string'&&!tokens.has(pageToken)&&tokens.size<50,'Paginação inválida');tokens.add(pageToken);}
       check(rows.length<=1000,'Limite de itens da pasta excedido');
     }while(pageToken);
     return rows;
@@ -46,7 +51,7 @@ export function createDriveInbox(request,config){
   }
   async function bytes(m,max){
     check(Number(m.size)>0&&Number(m.size)<=max,'Tamanho inválido');
-    const r=await request(api(m.id,'alt=media'));check(r.ok&&r.body,'Arquivo indisponível');
+    const r=await request(api(m.id,'alt=media'));checkResponse(r,'Arquivo indisponível');check(r.body,'Arquivo indisponível');
     let size=0;const chunks=[];
     for await(const chunk of r.body){size+=chunk.length;check(size<=max,'Arquivo acima do limite');chunks.push(chunk);}
     check(size===Number(m.size),'Arquivo alterado durante leitura');return Buffer.concat(chunks);

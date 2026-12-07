@@ -20,7 +20,7 @@ registerHooks({
  load(url,ctx,next){if(url.endsWith('/firebase-applet-config.json'))return {format:'module',shortCircuit:true,source:'export default '+readFileSync(fileURLToPath(url),'utf8')};return next(url,ctx);}
 });
 const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
-const {runInboxCycle,reconcileInboxPending}=await import('../lib/server/consulta-drive/inboxProcessor.ts');
+const {runInboxCycle,reconcileInboxPending,inboxWindow}=await import('../lib/server/consulta-drive/inboxProcessor.ts');
 const {confirmDraft}=await import('../lib/server/consulta-drive/fiscalIntake.ts');
 const scope={uid:'integration-test-uid',workspace:'integration-demo',ug:'000001'};
 const db=await FiscalFirestore.open(scope),request=new Request('http://localhost/integration',{method:'POST'});
@@ -28,7 +28,7 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 const folders={Entrada:'inbox-test',Pendentes:'pending-test','Concluídas':'done-test'};
 const folderMime='application/vnd.google-apps.folder';
 const binding='integration-test-binding',store=new Map();
-let seq=0,failMove=false,failWrite=false;
+let seq=0,failMove=false,failWrite=false,failReadId='';
 function add(id,name,parent,mime,bytes=Buffer.alloc(0),props={}){
  const metadata={id,name,mimeType:mime,parents:parent?[parent]:[],trashed:false,ownedByMe:true,permissions:[{type:'user',role:'owner'}],size:String(bytes.length),appProperties:props};
  store.set(id,{metadata,bytes});return id;
@@ -68,7 +68,7 @@ async function fakeFetch(input,options={}){
   assert.equal(file.metadata.parents[0],u.searchParams.get('removeParents'));
   file.metadata.parents=[u.searchParams.get('addParents')];return j(file.metadata);
  }
- if(u.searchParams.get('alt')==='media')return new Response(new Uint8Array(file.bytes));
+ if(u.searchParams.get('alt')==='media'){if(failReadId===id){failReadId='';return j({error:'temporary read failure'},503);}return new Response(new Uint8Array(file.bytes));}
  return j(file.metadata);
 }
 const drive=await connect({client_id:'fixture',client_secret:'fixture',refresh_token:'fixture'},fakeFetch),transport=drive.inbox({folders,binding});
@@ -155,5 +155,26 @@ await check('failed result write recovers on next cycle without duplicating inta
  await run();assert.equal(parent('write-pkg'),folders.Pendentes);
  const row=await readDoc('fiscalQueue',result('write-pkg').queueId);assert.equal(row.revision,1);
  assert.equal((await readDoc('empenhos',s.empenho)).items[0].received,0);
+});
+await check('transient PDF failure retries without finalizing or duplicating',async()=>{
+ const s=await scenario(scope,'980008','TRANSIENT',{queue:false,staging:false});
+ pack('transient-pkg',job('transient','pre-cadastrar-nf',{fileId:'transient-pdf',sha256:sha(s.bytes)}),{id:'transient-pdf',bytes:s.bytes});
+ failReadId='transient-pdf';await run();assert.equal(parent('transient-pkg'),folders.Entrada);
+ await run();assert.equal(parent('transient-pkg'),folders.Pendentes);
+ assert.equal((await readDoc('fiscalQueue',result('transient-pkg').queueId)).revision,1);
+ assert.equal((await readDoc('empenhos',s.empenho)).items[0].received,0);
+});
+await check('current NE query is read-only, scoped and timestamped',async()=>{
+ const s=await scenario(scope,'980009','QUERY',{queue:false,staging:false});
+ const before=await readDoc('empenhos',s.empenho);
+ pack('query-pkg',job('query','consultar-empenho',{empenho:s.empenho}));
+ await run();assert.equal(parent('query-pkg'),folders['Concluídas']);
+ const data=result('query-pkg').dados;assert.equal(data.empenho,s.empenho);assert.equal(data.itens[0].saldo,3);assert.ok(data.referencia);assert.ok(data.observadoEm);
+ assert.deepEqual(await readDoc('empenhos',s.empenho),before);
+});
+await check('bounded rotating window reaches later packages',async()=>{
+ const ids=Array.from({length:95},(_,n)=>'pkg-'+String(n).padStart(3,'0')),seen=new Set();
+ for(let n=0;n<4;n++){const window=inboxWindow(ids,n*120000);assert.equal(window.length,30);window.forEach(id=>seen.add(id));}
+ assert.equal(seen.size,95);
 });
 console.log('INBOX: '+count+'/'+count+' scenarios passed; no real Drive, Gmail or production.');
