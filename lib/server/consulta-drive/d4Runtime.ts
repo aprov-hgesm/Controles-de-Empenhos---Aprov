@@ -22,7 +22,7 @@ const origin='https://emprovex.com.br';
 const prefix='projects/'+project+'/databases/'+firebase.firestoreDatabaseId+'/documents';
 const secrets='https://secretmanager.googleapis.com/v1/projects/'+project+'/secrets/';
 const configName='emprovex-entrada-config',grantName='emprovex-entrada-grant';
-type Config=OfflineConfig&{schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};pilot:{packageId:string;fileId:string;sha256:string};};
+type Config=OfflineConfig&{pickerApiKey?:string;schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};pilot:{packageId:string;fileId:string;sha256:string};};
 function scope(){
  const uid=process.env.PRISMA_D4_FOUNDER_UID||'';
  requireFiscal(d4PilotEnabled(process.env)&&/^[A-Za-z0-9_-]{6,128}$/.test(uid),409,'Integração desativada.');
@@ -49,10 +49,10 @@ async function secret(c:Cloud,name:string,version:string){
 async function config(c:Cloud):Promise<Config>{
  const v=await secret(c,configName,'latest');
  requireFiscal(validateD4Config(v),503,'Configuração de Entrada pendente.');
- return {...validateConfig({clientId:v.clientId,clientSecret:v.clientSecret,origin,oauthMode:v.oauthMode,...c.s}),schedulerSubject:v.schedulerSubject,rootId:v.rootId,folders:v.folders,probe:v.probe,pilot:v.pilot};
+ return {...validateConfig({clientId:v.clientId,clientSecret:v.clientSecret,origin,oauthMode:v.oauthMode,...c.s}),pickerApiKey:typeof v.pickerApiKey==='string'&&/^AIza[0-9A-Za-z_-]{20,80}$/.test(v.pickerApiKey)?v.pickerApiKey:undefined,schedulerSubject:v.schedulerSubject,rootId:v.rootId,folders:v.folders,probe:v.probe,pilot:v.pilot};
 }
 const statePath=(c:Cloud)=>c.db.path('integrationRequests','d4-authorization');
-async function connect(cfg:Config,token:string){
+async function connect(cfg:Config,token:string,verify=true){
  const request=(url:string,init:RequestInit={})=>{
   const u=new URL(url);requireFiscal(u.origin==='https://www.googleapis.com'&&(u.pathname.startsWith('/drive/v3/')||u.pathname.startsWith('/upload/drive/v3/')),403,'Destino Drive não autorizado.');
   return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -60,7 +60,7 @@ async function connect(cfg:Config,token:string){
  const about=await request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
  requireFiscal(about.ok&&(await about.json()).user?.emailAddress?.toLowerCase()===HGESM_SECTOR_EMAIL,403,'Conta do Drive divergente.');
  const transport=createDriveInbox(request,{rootId:cfg.rootId,folders:cfg.folders,binding:'d4-configured-root'});
- await transport.verifyFolders();
+ if(verify)await transport.verifyFolders();
  return transport;
 }
 async function authorizeFounder(req:Request){
@@ -87,9 +87,13 @@ export async function openD4Originals():Promise<InboxTransport>{
 export async function d4Status(req:Request){
  await authorizeFounder(req);
  const c=await cloud(),cfg=await config(c),state=(await c.db.get(statePath(c)))?.data;
- let verified=false;if(state?.authorized){try{await session(c,cfg);verified=true;}catch{}}
+ let verified=false,connectionIssue='';
+ const connected=state?.uid===c.s.uid&&state.authorized===true&&typeof state.version==='string';
+ if(connected){try{const token=await renewGrant(cfg,await secret(c,grantName,state.version));const transport=await connect(cfg,token,false);try{await transport.verifyFolders();}catch{connectionIssue='folders';}if(!connectionIssue){try{await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);}catch{connectionIssue='probe';}}
+ if(!connectionIssue&&state.pilotVersion!==state.version){try{const manifest=await transport.read(cfg.pilot.packageId);requireFiscal(validTransportPilot(manifest,cfg.pilot,c.s.workspace,c.s.ug),409,'Piloto divergente.');const input=await transport.readPdf(cfg.pilot.packageId,cfg.pilot.fileId);requireFiscal(createHash('sha256').update(input.bytes).digest('hex')===cfg.pilot.sha256,409,'PDF divergente.');}catch{connectionIssue='pilot';}}
+ verified=!connectionIssue;}catch{connectionIssue='grant';}}
  const cycle=(await c.db.get(c.db.path('integrationRequests','d4-cycle')))?.data;
- return {available:true,clientId:cfg.clientId,authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true,operationalAllowed:operationalInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
+ return {available:true,clientId:cfg.clientId,connected,connectionIssue,pickerApiKey:cfg.pickerApiKey||null,pickerAppId:cfg.clientId.split('-')[0],authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true,operationalAllowed:operationalInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
 }
 export async function d4Authorize(req:Request){
  requireFiscal(req.headers.get('origin')===origin&&req.headers.get('x-requested-with')==='XMLHttpRequest',403,'Origem não autorizada.');
@@ -99,8 +103,8 @@ export async function d4Authorize(req:Request){
  const old=await c.db.get(path);
  if(v?.action==='authorize'&&Object.keys(v).every(k=>['action','code'].includes(k))){
   const grant={...await exchangeCode(cfg,v.code),...c.s};
-  try{const transport=await connect(cfg,await renewGrant(cfg,grant));await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);}
-  catch{requireFiscal(false,409,'A autorização não comprovou acesso às pastas e ao PDF externo. Acesso granular do Google precisa ser verificado.');}
+  // Only the institutional account is accepted. Save the grant separately from file verification so Picker can complete access without another offline consent.
+  await connect(cfg,await renewGrant(cfg,grant),false);
   const saved=await c.request(secrets+grantName+':addVersion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payload:{data:Buffer.from(JSON.stringify(grant)).toString('base64')}})});
   requireFiscal(saved.ok,503,'Não foi possível guardar a autorização.');
   const name=(await saved.json()).name,version=typeof name==='string'&&name.includes('/secrets/'+grantName+'/versions/')?name.split('/').at(-1):'';

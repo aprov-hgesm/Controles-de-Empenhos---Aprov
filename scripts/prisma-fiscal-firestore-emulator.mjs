@@ -34,7 +34,7 @@ async function check(name,fn){await fn();count++;console.log('PASS Firestore Emu
 await check('manual/import simultâneos, replay e PDF definitivo',async()=>{
  const s=await scenario(scope,'101','CROSS');
  const outcomes=await Promise.allSettled([run(s.manual),run(s.imported)]);
- assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.state==='confirmada').length,1);
+ assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.state==='confirmada').length,1,JSON.stringify(outcomes.map(x=>x.status==='fulfilled'?{status:x.status,state:x.value.state}:{status:x.status,code:x.reason?.status,message:x.reason?.message})));
  assert.ok(outcomes.every(x=>x.status==='fulfilled'||x.reason.status===409));
  const after=await state(s);assert.equal(after.emp.items[0].received,2);assert.equal(after.invoice.recordKey,s.key);assert.equal(after.queue.state,'confirmada');assert.equal(after.pdf.recordKey,s.key);
  assert.equal((await run(s.manual)).state,'existente');assert.equal((await run(s.imported)).state,'existente');
@@ -50,7 +50,7 @@ await check('manual/import simultâneos, replay e PDF definitivo',async()=>{
 await check('duas notas diferentes disputam o mesmo saldo',async()=>{
  const one=await scenario(scope,'102','BALANCE',{queue:false}),two=await scenario(scope,'103','BALANCE',{queue:false});
  const outcomes=await Promise.allSettled([run(one.manual),run(two.manual)]);
- assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.state==='confirmada').length,1);
+ assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.state==='confirmada').length,1,JSON.stringify(outcomes.map(x=>x.status==='fulfilled'?{status:x.status,state:x.value.state}:{status:x.status,code:x.reason?.status,message:x.reason?.message})));
  assert.ok(outcomes.every(x=>x.status==='fulfilled'||x.reason.status===409));
  assert.equal((await read('empenhos',one.empenho)).data.items[0].received,2);
  assert.equal(Number(!!(await read('invoices',one.key)))+Number(!!(await read('invoices',two.key))),1);

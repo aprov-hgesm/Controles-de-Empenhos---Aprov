@@ -100,7 +100,8 @@ type AdminTabId =
   | 'assinaturas'
   | 'backups'
   | 'seguranca'
-  | 'controle-credito';
+  | 'controle-credito'
+  | 'integracao-chatgpt';
 
 const ADMIN_TABS = [
   {
@@ -164,6 +165,12 @@ const ADMIN_TABS = [
     icon: ShieldAlert,
   },
   {
+    id: 'integracao-chatgpt',
+    label: 'Integração ChatGPT',
+    description: 'Conferência de NF-e e entrada de documentos do Aprovisionamento.',
+    icon: ClipboardList,
+  },
+  {
     id: 'controle-credito',
     label: 'Controle de Crédito',
     description: 'Acessos gratuitos do gestor e dos centros de custos.',
@@ -182,7 +189,7 @@ const ADMIN_TABS = [
 const ADMIN_TAB_GROUPS: Array<{ label: string; tabs: AdminTabId[] }> = [
   { label: 'Central', tabs: ['inicio', 'overview'] },
   { label: 'Setores e clientes', tabs: ['setores', 'novo-setor', 'interessados', 'assinaturas', 'controle-credito'] },
-  { label: 'Operação', tabs: ['consumo', 'sessoes', 'backups'] },
+  { label: 'Operação', tabs: ['consumo', 'sessoes', 'backups', 'integracao-chatgpt'] },
   { label: 'Governança', tabs: ['seguranca'] },
 ];
 
@@ -993,6 +1000,9 @@ export function PlatformAdminView({
           <AdminAccessRequestsPanel adminUser={adminUser} />
         )}
 
+        {activeTab === 'integracao-chatgpt' && (
+          <section className="rounded-2xl border border-white/10 bg-white/5 p-5 text-slate-200"><h2 className="text-lg font-extrabold text-white">Conferência de NF-e</h2><p className="mt-2 text-sm">A conferência está integrada à Central de Empenhos, exclusivamente na conta fundadora.</p><button type="button" className="mt-4 rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white" onClick={()=>{setActiveProfileMode('sector');window.location.assign('/central-empenhos?tab=integracao-chatgpt');}}>Abrir integração ChatGPT</button></section>
+        )}
         {activeTab === 'backups' && (
           <AdminBackupPanel
             adminUser={adminUser}
