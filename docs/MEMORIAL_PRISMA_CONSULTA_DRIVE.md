@@ -217,3 +217,6 @@ Aba Integração ChatGPT na Central operacional da conta fundadora, reutilizando
 
 ### D4 — acesso permanente
 Decisão: identidade de serviço dedicada, sem chave, ACL exata em raiz restrita, tokens temporários. Remetente reserva arquivos de resposta sob propriedade institucional para superar ausência de cota no Meu Drive. PDF avulso tem recibo Firestore sem criação de pacote. Picker removido, grant antigo não é reutilizado. Gate fiscal e job permanecem bloqueados até piloto comprovado. Consultas de PDFs oficiais fora da raiz ainda não homologadas.
+
+### Piloto real após transporte comprovado
+Separação do pré-cadastro (PRISMA_D4_PREVIEW) e confirmação fiscal. Piloto somente leitura de empenhos e escrita de fila/recibos privados; UI sem confirmação/decisões; sugestões de mapeamento não substituem revisão humana; backup e Rules intocados. Transporte documental de 07/12 comprovado. NF Jacoby 72693 ainda precisa passar pelo novo executor em produção.

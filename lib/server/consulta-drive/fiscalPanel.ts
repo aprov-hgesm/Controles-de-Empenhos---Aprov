@@ -1,5 +1,6 @@
 import type {PanelSource,Pending,Scope,Candidate} from '../../../features/consulta-drive/painel/service';
 import type {Empenho,InvoicePdfDocument} from '../../types';
+import {previewSuggestions} from '../../consulta-drive/previewSuggestions';
 import {conciliar} from '../../consulta-drive/conciliacao';
 import {fiscalIdentity} from '../../danfeIdentity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
@@ -30,7 +31,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
             correcao:q.data.draft===true&&readyMode&&!['confirmada','rejeitada'].includes(q.data.state)?{emitente:str(m.emitente),destinatario:str(m.destinatario),serie:str(m.serie),numero:str(m.numero),data:str(m.data),total:str(m.total),itens:itens.map(i=>({description:i.descricao,unit:i.unidade,quantity:i.quantidade,price:i.preco}))}:undefined,
             origem:str(q.data.origin),digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:preview?result.resultado:confirmavel?result.resultado:'revisao',
             estado:q.data.state,revisao:q.data.revision,conflitos,danfe:!!q.data.pdf||q.data.draft===true,xml:false,confirmavel,justificativa:q.data.reason,
-            candidatos:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
+            candidatos:preview&&result.resultado!=='unico'?[...previewSuggestions(itens.map(i=>({descricao:i.descricao,unidade:i.unidade,quantidade:i.quantidade,precoUnitario:i.preco})),str(m.emitente),empenhos),...result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?[]:[{empenho:c.empenhoId,item:'Sem mapeamento exato',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])]:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
               [{empenho:c.empenhoId,item:'Sem mapeamento',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])} as Pending;
         });
       });

@@ -9,7 +9,39 @@ const decimal=s=>{
   if(!/^[0-9]+(?:[,.][0-9]+)?$/.test(s))return null;
   return s.replace(',','.');
 };
+function parseColumnDanfe(text){
+ const lines=plain(text).split(/\r?\n/);
+ const distinct=values=>[...new Set(values.filter(Boolean))];
+ const field=(regex)=>{const a=distinct(lines.map(l=>regex.exec(l)?.[1]));return a.length===1?a[0]:undefined;};
+ const formatted=/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/;
+ const recipientAt=lines.findIndex(l=>/DESTINATARIO\s*\/\s*REMETENTE/.test(l));
+ const taxAt=lines.findIndex(l=>/CALCULO DO IMPOSTO/.test(l));
+ const productAt=lines.findIndex(l=>/NCM\/SH\s+CST\s+CFOP\s+UNI\s+QTDE\s+V\. UNIT\./.test(l));
+ if(recipientAt<0||taxAt<=recipientAt||productAt<=taxAt)return null;
+ const issuerIds=distinct(lines.slice(0,recipientAt).filter(l=>!l.includes('CNPJ')).map(l=>formatted.exec(l)?.[0]));
+ const recipientLine=lines.slice(recipientAt,taxAt).find(l=>formatted.test(l)&&/\d{2}\/\d{2}\/\d{4}/.test(l));
+ const totalAt=lines.slice(taxAt,productAt).findIndex(l=>l.includes('VALOR TOTAL DA NOTA'));
+ const totalLine=totalAt>=0?lines[taxAt+totalAt+1]:'';
+ const total=/([0-9]+,[0-9]{2})\s*$/.exec(totalLine||'')?.[1];
+ const result={itens:[],warnings:[],seriesVerified:false,reviewed:false};
+ const values={emitente:issuerIds.length===1?issuerIds[0].replace(/[.\/-]/g,''):undefined,destinatario:recipientLine?formatted.exec(recipientLine)?.[0].replace(/[.\/-]/g,''):undefined,numero:field(/\bN[º°O.]?\s+(\d{1,9})\s*$/),serie:field(/SERIE NF-E\s+(\d{1,3})\s*$/),data:recipientLine?/\b(\d{2}\/\d{2}\/\d{4})\b/.exec(recipientLine)?.[1].split('/').reverse().join('-'):undefined,total:total?decimal(total):undefined};
+ for(const [k,v] of Object.entries(values)){if(v)result[k]=v;else result.warnings.push(k+': ilegível, ausente ou divergente');}
+ const keys=distinct(lines.slice(0,recipientAt).map(l=>/\b(\d{44})\b/.exec(l)?.[1]));
+ if(keys.length!==1||!result.emitente||keys[0].slice(6,20)!==result.emitente||Number(keys[0].slice(22,25))!==Number(result.serie)||Number(keys[0].slice(25,34))!==Number(result.numero))result.warnings.push('Identidade da chave de acesso exige revisão');
+ for(const l of lines.slice(productAt+1)){
+  const m=/^\s*\d+\s{2,}(.+?)\s{2,}\d{8}\s+\d{2,3}\s+\d{4}\s+([A-Z0-9]{1,8})\s+(\d+[,.]\d+)\s+(\d+[,.]\d+)\s+(\d+[,.]\d+)\s+/.exec(l);
+  if(!m)continue;
+  const [quantity,price,subtotal]=m.slice(3).map(decimal);
+  if(!quantity||!price||!subtotal){result.warnings.push('Item com valor ilegível');continue;}
+  result.itens.push({description:m[1],unit:m[2],quantity,price,subtotal});
+ }
+ if(!result.itens.length)result.warnings.push('Itens não reconhecidos: conferir documento');
+ const cents=v=>{if(!/^\d+\.\d{2}$/.test(v||''))return null;return BigInt(v.replace('.',''));};
+ if(!result.itens.length||result.itens.some(i=>cents(i.subtotal)===null)||cents(result.total)===null||result.itens.reduce((sum,i)=>sum+(cents(i.subtotal)??0n),0n)!==cents(result.total))result.warnings.push('Soma dos itens difere do total ou não pôde ser verificada');
+ return result;
+}
 export function parseDanfeText(text){
+ const column=parseColumnDanfe(text);if(column)return column;
   const lines=plain(text).split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
   const result={itens:[],warnings:[],seriesVerified:false,reviewed:false};
   const fields={

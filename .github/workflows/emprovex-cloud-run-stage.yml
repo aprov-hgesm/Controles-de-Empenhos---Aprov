@@ -150,11 +150,14 @@ jobs:
           fi
           d4=ops/cloud-run/danuzio4-pilot.json
           if [[ -f "$d4" ]] && jq -e '.enabled == true' "$d4" >/dev/null; then
-            jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark" and .mode == "documentary-pilot-only"' "$d4" >/dev/null
+            jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark" and (.mode == "documentary-pilot-only" or .mode == "documentary-and-draft-pilot")' "$d4" >/dev/null
             founder_uid="$(sed -nE 's/^- UID atual: `([A-Za-z0-9_-]{6,128})`.*/\1/p' docs/FOUNDER_PASSWORD_ONLY_CUTOVER_20261030.md)"
             [[ "$founder_uid" =~ ^[A-Za-z0-9_-]{6,128}$ ]] || exit 1
             echo "::add-mask::$founder_uid"
             d4_enabled=1
+            preview_enabled=0
+            if jq -e '.mode == "documentary-and-draft-pilot"' "$d4" >/dev/null; then preview_enabled=1; fi
+            env_updates+=("PRISMA_D4_PREVIEW=$preview_enabled")
             env_updates+=("PRISMA_D4_ENABLED=1" "PRISMA_D4_FOUNDER_UID=$founder_uid" "PRISMA_D4_OPERATIONAL=0")
           fi
           if (( ${#env_updates[@]} )); then
@@ -180,12 +183,13 @@ jobs:
             env_filter='(.spec.template.spec.containers[0].env // []) | sort_by(.name)'
           fi
           if (( d4_enabled )); then
-            jq -e --arg uid "$founder_uid" '
-              ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_ENABLED" and .value=="1")] | length)==1
+            jq -e --arg uid "$founder_uid" --arg preview "$preview_enabled" '
+              ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_PREVIEW" and .value==$preview)] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_ENABLED" and .value=="1")] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_FOUNDER_UID" and .value==$uid)] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_OPERATIONAL" and .value=="0")] | length)==1
             ' "${RUNNER_TEMP}/after.json" >/dev/null
-            env_filter="$env_filter"' | map(select(.name!="PRISMA_D4_ENABLED" and .name!="PRISMA_D4_FOUNDER_UID" and .name!="PRISMA_D4_OPERATIONAL"))'
+            env_filter="$env_filter"' | map(select(.name!="PRISMA_D4_ENABLED" and .name!="PRISMA_D4_FOUNDER_UID" and .name!="PRISMA_D4_OPERATIONAL" and .name!="PRISMA_D4_PREVIEW"))'
           fi
           if ! cmp -s \
             <(jq -Sc "$env_filter" "${RUNNER_TEMP}/before.json") \
