@@ -135,6 +135,9 @@ jobs:
         run: |
           set -euo pipefail
           pilot_args=()
+          env_updates=()
+          backup_enabled=0
+          d4_enabled=0
           pilot=ops/cloud-run/backup-copy-pilot.json
           if [[ -f "$pilot" ]] && jq -e '.enabled == true' "$pilot" >/dev/null; then
             jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark"' "$pilot" >/dev/null
@@ -142,7 +145,20 @@ jobs:
             founder_uid="$(sed -nE 's/^- UID atual: `([A-Za-z0-9_-]{6,128})`.*/\1/p' docs/FOUNDER_PASSWORD_ONLY_CUTOVER_20261030.md)"
             [[ "$founder_uid" =~ ^[A-Za-z0-9_-]{6,128}$ ]] || exit 1
             echo "::add-mask::$founder_uid"
-            pilot_args=(--update-env-vars="PRISMA_BACKUP_COPY_ENABLED=1,PRISMA_BACKUP_COPY_FOUNDER_UID=$founder_uid")
+            backup_enabled=1
+            env_updates+=("PRISMA_BACKUP_COPY_ENABLED=1" "PRISMA_BACKUP_COPY_FOUNDER_UID=$founder_uid")
+          fi
+          d4=ops/cloud-run/danuzio4-pilot.json
+          if [[ -f "$d4" ]] && jq -e '.enabled == true' "$d4" >/dev/null; then
+            jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark" and .mode == "documentary-pilot-only"' "$d4" >/dev/null
+            founder_uid="$(sed -nE 's/^- UID atual: `([A-Za-z0-9_-]{6,128})`.*/\1/p' docs/FOUNDER_PASSWORD_ONLY_CUTOVER_20261030.md)"
+            [[ "$founder_uid" =~ ^[A-Za-z0-9_-]{6,128}$ ]] || exit 1
+            echo "::add-mask::$founder_uid"
+            d4_enabled=1
+            env_updates+=("PRISMA_D4_ENABLED=1" "PRISMA_D4_FOUNDER_UID=$founder_uid" "PRISMA_D4_OPERATIONAL=0")
+          fi
+          if (( ${#env_updates[@]} )); then
+            pilot_args=(--update-env-vars="$(IFS=,; echo "${env_updates[*]}")")
           fi
           gcloud run deploy "${SERVICE}" \
             --project="${PROJECT}" --region="${REGION}" \
@@ -154,7 +170,7 @@ jobs:
           revision="$(jq -r '.status.latestCreatedRevisionName // empty' "${RUNNER_TEMP}/after.json")"
           [[ "${revision}" == "${SERVICE}-${REV_SUFFIX}" ]] || exit 1
           jq -e --arg sa "${RUNTIME_SA}" '.spec.template.spec.serviceAccountName == $sa' "${RUNNER_TEMP}/after.json" >/dev/null
-          if (( ${#pilot_args[@]} )); then
+          if (( backup_enabled )); then
             jq -e --arg uid "$founder_uid" '
               ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_BACKUP_COPY_ENABLED" and .value=="1")] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_BACKUP_COPY_FOUNDER_UID" and .value==$uid)] | length)==1
@@ -162,6 +178,14 @@ jobs:
             env_filter='(.spec.template.spec.containers[0].env // []) | map(select(.name!="PRISMA_BACKUP_COPY_ENABLED" and .name!="PRISMA_BACKUP_COPY_FOUNDER_UID")) | sort_by(.name)'
           else
             env_filter='(.spec.template.spec.containers[0].env // []) | sort_by(.name)'
+          fi
+          if (( d4_enabled )); then
+            jq -e --arg uid "$founder_uid" '
+              ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_ENABLED" and .value=="1")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_FOUNDER_UID" and .value==$uid)] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_OPERATIONAL" and .value=="0")] | length)==1
+            ' "${RUNNER_TEMP}/after.json" >/dev/null
+            env_filter="$env_filter"' | map(select(.name!="PRISMA_D4_ENABLED" and .name!="PRISMA_D4_FOUNDER_UID" and .name!="PRISMA_D4_OPERATIONAL"))'
           fi
           if ! cmp -s \
             <(jq -Sc "$env_filter" "${RUNNER_TEMP}/before.json") \
@@ -205,6 +229,13 @@ jobs:
             for method in GET POST; do
               status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 20 -X "$method" "${PREVIEW_URL}/api/admin/backup-offline")"
               [[ "$status" == "401" ]] || { echo "::error::Offline backup endpoint authentication failed (HTTP $status)."; exit 1; }
+            done
+          fi
+          if [[ -f ops/cloud-run/danuzio4-pilot.json ]] && jq -e '.enabled == true' ops/cloud-run/danuzio4-pilot.json >/dev/null; then
+            for endpoint in autorizacao agendador; do
+              method=GET; [[ "$endpoint" != agendador ]] || method=POST
+              status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 20 -X "$method" "${PREVIEW_URL}/api/admin/consulta-drive/$endpoint")"
+              [[ "$status" == "401" ]] || { echo "::error::D4 unauthenticated endpoint returned HTTP $status"; exit 1; }
             done
           fi
           # P0: both previously missing admin assets must be served by this

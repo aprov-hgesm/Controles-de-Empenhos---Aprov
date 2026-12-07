@@ -208,3 +208,6 @@ Branch `feat/danuzio4-entrada-consulta` criada sobre main `adab84565719f65399a0a
 
 ### D4 — continuidade operacional
 Autorização do fundador recebida. Pastas privadas e transporte Gmail → ChatGPT → Drive comprovados até a gravação externa; runtime, painel e bootstrap em desenvolvimento no PR #580. Consultar memorial individual para evidências e bloqueios. O consentimento Google e o piloto independente continuam exigindo comprovação efetiva; backup preservado.
+
+### D4 — infraestrutura e piloto documental
+Fundador confirmou criação dos segredos de Entrada, configuração versão 1 e agendador a cada dois minutos PAUSED, backup 22h ENABLED. CI anterior integralmente aprovado. Preparação de release de piloto documental com trava independente PRISMA_D4_OPERATIONAL=0; nenhuma alteração de Rules, gate fiscal ou saldos. Somente após staging e consentimento real pode ser comprovado o piloto com o navegador fechado.

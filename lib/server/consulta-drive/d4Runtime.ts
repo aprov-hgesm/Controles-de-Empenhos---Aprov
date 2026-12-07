@@ -12,7 +12,7 @@ import {gateData} from './fiscalReceipt';
 import {runInboxCycle,reconcileInboxPending,type InboxTransport} from './inboxProcessor';
 import {verifyFounderFirebaseRequest} from '../firebaseFounderAuth';
 import {verifyFounderSession} from '../sectorProvisioningAdmin';
-import {cursorBatch,validateD4Config,validSchedulerClaims,validTransportPilot} from './d4Contracts.mjs';
+import {cursorBatch,validateD4Config,validSchedulerClaims,validTransportPilot,d4PilotEnabled} from './d4Contracts.mjs';
 
 const project=firebase.projectId;
 const endpoint='https://emprovex-cloudrun-candidate-kvcz7oikxq-rj.a.run.app/api/admin/consulta-drive/agendador';
@@ -24,8 +24,8 @@ const secrets='https://secretmanager.googleapis.com/v1/projects/'+project+'/secr
 const configName='emprovex-entrada-config',grantName='emprovex-entrada-grant';
 type Config=OfflineConfig&{schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};pilot:{packageId:string;fileId:string;sha256:string};};
 function scope(){
- const uid=process.env.PRISMA_FUNDADOR_UID||'';
- requireFiscal(operationalInboxEnabled()&&uid&&process.env.PRISMA_WORKSPACE===HGESM_WORKSPACE_ID&&process.env.PRISMA_UG===HGESM_UG,409,'Integração desativada.');
+ const uid=process.env.PRISMA_D4_FOUNDER_UID||'';
+ requireFiscal(d4PilotEnabled(process.env)&&/^[A-Za-z0-9_-]{6,128}$/.test(uid),409,'Integração desativada.');
  return {uid,workspace:HGESM_WORKSPACE_ID,ug:HGESM_UG};
 }
 async function cloud(){
@@ -64,8 +64,8 @@ async function connect(cfg:Config,token:string){
  return transport;
 }
 async function authorizeFounder(req:Request){
- const s=scope(),auth=req.headers.get('authorization');
- const user=await verifyFounderFirebaseRequest(auth);requireFiscal(user.uid===s.uid,403,'Acesso exclusivo do fundador.');
+ const auth=req.headers.get('authorization');
+ const user=await verifyFounderFirebaseRequest(auth),s=scope();requireFiscal(user.uid===s.uid,403,'Acesso exclusivo do fundador.');
  const live=await verifyFounderSession(auth!.slice(7));requireFiscal(live.uid===s.uid,403,'Sessão alterada.');
 }
 async function session(c:Cloud,cfg:Config){
@@ -81,6 +81,7 @@ export async function openD4Session(){
  const c=await cloud(),cfg=await config(c);return session(c,cfg);
 }
 export async function openD4Originals():Promise<InboxTransport>{
+ requireFiscal(operationalInboxEnabled(),409,'Operação fiscal ainda bloqueada.');
  return (await openD4Session()).transport;
 }
 export async function d4Status(req:Request){
@@ -88,7 +89,7 @@ export async function d4Status(req:Request){
  const c=await cloud(),cfg=await config(c),state=(await c.db.get(statePath(c)))?.data;
  let verified=false;if(state?.authorized){try{await session(c,cfg);verified=true;}catch{}}
  const cycle=(await c.db.get(c.db.path('integrationRequests','d4-cycle')))?.data;
- return {available:true,clientId:cfg.clientId,authorized:verified,enabled:verified&&state?.runEnabled===true,pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
+ return {available:true,clientId:cfg.clientId,authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true,operationalAllowed:operationalInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
 }
 export async function d4Authorize(req:Request){
  requireFiscal(req.headers.get('origin')===origin&&req.headers.get('x-requested-with')==='XMLHttpRequest',403,'Origem não autorizada.');
@@ -98,14 +99,15 @@ export async function d4Authorize(req:Request){
  const old=await c.db.get(path);
  if(v?.action==='authorize'&&Object.keys(v).every(k=>['action','code'].includes(k))){
   const grant={...await exchangeCode(cfg,v.code),...c.s};
-  const transport=await connect(cfg,await renewGrant(cfg,grant));
-  await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);
+  try{const transport=await connect(cfg,await renewGrant(cfg,grant));await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);}
+  catch{requireFiscal(false,409,'A autorização não comprovou acesso às pastas e ao PDF externo. Acesso granular do Google precisa ser verificado.');}
   const saved=await c.request(secrets+grantName+':addVersion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payload:{data:Buffer.from(JSON.stringify(grant)).toString('base64')}})});
   requireFiscal(saved.ok,503,'Não foi possível guardar a autorização.');
   const name=(await saved.json()).name,version=typeof name==='string'&&name.includes('/secrets/'+grantName+'/versions/')?name.split('/').at(-1):'';
   requireFiscal(typeof version==='string'&&/^\d+$/.test(version),503,'Versão de autorização inválida.');
   await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal((current?.updateTime??null)===(old?.updateTime??null),409,'Autorização alterada.');tx.put(path,{uid:c.s.uid,version,authorized:true,runEnabled:false,authorizedAt:new Date().toISOString()});});
  }else if(v?.action==='enable'&&Object.keys(v).length===1){
+  requireFiscal(operationalInboxEnabled(),409,'Somente o piloto documental foi liberado; operação fiscal bloqueada.');
   await session(c,cfg);gateData((await c.db.get(c.db.path('settings','fiscalReceiptV2')))?.data,c.s.ug);
   requireFiscal(old?.data.pilotVersion===old?.data.version&&typeof old?.data.version==='string',409,'Primeiro teste autônomo ainda não comprovado.');
   await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal(current&&current.updateTime===old?.updateTime&&current.data.authorized===true,409,'Autorização alterada.');tx.put(path,{...current.data,runEnabled:true});});
@@ -125,7 +127,7 @@ export async function d4Schedule(req:Request){
  if(state?.authorized!==true)return {state:'disabled'};
  const {transport,token}=await session(c,cfg);
  // Before activation, scheduler invocations perform only the isolated external-file pilot.
- if(state.runEnabled!==true){
+ if(state.runEnabled!==true||!operationalInboxEnabled()){
   if(state.pilotVersion===state.version)return {state:'disabled'};
   await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);
   const manifest=await transport.read(cfg.pilot.packageId);

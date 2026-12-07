@@ -4,7 +4,7 @@ import type {User} from 'firebase/auth';
 import Script from 'next/script';
 import {HGESM_SECTOR_EMAIL} from '@/lib/hgesmWorkspace';
 import {auth} from '@/lib/firebase';
-type Status={available:boolean;clientId?:string;authorized?:boolean;pilotVerified?:boolean;enabled?:boolean;lastAt?:string;lastState?:string};
+type Status={available:boolean;clientId?:string;authorized?:boolean;pilotVerified?:boolean;enabled?:boolean;operationalAllowed?:boolean;lastAt?:string;lastState?:string};
 type GoogleWindow=Window&{google?:{accounts?:{oauth2?:{initCodeClient:(opts:{client_id:string;scope:string;ux_mode:'popup';include_granted_scopes:boolean;select_account:boolean;login_hint:string;callback:(r:{code?:string;error?:string})=>void;error_callback:()=>void})=>{requestCode:()=>void}}}}};
 export function D4Connection({user}:{user:User}){
  const allowed=user.emailVerified&&user.email===HGESM_SECTOR_EMAIL;
@@ -31,7 +31,7 @@ export function D4Connection({user}:{user:User}){
   <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-slate-900">Entrada automática · ChatGPT e Drive</h2><span className={status?.enabled?'font-semibold text-emerald-700':'text-slate-500'}>{status?.enabled?'Ativa':'Pausada'}</span></div>
   <p className="mt-1">Pré-cadastro de notas e consulta de documentos. O cadastro definitivo continua dependendo da sua confirmação.</p>
   <div className="mt-3 flex flex-wrap items-center gap-3">
-   {!status?<span role="status">Consultando…</span>:!status.available?<span>Configuração segura pendente.</span>:!status.authorized?<button className={button} disabled={busy} onClick={authorize}>Autorizar Google</button>:!status.pilotVerified?<span>Autorizado. Primeiro teste no servidor pendente.</span>:status.enabled?<button className="min-h-10 rounded-lg border px-4" disabled={busy} onClick={()=>void post({action:'disable'})}>Pausar entrada</button>:<button className={button} disabled={busy} onClick={()=>void post({action:'enable'})}>Ativar entrada</button>}
+   {!status?<span role="status">Consultando…</span>:!status.available?<span>Configuração segura pendente.</span>:!status.authorized?<button className={button} disabled={busy} onClick={authorize}>Autorizar Google</button>:!status.pilotVerified?<span>Autorizado. Primeiro teste no servidor pendente.</span>:!status.operationalAllowed?<span>Teste documental concluído. Operação fiscal ainda bloqueada.</span>:status.enabled?<button className="min-h-10 rounded-lg border px-4" disabled={busy} onClick={()=>void post({action:'disable'})}>Pausar entrada</button>:<button className={button} disabled={busy} onClick={()=>void post({action:'enable'})}>Ativar entrada</button>}
    <button className="min-h-10 rounded-lg px-3 underline" disabled={busy} onClick={()=>void refresh()}>Atualizar</button>
   </div>
   {status?.lastAt&&<p className="mt-2 text-xs">Último ciclo: {new Date(status.lastAt).toLocaleString('pt-BR')} · {status.lastState==='success'?'Concluído':status.lastState==='retry'?'Há pedidos para retomar':'Verificar'}</p>}

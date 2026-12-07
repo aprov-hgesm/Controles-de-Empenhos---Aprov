@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cursorBatch,validateD4Config,validSchedulerClaims,validTransportPilot} from '../lib/server/consulta-drive/d4Contracts.mjs';
+import {cursorBatch,validateD4Config,validSchedulerClaims,validTransportPilot,d4PilotEnabled,d4OperationalEnabled} from '../lib/server/consulta-drive/d4Contracts.mjs';
 import {createDriveInbox} from '../ops/consulta-drive/inbox-drive.mjs';
 import {createHash} from 'node:crypto';
 const cfg={enabled:true,clientId:'fixture.apps.googleusercontent.com',clientSecret:'synthetic-secret',oauthMode:'production',schedulerSubject:'1234567890123',rootId:'root-fixture',folders:{Entrada:'entry',Pendentes:'pending','Concluídas':'done'},probe:{id:'probe',sha256:'a'.repeat(64)},pilot:{packageId:'pilot-package',fileId:'pilot-file',sha256:'a'.repeat(64)}};
@@ -31,4 +31,12 @@ test('paused pilot accepts only fixed fixture, scope and hash, never a financial
  assert.ok(validTransportPilot(p,cfg.pilot,p.workspace,p.ug));
  for(const bad of [{operacao:'pre-cadastrar-nf'},{ug:'000000'},{parametros:{...p.parametros,sha256:'f'.repeat(64)}},{origem:'drive'},{parametros:{...p.parametros,confirmar:true}}])assert.ok(!validTransportPilot({...p,...bad},cfg.pilot,p.workspace,p.ug));
  assert.equal(validateD4Config({...cfg,pilot:{...cfg.pilot,packageId:cfg.rootId}}),false);
+});
+
+test('documentary-only release cannot activate fiscal operation, even if old flags are set',()=>{
+ const env={PRISMA_D4_ENABLED:'1',K_SERVICE:'emprovex-cloudrun-candidate',K_REVISION:'test',PRISMA_D4_OPERATIONAL:'0',PRISMA_FISCAL_CONFIRMATION:'1',PRISMA_PAINEL_ATIVO:'1'};
+ assert.equal(d4PilotEnabled(env),true);assert.equal(d4OperationalEnabled(env),false);
+ assert.equal(d4OperationalEnabled({...env,PRISMA_D4_OPERATIONAL:'1'}),true);
+ for(const key of ['PRISMA_D4_ENABLED','PRISMA_FISCAL_CONFIRMATION','PRISMA_PAINEL_ATIVO'])assert.equal(d4OperationalEnabled({...env,PRISMA_D4_OPERATIONAL:'1',[key]:'0'}),false);
+ assert.equal(d4PilotEnabled({...env,PRISMA_FISCAL_EMULATOR:'1'}),false);assert.equal(d4PilotEnabled({...env,K_SERVICE:'other'}),false);
 });
