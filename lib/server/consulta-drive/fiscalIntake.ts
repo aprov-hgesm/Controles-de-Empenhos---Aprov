@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {extractDanfe} from '../../../ops/consulta-drive/danfe-extract.mjs';
 import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
-import {fiscalIdentity,fiscalKey} from '../../danfeIdentity';
+import {fiscalIdentity,fiscalKey,classifyFiscalCollision} from '../../danfeIdentity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal,type Data} from './fiscalFirestore';
 import {gateData,fiscalMeta,confirmFiscalReceipt} from './fiscalReceipt';
 import {stageFiscalPdf} from './fiscalStage';
@@ -73,6 +73,31 @@ export async function draftBytes(db:FiscalFirestore,row:Data){
   const bytes=Buffer.from(raw.data.base64,'base64');
   requireFiscal(bytes.length<=500000&&hashOf(bytes)===row.inputSha,409,'Original alterado.');
   return bytes;
+}
+// Correction is a queue-only CAS; no document staging, invoice or balance mutation.
+export async function correctDraft(db:FiscalFirestore,id:string,revision:number,submitted:unknown,reason:string){
+  enabled();
+  requireFiscal(typeof reason==='string'&&reason.trim().length>0&&reason.length<=500,422,'Informe o motivo da correção.');
+  const v=submitted as Data;
+  requireFiscal(v&&typeof v==='object'&&v.reviewed===true&&v.seriesVerified===true&&Array.isArray(v.itens)&&v.itens.length>=1&&v.itens.length<=100,422,'Confira o PDF original e a série.');
+  const field=(value:unknown,max:number)=>{requireFiscal(typeof value==='string'&&value.trim().length>0&&value.length<=max,422,'Campo fiscal inválido.');return value.trim();};
+  const metadata={emitente:field(v.emitente,24),destinatario:field(v.destinatario,24),serie:field(v.serie,3),numero:field(v.numero,9),data:field(v.data,10),total:field(v.total,26),reviewed:true,seriesVerified:true,
+    itens:v.itens.map((i:Data)=>{requireFiscal(i&&typeof i==='object',422,'Item fiscal inválido.');return {description:field(i.description,500),unit:field(i.unit,24),quantity:field(i.quantity,26),price:field(i.price,26)};})};
+  const path=db.path('fiscalQueue',id),gatePath=db.path('settings','fiscalReceiptV2');
+  const observed=await db.get(path);
+  requireFiscal(observed?.data.ug===db.scope.ug&&observed.data.draft===true&&observed.data.revision===revision&&!['confirmada','rejeitada'].includes(observed.data.state),409,'Pré-cadastro alterado ou encerrado.');
+  await draftBytes(db,observed.data);
+  return db.transaction(async tx=>{
+    const [g,current]=await tx.getMany([gatePath,path]),gate=gateData(g?.data,db.scope.ug);
+    requireFiscal(current&&current.updateTime===observed.updateTime&&current.data.revision===revision&&current.data.ug===db.scope.ug,409,'Pré-cadastro alterado.');
+    const meta=fiscalMeta(metadata,gate);
+    const [invoice]=await tx.getMany([db.path('invoices',fiscalKey(meta))]);
+    const peers=await tx.list('fiscalQueue');
+    const conflict=!!invoice||peers.some(q=>q.path!==path&&q.data.ug===db.scope.ug&&!['confirmada','rejeitada'].includes(q.data.state)&&classifyFiscalCollision(meta,q.data.metadata||{},true)!=='distinct');
+    const warnings=conflict?['Outra nota ou pendência com identidade fiscal conflitante: revisar antes de confirmar.']:[];
+    tx.put(path,{...current.data,extractedMetadata:current.data.extractedMetadata||current.data.metadata,metadata:{...meta,warnings},state:conflict?'revisão manual':'recebida',revision:revision+1,reason:reason.trim(),lastCorrection:{uid:db.scope.uid,at:new Date().toISOString(),previousRevision:revision,inputSha:current.data.inputSha}});
+    return true;
+  });
 }
 // Called only by the authenticated human confirmation path. Existing fiscal transaction remains authoritative.
 export async function confirmDraft(db:FiscalFirestore,request:Request,id:string,revision:number,empenho:string,empenhoRevision:number){

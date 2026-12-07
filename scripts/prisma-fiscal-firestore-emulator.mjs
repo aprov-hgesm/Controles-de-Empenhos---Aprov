@@ -102,5 +102,19 @@ await check('PDF/foto conferido entra na fila oficial, reenvio mantém uma reser
  const replay=await enqueueReviewedFiscal(db,{metadata:s.meta,pdf,empenho:s.empenho,origin:'foto-pdf'},verify);
  assert.equal(replay.state,'existente');assert.equal((await read('empenhos',s.empenho)).data.items[0].received,2);
 });
+await check('correção humana do pré-cadastro, CAS, PDF imutável e saldo intacto',async()=>{
+ const {ingestDemoPdf,correctDraft,draftBytes}=await import('../lib/server/consulta-drive/fiscalIntake.ts');
+ const s=await scenario(scope,'109','CORRECTION',{queue:false,staging:false});
+ const p=await ingestDemoPdf(db,'input-correction',{bytes:s.bytes,origin:'foto-pdf',name:'danfe.pdf'});
+ const q=await read('fiscalQueue',p.id);
+ await assert.rejects(correctDraft(db,p.id,q.data.revision,{...s.meta,reviewed:false},'teste'),e=>e.status===422);
+ await assert.rejects(correctDraft(db,p.id,q.data.revision,{...s.meta,destinatario:supplier},'teste'),e=>e.status===422);
+ const results=await Promise.allSettled([correctDraft(db,p.id,q.data.revision,s.meta,'Conferido com original'),correctDraft(db,p.id,q.data.revision,s.meta,'Conferido com original')]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ const updated=await read('fiscalQueue',p.id);
+ assert.equal(updated.data.revision,q.data.revision+1);assert.equal(updated.data.state,'recebida');assert.equal(updated.data.inputSha,q.data.inputSha);assert.deepEqual(await draftBytes(db,updated.data),s.bytes);
+ assert.equal(updated.data.lastCorrection.uid,scope.uid);assert.deepEqual(updated.data.extractedMetadata,q.data.metadata);
+ assert.equal((await read('empenhos',s.empenho)).data.items[0].received,0);assert.equal(await read('invoices',s.key),null);
+});
 console.log('FIRESTORE FISCAL: '+count+'/'+count+' cenários aprovados. Nenhum acesso externo.');
 hooks.deregister();

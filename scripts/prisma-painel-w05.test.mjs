@@ -77,3 +77,13 @@ test('metadados de apresentação preservam fonte fiscal e linha mapeada', () =>
   assert.equal(row.total,'10.00');
   assert.equal(row.candidatos[0].linha,1);
 });
+
+test('correção exige fundador, revisão e conferência explícita; não chama confirmação',async()=>{
+ const call=setup();let changes=0;
+ const source={...syntheticPanel(),async correct(scope,id,rev,metadata,reason){assert.deepEqual(scope,founder);assert.equal(rev,1);assert.equal(reason,'Conferido');changes++;return true;},confirm(){assert.fail('baixa indevida');}};
+ const body={acao:'corrigir',chave:fiscal.chave,revisao:1,motivo:'Conferido',metadata:{reviewed:true,seriesVerified:true}};
+ assert.equal((await call('',body,{source,identify:async()=>({...founder,uid:'outro'})})).status,403);
+ assert.equal((await call('',{...body,metadata:{reviewed:true}},{source})).status,400);
+ assert.equal((await call('',{...body,revisao:0},{source})).status,400);
+ assert.equal((await call('',body,{source})).status,200);assert.equal(changes,1);
+});

@@ -13,3 +13,6 @@ Transporte seletivo do núcleo fiscal, fila W05, recuperação PDF e processador
 - D4.6: recuperação NE/NF em homologação; não há prova original no chat.
 - D4.7: NO-GO: nenhuma autorização Google, infraestrutura, produção, piloto real, baixa ou ativação. Rollback futuro por flag/revisão e pausa apenas da Entrada; preservar backup 22h. D4.8 e vigilância 07h fora do escopo.
 Fonte: https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/blob/f5bed59868559f1bd8f8c51f9bf7d52bd2daf4ba/docs/MEMORIAL_PRISMA_CONSULTA_DRIVE.md
+
+### Complemento D4.3 — correção assistida
+Implementado editor de campos e itens com confirmação explícita de conferência do PDF original, motivo, revisão CAS, registro do autor e preservação dos dados extraídos e digest do arquivo. A correção não grava NF, não baixa saldo e não habilita produção. Conflitos de identidade continuam em revisão. Testes de autorização/concorrência acrescentados; CI do novo commit deve ser consultado antes do aceite.

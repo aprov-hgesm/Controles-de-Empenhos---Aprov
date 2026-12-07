@@ -5,7 +5,7 @@ import {fiscalIdentity} from '../../danfeIdentity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
 import {confirmFiscalReceipt,gateData} from './fiscalReceipt';
 import {verifyDefinitivePdf,fiscalStorage} from './fiscalPdf';
-import {draftReady,draftBytes,confirmDraft} from './fiscalIntake';
+import {draftReady,draftBytes,confirmDraft,correctDraft} from './fiscalIntake';
 export function firestoreFiscalPanel(db:FiscalFirestore,request:Request):PanelSource{
   const check=(scope:Scope)=>requireFiscal(scope.uid===db.scope.uid&&scope.workspace===db.scope.workspace&&scope.ug===db.scope.ug,403,'Acesso fora da UG.');
   const gatePath=db.path('settings','fiscalReceiptV2');
@@ -25,6 +25,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request):PanelSo
           if(q.data.draft===true)conflitos.push('Pré-cadastro: confira o PDF original e a série antes da confirmação.');
           if(!confirmavel&&q.data.state!=='confirmada'&&q.data.state!=='rejeitada')conflitos.push('Conferir identidade, evidência e saldo antes de cadastrar.');
           return {chave:q.path.split('/').at(-1)!,numero:str(m.numero)||'Não identificado',serie:str(m.serie),emitente:str(m.emitente),emissao:str(m.data),total:str(m.total),
+            correcao:q.data.draft===true&&fiscalEmulator()&&!['confirmada','rejeitada'].includes(q.data.state)?{emitente:str(m.emitente),destinatario:str(m.destinatario),serie:str(m.serie),numero:str(m.numero),data:str(m.data),total:str(m.total),itens:itens.map(i=>({description:i.descricao,unit:i.unidade,quantity:i.quantidade,price:i.preco}))}:undefined,
             origem:str(q.data.origin),digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:confirmavel?result.resultado:'revisao',
             estado:q.data.state,revisao:q.data.revision,conflitos,danfe:!!q.data.pdf||q.data.draft===true,xml:false,confirmavel,justificativa:q.data.reason,
             candidatos:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
@@ -55,6 +56,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request):PanelSo
         tx.put(path,{...q.data,state:action==='rejeitar'?'rejeitada':'revisão manual',reason,revision:revision+1});return true;
       });
     },
+    async correct(scope,id,revision,metadata,reason){check(scope);return correctDraft(db,id,revision,metadata,reason);},
     async confirm(scope,id,revision,empenho,empenhoRevision){
       check(scope);
       const row=await db.get(db.path('fiscalQueue',id));
