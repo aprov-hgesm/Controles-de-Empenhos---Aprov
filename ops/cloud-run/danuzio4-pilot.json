@@ -3,6 +3,6 @@
   "enabled": true,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "mode": "documentary-pilot-only",
-  "reason": "Autorização explícita para concluir D4; infraestrutura exclusiva provisionada, job PAUSED. Publicação inicial apenas para consentimento e piloto documental, sem ativar fila fiscal, gate ou Rules."
+  "mode": "documentary-and-draft-pilot",
+  "reason": "Piloto documental de acesso permanente comprovado no Drive 07/12/2026 00h33min59s. Autorização explícita de teste real de pré-cadastro. Não habilitar confirmação fiscal, gate, Rules ou reconciliação definitiva."
 }

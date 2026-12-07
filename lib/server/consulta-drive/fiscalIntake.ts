@@ -8,7 +8,7 @@ import {gateData,fiscalMeta,confirmFiscalReceipt} from './fiscalReceipt';
 import {stageFiscalPdf} from './fiscalStage';
 import {verifyDefinitivePdf} from './fiscalPdf';
 import {conciliar} from '../../consulta-drive/conciliacao';
-import {d4OperationalEnabled} from './d4Contracts.mjs';
+import {d4OperationalEnabled,d4PreviewEnabled} from './d4Contracts.mjs';
 import type {Empenho} from '../../types';
 
 export const INPUT_FOLDER='prisma-private-input-demo';
@@ -17,6 +17,7 @@ const hashOf=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex'
 const idOf=(hash:string)=>hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20,32);
 export type OriginalReader={readPdf(packageId:string,fileId:string):Promise<{bytes:Buffer;name:string}>};
 export function operationalInboxEnabled(){return d4OperationalEnabled(process.env)&&!fiscalEmulator();}
+export function previewInboxEnabled(){return d4PreviewEnabled(process.env)&&!fiscalEmulator();}
 function enabled(originals?:OriginalReader){requireFiscal(fiscalEmulator()||!!originals&&operationalInboxEnabled(),409,'Entrada privada não autorizada.');}
 function validOrigin(origin:unknown):origin is Origin{return origin==='chat-pdf'||origin==='gmail-pdf'||origin==='foto-pdf'||origin==='drive-pdf';}
 export function draftReady(meta:Data,gate:ReturnType<typeof gateData>){
@@ -46,7 +47,11 @@ export async function ingestOperationalPdf(db:FiscalFirestore,packageId:string,f
   enabled(originals);requireFiscal(operationalInboxEnabled()&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Referência privada inválida.');
   return ingestPdf(db,fileId,input,packageId);
 }
-async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string){
+export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader){
+  requireFiscal(previewInboxEnabled()&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
+  return ingestPdf(db,fileId,input,packageId,true);
+}
+async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false){
   const {bytes,origin,name}=input;
   requireFiscal(Buffer.isBuffer(bytes)&&bytes.length<=(packageId?MAX_WORKSPACE_PDF_UPLOAD_BYTES:500000)&&validOrigin(origin)&&typeof name==='string'&&name.length<=180,422,'PDF de entrada inválido.');
   const file=new File([new Uint8Array(bytes)],name,{type:'application/pdf'});
@@ -57,7 +62,7 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
   const metadata={...parsed.metadata,reviewed:false,seriesVerified:false} as Data;
   return db.transaction(async tx=>{
     const [g,old,raw]=await tx.getMany([gatePath,path,...(rawPath?[rawPath]:[])]);
-    const gate=gateData(g?.data,db.scope.ug);
+    const gate=preview?null:gateData(g?.data,db.scope.ug);
     if(old){
       requireFiscal(old.data.ug===db.scope.ug&&(old.data.inputSha===sha||old.data.pdf?.storage?.sha256===sha),409,'Identidade documental divergente.');
       return {id,state:old.data.state,duplicate:true,recordKey:old.data.recordKey||null};
@@ -68,18 +73,19 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
     const peers=await tx.list('fiscalQueue');
     const conflicting=!!identity&&peers.some(q=>q.data.ug===db.scope.ug&&!['rejeitada','confirmada'].includes(q.data.state)&&
       fiscalIdentity(q.data.metadata)&&fiscalKey(fiscalIdentity(q.data.metadata)!)===fiscalKey(identity));
-    const state=!invoice&&!conflicting&&draftReady(metadata,gate)?'recebida':'revisão manual';
+    const state=!preview&&gate&&!invoice&&!conflicting&&draftReady(metadata,gate)?'recebida':'revisão manual';
+    if(preview)metadata.warnings=[...(metadata.warnings||[]),'Pré-cadastro piloto: confirmação fiscal bloqueada.'];
     if(rawPath){if(!raw)tx.put(rawPath,{base64:bytes.toString('base64'),sha,ug:db.scope.ug,workspace:db.scope.workspace});
     else requireFiscal(raw.data.sha===sha&&raw.data.ug===db.scope.ug&&raw.data.base64===bytes.toString('base64'),409,'Original divergente.');}
-    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,createdAt:new Date().toISOString()});
+    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true}:{}),createdAt:new Date().toISOString()});
     return {id,state,duplicate:false,recordKey:null};
   });
 }
 export async function draftBytes(db:FiscalFirestore,row:Data,originals?:OriginalReader){
-  enabled(originals);
+  if(!(previewInboxEnabled()&&row.previewOnly===true&&originals))enabled(originals);
   requireFiscal(row.ug===db.scope.ug&&/^[a-f0-9]{64}$/.test(row.inputSha),403,'Original fora da UG.');
   if(row.inputProvider==='drive-private-package'){
-    requireFiscal(originals&&operationalInboxEnabled()&&typeof row.inputPackageId==='string'&&typeof row.inputFileId==='string',403,'Original privado indisponível.');
+    requireFiscal(originals&&(operationalInboxEnabled()||previewInboxEnabled()&&row.previewOnly===true)&&typeof row.inputPackageId==='string'&&typeof row.inputFileId==='string',403,'Original privado indisponível.');
     const {bytes}=await originals.readPdf(row.inputPackageId,row.inputFileId);
     requireFiscal(bytes.length===row.inputSize&&bytes.length<=MAX_WORKSPACE_PDF_UPLOAD_BYTES&&hashOf(bytes)===row.inputSha,409,'Original alterado.');return bytes;
   }

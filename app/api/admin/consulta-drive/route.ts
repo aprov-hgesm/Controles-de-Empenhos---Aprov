@@ -4,12 +4,18 @@ import { panelRequest } from '@/features/consulta-drive/painel/service';
 import { syntheticPanel } from '@/features/consulta-drive/painel/synthetic';
 import {fiscalAccess,fiscalEnabled,fiscalResponse} from '@/lib/server/consulta-drive/fiscalAccess';
 import {firestoreFiscalPanel} from '@/lib/server/consulta-drive/fiscalPanel';
-import {openD4Originals} from '@/lib/server/consulta-drive/d4Runtime';
+import {openD4Originals,d4PreviewAccess,openD4PreviewOriginals} from '@/lib/server/consulta-drive/d4Runtime';
+import {previewInboxEnabled} from '@/lib/server/consulta-drive/fiscalIntake';
 import {FiscalError} from '@/lib/server/consulta-drive/fiscalFirestore';
 
 const source = process.env.NODE_ENV === 'development' && process.env.PRISMA_PAINEL_FIXTURE === '1' ? syntheticPanel() : undefined;
 async function handle(req: Request) {
   try {
+    if(previewInboxEnabled()&&!source){
+      const db=await d4PreviewAccess(req);
+      if(req.method!=='GET')return Response.json({erro:'Confirmação e decisões bloqueadas durante o piloto.'},{status:409,headers:{'Cache-Control':'private, no-store'}});
+      return await panelRequest(req,{enabled:true,allowed:db.scope,identify:async()=>db.scope,source:firestoreFiscalPanel(db,req,openD4PreviewOriginals,true)});
+    }
     const operational=process.env.PRISMA_PAINEL_ATIVO==='1'&&!source&&fiscalEnabled()?firestoreFiscalPanel(await fiscalAccess(req),req,openD4Originals):source;
     return await panelRequest(req, {
       enabled: process.env.PRISMA_PAINEL_ATIVO === '1',

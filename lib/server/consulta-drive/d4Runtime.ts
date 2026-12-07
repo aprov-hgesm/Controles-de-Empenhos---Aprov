@@ -8,7 +8,7 @@ import {validateConfig,type OfflineConfig} from '../offlineBackupOAuth.mjs';
 import {D4_DRIVE_ACCOUNT,D4_OWNER,d4DriveToken} from './d4ServiceIdentity.mjs';
 import {createDriveInbox} from '../../../ops/consulta-drive/inbox-drive.mjs';
 import {FiscalFirestore,requireFiscal} from './fiscalFirestore';
-import {operationalInboxEnabled} from './fiscalIntake';
+import {operationalInboxEnabled,previewInboxEnabled} from './fiscalIntake';
 import {gateData} from './fiscalReceipt';
 import {runInboxCycle,reconcileInboxPending,type InboxTransport} from './inboxProcessor';
 import {verifyFounderFirebaseRequest} from '../firebaseFounderAuth';
@@ -89,6 +89,16 @@ async function session(c:Cloud,cfg:Config){
 export async function openD4Session(){
  const c=await cloud(),cfg=await config(c);return session(c,cfg);
 }
+export async function d4PreviewAccess(req:Request){
+ requireFiscal(previewInboxEnabled(),409,'Pré-cadastro piloto desativado.');
+ await authorizeFounder(req);const c=await cloud(),cfg=await config(c);const state=(await c.db.get(statePath(c)))?.data;
+ requireFiscal(state?.authorized===true&&state.version===serviceVersion(cfg)&&state.pilotVersion===state.version,409,'Piloto documental ainda pendente.');
+ return c.db;
+}
+export async function openD4PreviewOriginals():Promise<InboxTransport>{
+ requireFiscal(previewInboxEnabled(),409,'Pré-cadastro piloto desativado.');
+ const {transport,state}=await openD4Session();requireFiscal(state.pilotVersion===state.version,409,'Piloto documental ainda pendente.');return transport;
+}
 export async function openD4Originals():Promise<InboxTransport>{
  requireFiscal(operationalInboxEnabled(),409,'Operação fiscal ainda bloqueada.');
  return (await openD4Session()).transport;
@@ -101,7 +111,7 @@ export async function d4Status(req:Request){
  if(!cfg.serviceMode)connectionIssue='setup';
  else if(connected){try{await checkService(c,cfg);verified=true;}catch{connectionIssue='folders';}}
  const cycle=(await c.db.get(c.db.path('integrationRequests','d4-cycle')))?.data;
- return {available:true,serviceMode:cfg.serviceMode,connected,connectionIssue,authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true,operationalAllowed:operationalInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
+ return {available:true,serviceMode:cfg.serviceMode,connected,connectionIssue,authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true,operationalAllowed:operationalInboxEnabled(),previewAllowed:previewInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
 }
 export async function d4Authorize(req:Request){
  requireFiscal(req.headers.get('origin')===origin&&req.headers.get('x-requested-with')==='XMLHttpRequest',403,'Origem não autorizada.');
@@ -119,6 +129,12 @@ export async function d4Authorize(req:Request){
   // or enable operation, and never stores a Google user refresh token.
   if(old?.data.uid===c.s.uid&&old.data.version===version&&old.data.authorized===true)return {ok:true};
   await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal((current?.updateTime??null)===(old?.updateTime??null),409,'Autorização alterada.');tx.put(path,{uid:c.s.uid,version,authorized:true,runEnabled:false,authorizedAt:new Date().toISOString()});});
+ }else if(v?.action==='preview'&&Object.keys(v).length===1){
+  requireFiscal(previewInboxEnabled(),409,'Pré-cadastro piloto desativado.');
+  const {transport,state}=await session(c,cfg);
+  requireFiscal(state.pilotVersion===state.version,409,'Piloto documental ainda pendente.');
+  const result=await runPreview(c,transport,state.version);
+  return {ok:true,...result};
  }else if(v?.action==='enable'&&Object.keys(v).length===1){
   requireFiscal(operationalInboxEnabled(),409,'Somente o piloto documental foi liberado; operação fiscal bloqueada.');
   await session(c,cfg);gateData((await c.db.get(c.db.path('settings','fiscalReceiptV2')))?.data,c.s.ug);
@@ -128,6 +144,27 @@ export async function d4Authorize(req:Request){
   if(old)await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);requireFiscal(current&&current.updateTime===old.updateTime,409,'Autorização alterada.');tx.put(path,{...current.data,runEnabled:false});});
  }else requireFiscal(false,400,'Ação inválida.');
  return {ok:true};
+}
+// Shared lease for bounded preview; no financial confirmation or gate change.
+async function runPreview(c:Cloud,transport:InboxTransport,version:string){
+ requireFiscal(previewInboxEnabled(),409,'Pré-cadastro piloto desativado.');
+ const path=c.db.path('integrationRequests','d4-preview-cycle'),lease=randomUUID(),start=Date.now();
+ const acquired=await c.db.transaction(async tx=>{
+  const [old,auth]=await tx.getMany([path,statePath(c)]);
+  if(auth?.data.version!==version||auth.data.pilotVersion!==version||auth.data.authorized!==true||Number(old?.data.leaseUntil)>start)return null;
+  const data=old?.data||{};tx.put(path,{...data,lease,leaseUntil:start+300000});return data;
+ });
+ if(!acquired)return {state:'busy',processed:0};
+ let lastState='success',cursor=String(acquired.cursor||'');
+ try{
+  const input=cursorBatch(await transport.list('Entrada'),cursor,5);
+  const result=await runInboxCycle(c.db,new Request('http://localhost/d4-preview',{method:'POST'}),transport,{previewOnly:true,packageIds:input,deadline:start+85000});
+  for(const item of result.resultados)cursor=item.packageId;
+  if(result.resultados.some(x=>x.state==='retomar'))lastState='retry';
+  return {state:lastState,processed:result.verificados};
+ }catch(e){lastState='failed';throw e;}finally{
+  await c.db.transaction(async tx=>{const [current]=await tx.getMany([path]);if(current?.data.lease===lease)tx.put(path,{...current.data,cursor,lastState,lastAt:new Date().toISOString(),leaseUntil:0});});
+ }
 }
 export async function d4Schedule(req:Request){
  const auth=req.headers.get('authorization')||'';
@@ -141,7 +178,7 @@ export async function d4Schedule(req:Request){
  const {transport,token}=await session(c,cfg);
  // Before activation, scheduler invocations perform only the isolated external-file pilot.
  if(state.runEnabled!==true||!operationalInboxEnabled()){
-  if(state.pilotVersion===state.version)return {state:'disabled'};
+  if(state.pilotVersion===state.version)return previewInboxEnabled()?runPreview(c,transport,state.version):{state:'disabled'};
   await transport.verifyProbe(cfg.probe.id,cfg.probe.sha256);
   const manifest=await transport.read(cfg.pilot.packageId);
   requireFiscal(validTransportPilot(manifest,cfg.pilot,c.s.workspace,c.s.ug),409,'Pacote de teste externo divergente.');
