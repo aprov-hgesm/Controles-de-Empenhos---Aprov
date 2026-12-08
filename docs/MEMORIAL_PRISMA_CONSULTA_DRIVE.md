@@ -223,3 +223,13 @@ Separação do pré-cadastro (PRISMA_D4_PREVIEW) e confirmação fiscal. Piloto 
 
 ### D4 — Conferência assistida, sem burocracia
 Preservar manifesto/recibo existentes. JSON auxiliar opcional analise.json no pacote privado, vinculado a SHA e identidade; candidatos por linha e ID do item do empenho. Sempre usar descrição oficial lida do empenho, preservar texto extraído e PDF original. Conferência em uma tela, checkbox + salvar sem justificativa; validação corrente e CAS, sem registro fiscal/baixa. Jacoby real já na fila; JSON privado preparado. Não confundir conferência com confirmação definitiva. Manter missão de fechamento consolidada posterior.
+
+## Confirmação fiscal de notas enviadas pelo chat (08/12/2026)
+
+**Decisão:** para a NF que o fundador enviar no chat, oferecer a opção de conferir e confirmar o cadastro no próprio chat, sem repetir a conferência no EMPROVEX. Enviar o arquivo inicia apenas o pré-cadastro. O fluxo manual do sistema continua disponível. Nesta etapa, notas encontradas no Gmail ou recebidas diretamente pelo Drive não ganham lançamento direto.
+
+- O servidor devolve uma prévia vinculada ao PDF original privado e à NF específica, com fornecedor, série e número, data, valor, empenho e itens conforme os descritivos oficiais. Mostrar quantidades, unidades, preços, saldo e divergências na conferência.
+- Exigir aprovação explícita do fundador pelo chat, vinculada à sua identidade institucional verificada, à UG e à versão da prévia. Um arquivo ou texto no Drive não vale como aprovação. Se o documento, o empenho, o saldo ou os itens mudarem, apresentar nova prévia; não converter kg e unidades por conta própria.
+- Reaproveitar a fila e a transação fiscal oficial, com proteção contra duplicidade inclusive no cadastro manual, baixa única e PDF definitivo privado. Só informar cadastro concluído depois do recibo do servidor.
+
+**Estado:** desenvolvimento iniciado na branch `feat/prisma-confirmacao-fiscal-chat`, [PR #585 em rascunho](https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/pull/585), com contrato e comparador de prévias testado isoladamente. Falta ligar a identidade e a aprovação do fundador à transação oficial e homologar de ponta a ponta. Nada publicado, sem mudança no backup das 22h, nas permissões ou nos registros fiscais. Contrato e critérios de aceite em [CONFIRMACAO-FISCAL-CHAT.md](consulta-drive/CONFIRMACAO-FISCAL-CHAT.md).
