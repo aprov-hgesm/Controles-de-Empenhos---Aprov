@@ -115,7 +115,7 @@ function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'expli
         // Uma descrição genérica é tolerada; uma identificação exata de OUTRO item não.
         opcoes = opcoes.filter(item => nomesExatos.includes(item));
         if (!opcoes.length) { motivo('descrição aponta para outro item do empenho'); continue; }
-      } else if (modo === 'inferida') {
+      } else {
         opcoes = opcoes.filter(item => descricaoProxima(linha.descricao,item.name));
         if (!opcoes.length) { motivo('descrição não corresponde com segurança'); continue; }
       }

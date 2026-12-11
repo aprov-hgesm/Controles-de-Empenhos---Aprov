@@ -4,6 +4,7 @@ import {gateData} from './fiscalReceipt';
 import {confirmPreparedIntake} from './liveIntake';
 import {automaticIntakePolicy,verifyAutomaticManifest,verifyPrivateDriveManifest} from './automaticIntakeContract.mjs';
 import {cursorBatch} from './d4Contracts.mjs';
+import {recordAutomaticException} from './automaticException';
 import {randomUUID} from 'node:crypto';
 
 // Admission is either signed or bound to the verified private institutional Drive.
@@ -39,6 +40,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
     const common={id:raw.id,operacao:raw.operacao,data:new Date().toISOString()};
     let response:Result;
     try{
+     if(raw.operacao==='registrar-pendencia-fiscal')throw new FiscalError(422,raw.parametros.motivo);
      const result=await confirmPreparedIntake(db,transport,driveToken,{
       packageId,definitiveFileId:raw.parametros.definitiveFileId,evidence:raw.parametros,
       references:raw.parametros.referenciasNe,origin:raw.origem
@@ -50,8 +52,10 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
      // Keep infrastructure, gate and concurrency failures in Entrada for retry.
      // Never log the document, token or full upstream response.
      if(!(e instanceof FiscalError)||!['Saldo insuficiente.','PDF original divergente da ficha.','NF existente com outra evidência ou empenho. Confira o cadastro anterior.','O empenho da nota já cadastrada diverge da referência recebida.','Vínculo do empenho exige revisão.','Itens, unidades, preços ou saldo exigem revisão.'].includes(e.message)&&
-       e.status!==422&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
-     response={...common,estado:'pendente',motivo:e.message.slice(0,240),dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:'',referenciasNe:raw.parametros.referenciasNe,...provenance}};
+       e.status!==422&&!['Numeração existente ou série histórica não comprovada. Revisar.','Outra pendência com identidade divergente ou ambígua exige revisão.','NF existente com divergência fiscal; revisar.','PDF já vinculado a outra identidade fiscal.','Empenho ou fornecedor divergente.','Empenho não elegível.','Total da NF diverge da soma dos itens.','PDF já reservado para outra identidade ou vínculo. Revisar.','Arquivo reservado não é uma cópia privada do PDF autorizado.'].includes(e.message)&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
+     const reason=e.message.slice(0,240);
+     await recordAutomaticException(db,transport,packageId,raw,reason);
+     response={...common,estado:'pendente',motivo:reason,dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:(raw.parametros.numero||''),referenciasNe:raw.parametros.referenciasNe||[],...provenance}};
     }
     await transport.writeResult(packageId,response);
     await transport.move(packageId,'Entrada',response.estado==='concluida'?'Concluídas':'Pendentes');

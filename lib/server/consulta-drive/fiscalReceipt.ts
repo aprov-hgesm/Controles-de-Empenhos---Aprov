@@ -75,6 +75,10 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       if(normalizeInvoiceNumber(m.numero)!==meta.numero)continue;
       const collision=classifyFiscalCollision(meta,{emitente:m.emitente,numero:m.numero,serie:m.serie,seriesVerified:m.seriesVerified},true);
       if(collision==='distinct')continue;
+      if(intakeSource&&q.data.previewOnly===true&&q.data.revision===1&&q.data.inputSha===pdf.storage!.sha256){
+        const pilot=fiscalMeta({...m,reviewed:true,seriesVerified:true},currentGate);
+        if(fingerprint(pilot)===hash){matching.push(q);continue;}
+      }
       requireFiscal(collision==='same'&&q.data.state==='recebida'&&fingerprint(fiscalMeta(m,currentGate))===hash,409,'Outra pendência com identidade divergente ou ambígua exige revisão.');
       matching.push(q);
     }
