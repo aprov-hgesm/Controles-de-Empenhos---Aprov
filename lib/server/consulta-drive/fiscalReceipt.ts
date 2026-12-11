@@ -44,7 +44,7 @@ export function gateData(data:Data|undefined,ug:string):Gate{
 }
 const fingerprint=(m:FiscalMeta)=>createHash('sha256').update(JSON.stringify([m.emitente,m.serie,m.numero,m.destinatario,m.data,exact(m.total).toString(),m.itens.map(i=>[norm(i.description),norm(i.unit),exact(i.quantity).toString(),exact(i.price).toString()])])).digest('hex');
 const samePdf=(a:InvoicePdfDocument,b:InvoicePdfDocument)=>a.storage?.objectKey===b.storage?.objectKey&&a.storage?.sha256===b.storage?.sha256&&a.size===b.size&&a.storage?.folderKey===b.storage?.folderKey;
-export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput,verifyPdf:(pdf:InvoicePdfDocument,meta:FiscalMeta)=>Promise<void>,beforeCommit?:()=>void,intakeSource?:{origin:'gmail'|'chat';references:string[]}):Promise<ReceiptResult>{
+export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput,verifyPdf:(pdf:InvoicePdfDocument,meta:FiscalMeta)=>Promise<void>,beforeCommit?:()=>void,intakeSource?:{origin:'gmail'|'chat';references:string[];packageId?:string;fileId?:string}):Promise<ReceiptResult>{
   requireFiscal(input&&['manual','import'].includes(input.channel)&&typeof input.empenho==='string'&&Number.isSafeInteger(input.empenhoRevision)&&input.empenhoRevision>=0,422,'Confirmação inválida.');
   const gatePath=db.path('settings','fiscalReceiptV2'),gate=gateData((await db.get(gatePath))?.data,db.scope.ug);
   const queuePath=input.channel==='import'&&typeof input.queueId==='string'?db.path('fiscalQueue',input.queueId):null;
@@ -71,8 +71,27 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     }else requireFiscal(!queuePath,404,'Pendência não localizada.');
     const pending=await tx.list('fiscalQueue');
     const matching:typeof pending=[];
+    const retried=new Set<string>();
     for(const q of pending){
-      if(q.path===queuePath||q.data.ug!==db.scope.ug||['confirmada','rejeitada'].includes(q.data.state))continue;
+      if(q.path===queuePath||q.data.ug!==db.scope.ug)continue;
+      // Only a deliberate re-delivery of the exact private package can
+      // resolve its own untouched automatic exception. A human rejection
+      // or correction is never overridden by re-delivery.
+      const samePackage=!!(intakeSource?.packageId&&intakeSource.fileId&&
+        q.data.automaticException===true&&q.data.inputProvider==='drive-private-package'&&
+        q.data.inputPackageId===intakeSource.packageId&&q.data.inputFileId===intakeSource.fileId&&
+        q.data.inputSha===pdf.storage!.sha256&&q.data.definitiveFileId===pdf.storage!.objectKey);
+      if(samePackage){
+        requireFiscal(q.data.state!=='rejeitada',409,'NF rejeitada manualmente; não recadastrar automaticamente.');
+        if(q.data.state==='revisão manual'&&q.data.draft===true&&!q.data.reason&&!q.data.lastCorrection&&
+          q.data.origin===intakeSource!.origin+'-pdf'&&q.data.metadata?.operacaoLeitura==='venda-indicada'&&
+          q.data.metadata?.reviewed===false&&q.data.metadata?.seriesVerified===false&&
+          JSON.stringify(q.data.provenance?.referenciasNe)===JSON.stringify(intakeSource!.references)&&
+          fingerprint(fiscalMeta({...q.data.metadata,reviewed:true,seriesVerified:true},currentGate))===hash){
+          matching.push(q);retried.add(q.path);continue;
+        }
+      }
+      if(['confirmada','rejeitada'].includes(q.data.state))continue;
       if(q.data.automaticException===true&&!q.data.draft&&!q.data.pdf)continue; // A notice without evidence is not a second fiscal record.
       const m=q.data.metadata||{};
       if(normalizeInvoiceNumber(m.numero)!==meta.numero)continue;
@@ -85,7 +104,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       requireFiscal(collision==='same'&&q.data.state==='recebida'&&fingerprint(fiscalMeta(m,currentGate))===hash,409,'Outra pendência com identidade divergente ou ambígua exige revisão.');
       matching.push(q);
     }
-    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,...(automaticDraft&&q.path===queuePath?{draft:false,pdf,reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()}:{}),state:'confirmada',recordKey:key,revision:q.data.revision+1});
+    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,...((automaticDraft&&q.path===queuePath)||retried.has(q.path)?{draft:false,pdf,metadata:{...q.data.metadata,...meta,reviewed:true,seriesVerified:true,warnings:[]},reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()}:{}),state:'confirmada',recordKey:key,revision:q.data.revision+1});
     if(existing){
       if(intakeSource)requireFiscal(existing.data.empenhoId===input.empenho&&existing.data.notaFiscalPdf&&samePdf(pdf,existing.data.notaFiscalPdf),409,'NF existente com outro vínculo ou documento.');
       requireFiscal(existing.data.fiscalFingerprint===hash&&existing.data.fiscalUg===db.scope.ug,409,'NF existente com divergência fiscal; revisar.');

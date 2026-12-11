@@ -25,7 +25,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
           const referencias=(preview||q.data.automaticException===true)&&Array.isArray(q.data.provenance?.referenciasNe)?q.data.provenance.referenciasNe as string[]:[];
           const result=(preview||q.data.automaticException===true)&&m.operacaoLeitura==='revisar'
             ? {resultado:'revisao' as const,motivos:[],candidatos:[]}
-            : q.data.automaticException===true&&q.data.state==='recebida'?conciliarEntradaFiscal(nota,empenhos,[]):preview||q.data.automaticException===true?conciliarEntradaFiscal(nota,empenhos,referencias):conciliar(nota,empenhos);
+            : preview||q.data.automaticException===true?conciliarEntradaFiscal(nota,empenhos,referencias):conciliar(nota,empenhos);
           const threadId=q.data.provenance?.gmailThreadId;
           const gmailThreadId=(preview||q.data.automaticException===true)&&q.data.origin==='gmail-pdf'&&typeof threadId==='string'&&/^[a-f0-9]{16,32}$/i.test(threadId)?threadId:undefined;
           const conflitos=[...new Set<string>([...(Array.isArray(m.warnings)?m.warnings:[]),...result.motivos,...(typeof q.data.automaticReason==='string'?[q.data.automaticReason]:[])])];

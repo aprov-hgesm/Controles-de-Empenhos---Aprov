@@ -116,9 +116,16 @@ function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'expli
         opcoes = opcoes.filter(item => nomesExatos.includes(item));
         if (!opcoes.length) { motivo('descrição aponta para outro item do empenho'); continue; }
       } else {
-        const generico=modo==='explicita'&&/^(ROTULO|CODIGO|REFERENCIA|DESCRICAO)\b/.test(nome)&&!/\d/.test(nome);
-        opcoes = opcoes.filter(item => modo==='explicita'&&!!linha.itemCompraNumber||generico||descricaoProxima(linha.descricao,item.name));
-        if (!opcoes.length) { motivo('descrição não corresponde com segurança'); continue; }
+        // A NE indicada pelo produtor confiável é o vínculo principal. Dentro
+        // dela, CNPJ, preço e unidade devem identificar um único item; texto
+        // livre apenas desempata, não veta o vínculo objetivo já estabelecido.
+        // Sem NE indicada, manter a inferência descritiva conservadora.
+        if (modo!=='explicita'||opcoes.length!==1) {
+          const generico=modo==='explicita'&&/^(ROTULO|CODIGO|REFERENCIA|DESCRICAO)\b/.test(nome)&&!/\d/.test(nome);
+          const proximas=opcoes.filter(item => modo==='explicita'&&!!linha.itemCompraNumber||generico||descricaoProxima(linha.descricao,item.name));
+          if (!proximas.length) { motivo('descrição não corresponde com segurança'); continue; }
+          opcoes=proximas;
+        }
       }
     } else {
       opcoes = itens.filter(item => item && texto(item.name) === texto(linha.descricao));
