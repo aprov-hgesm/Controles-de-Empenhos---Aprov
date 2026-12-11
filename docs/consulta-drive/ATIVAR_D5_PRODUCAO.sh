@@ -103,88 +103,30 @@ api "$RULES/$REVIEWED_RULESET" > "$D/reviewed.json"
 jq -e '.source.files|length==1' "$D/reviewed.json" >/dev/null
 jq -erj '.source.files[0].content | select(type=="string" and length>0)' "$D/reviewed.json" > "$D/reviewed.rules"
 [[ $(git hash-object "$D/reviewed.rules") == "$REVIEWED_BLOB" ]] || fail 'Ruleset analisado não corresponde ao hash confirmado.'
-mkdir "$D/check-base" "$D/reconcile"
-cp "$D/rules-base.txt" "$D/check-base/firestore.rules"
-cp "$D/reviewed.rules" "$D/reconcile/firestore.rules"
-cat > "$D/fiscal.patch" <<'D5_FISCAL_PATCH'
-diff --git a/firestore.rules b/firestore.rules
---- a/firestore.rules
-+++ b/firestore.rules
-@@ -2339,6 +2339,23 @@ service cloud.firestore {
-       allow update, delete: if false;
-     }
- 
-+    // Fiscal activation is IAM-only. Before it exists, the legacy flow is unchanged.
-+    function fiscalServerRequired(workspaceId) {
-+      return workspaceId == 'hgesm-aprov' && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/settings/fiscalReceiptV2);
-+    }
-+    function preservesFiscalReceipt() {
-+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-+        'id','recordKey','supplier','supplierCnpj','empenhoId','issueDate','items','totalValue','registeredAt',
-+        'fiscalSeries','fiscalSeriesVerified','fiscalUg','fiscalFingerprint','fiscalChannel','fiscalDriveService','fiscalOrigin'
-+      ]) && (!('fiscalFingerprint' in resource.data) ||
-+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notaFiscalPdf','notaFiscalPdfVersions']));
-+    }
-+    match /workspaces/{workspaceId}/integrationRequests/{id} { allow read, write: if false; }
-+    match /workspaces/{workspaceId}/fiscalQueue/{id} { allow read, write: if false; }
-+    match /workspaces/{workspaceId}/fiscalNumberLocks/{id} { allow read, write: if false; }
-+    match /workspaces/{workspaceId}/fiscalPdfLocks/{id} { allow read, write: if false; }
-+    match /workspaces/{workspaceId}/fiscalPdfStaging/{id} { allow read, write: if false; }
-+
-     match /workspaces/{workspaceId}/empenhos/{id} {
-       allow read: if canAccessWorkspace(workspaceId);
-       allow create: if canAccessWorkspace(workspaceId)
-@@ -2417,10 +2434,13 @@ service cloud.firestore {
-     match /workspaces/{workspaceId}/invoices/{id} {
-       allow read: if canAccessWorkspace(workspaceId);
-       allow create: if canAccessWorkspace(workspaceId)
-+        && !fiscalServerRequired(workspaceId)
-         && validInvoiceCreate(workspaceId, id);
-       allow update: if canAccessWorkspace(workspaceId)
-+        && (!fiscalServerRequired(workspaceId) || preservesFiscalReceipt())
-         && validInvoiceUpdate(workspaceId, id);
-       allow delete: if canAccessWorkspace(workspaceId)
-+        && !fiscalServerRequired(workspaceId)
-         && validInvoiceDelete(workspaceId, id);
-     }
- 
-@@ -2481,7 +2501,7 @@ service cloud.firestore {
-         && id != 'documentStorage'
-         && id != 'homeSnapshot'
-         && canAccessWorkspace(workspaceId);
--      allow create: if id != 'termoRecebimentoCounter'
-+      allow create: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
-         && id != 'documentStorage'
-         && id != 'homeSnapshot'
-         && canAccessWorkspace(workspaceId)
-@@ -2498,7 +2518,7 @@ service cloud.firestore {
-             )
-           )
-         );
--      allow update: if id != 'termoRecebimentoCounter'
-+      allow update: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
-         && id != 'documentStorage'
-         && id != 'homeSnapshot'
-         && canAccessWorkspace(workspaceId)
-@@ -2507,7 +2527,7 @@ service cloud.firestore {
-           !isSagNsLockId(id)
-           || validSagNsLockUpdate(workspaceId, id)
-         );
--      allow delete: if id != 'termoRecebimentoCounter'
-+      allow delete: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
-         && id != 'documentStorage'
-         && id != 'homeSnapshot'
-         && canAccessWorkspace(workspaceId)
-D5_FISCAL_PATCH
-# Verify the embedded patch reconstructs the exact reviewed PR result.
-(cd "$D/check-base"; git apply --check "$D/fiscal.patch"; git apply "$D/fiscal.patch")
-cmp -s "$D/check-base/firestore.rules" "$D/firestore.rules" || fail 'Delta fiscal não reproduz a versão aprovada.'
-# No fuzz, no three-way merge, no manual conflict resolution.
-(cd "$D/reconcile"; git apply --check "$D/fiscal.patch"; git apply "$D/fiscal.patch")
-cp "$D/reconcile/firestore.rules" "$D/firestore.rules"
-# Ensure removing the fiscal patch restores every byte of the live baseline.
-(cd "$D/reconcile"; git apply --reverse --check "$D/fiscal.patch"; git apply --reverse "$D/fiscal.patch")
-cmp -s "$D/reconcile/firestore.rules" "$D/reviewed.rules" || fail 'Delta contém alterações fora da missão.'
+# Reconcile the five approved changes using unique text anchors, not line offsets.
+# Read bytes; preserve every other byte of the reviewed production rules.
+python3 - "$D" <<'D5_RECONCILE'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+changes = json.loads("[[\"    match /workspaces/{workspaceId}/empenhos/{id} {\\n\",\"    // Fiscal activation is IAM-only. Before it exists, the legacy flow is unchanged.\\n    function fiscalServerRequired(workspaceId) {\\n      return workspaceId == 'hgesm-aprov' && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/settings/fiscalReceiptV2);\\n    }\\n    function preservesFiscalReceipt() {\\n      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([\\n        'id','recordKey','supplier','supplierCnpj','empenhoId','issueDate','items','totalValue','registeredAt',\\n        'fiscalSeries','fiscalSeriesVerified','fiscalUg','fiscalFingerprint','fiscalChannel','fiscalDriveService','fiscalOrigin'\\n      ]) && (!('fiscalFingerprint' in resource.data) ||\\n        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notaFiscalPdf','notaFiscalPdfVersions']));\\n    }\\n    match /workspaces/{workspaceId}/integrationRequests/{id} { allow read, write: if false; }\\n    match /workspaces/{workspaceId}/fiscalQueue/{id} { allow read, write: if false; }\\n    match /workspaces/{workspaceId}/fiscalNumberLocks/{id} { allow read, write: if false; }\\n    match /workspaces/{workspaceId}/fiscalPdfLocks/{id} { allow read, write: if false; }\\n    match /workspaces/{workspaceId}/fiscalPdfStaging/{id} { allow read, write: if false; }\\n\\n    match /workspaces/{workspaceId}/empenhos/{id} {\\n\"],[\"    match /workspaces/{workspaceId}/invoices/{id} {\\n      allow read: if canAccessWorkspace(workspaceId);\\n      allow create: if canAccessWorkspace(workspaceId)\\n        && validInvoiceCreate(workspaceId, id);\\n      allow update: if canAccessWorkspace(workspaceId)\\n        && validInvoiceUpdate(workspaceId, id);\\n      allow delete: if canAccessWorkspace(workspaceId)\\n        && validInvoiceDelete(workspaceId, id);\\n    }\\n\",\"    match /workspaces/{workspaceId}/invoices/{id} {\\n      allow read: if canAccessWorkspace(workspaceId);\\n      allow create: if canAccessWorkspace(workspaceId)\\n        && !fiscalServerRequired(workspaceId)\\n        && validInvoiceCreate(workspaceId, id);\\n      allow update: if canAccessWorkspace(workspaceId)\\n        && (!fiscalServerRequired(workspaceId) || preservesFiscalReceipt())\\n        && validInvoiceUpdate(workspaceId, id);\\n      allow delete: if canAccessWorkspace(workspaceId)\\n        && !fiscalServerRequired(workspaceId)\\n        && validInvoiceDelete(workspaceId, id);\\n    }\\n\"],[\"      allow create: if id != 'termoRecebimentoCounter'\\n\",\"      allow create: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'\\n\"],[\"      allow update: if id != 'termoRecebimentoCounter'\\n\",\"      allow update: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'\\n\"],[\"      allow delete: if id != 'termoRecebimentoCounter'\\n\",\"      allow delete: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'\\n\"]]")
+changes = [(a.encode(), b.encode()) for a, b in changes]
+def apply(source, edits):
+    for old, new in edits:
+        if source.count(old) != 1:
+            raise SystemExit("BLOQUEIO: trecho fiscal ausente ou duplicado: " + old.splitlines()[0].decode())
+        source = source.replace(old, new, 1)
+    return source
+base = (d / "rules-base.txt").read_bytes()
+approved = (d / "firestore.rules").read_bytes()
+if apply(base, changes) != approved:
+    raise SystemExit("BLOQUEIO: delta não reproduz exatamente o PR aprovado.")
+live = (d / "reviewed.rules").read_bytes()
+result = apply(live, changes)
+if apply(result, [(b, a) for a, b in reversed(changes)]) != live:
+    raise SystemExit("BLOQUEIO: reversão do delta não reproduz a base ativa.")
+(d / "firestore.rules").write_bytes(result)
+print("Cinco alterações fiscais verificadas; demais regras preservadas.")
+D5_RECONCILE
 if cmp -s "$D/firestore.rules" "$D/rules-old.txt"; then
  NEW_RULESET="$OLD_RULESET"
 elif [[ "$OLD_RULESET" == "$REVIEWED_RULESET" ]] && cmp -s "$D/reviewed.rules" "$D/rules-old.txt"; then
