@@ -6,6 +6,7 @@
     "preview:local": "node scripts/dev-preview-emulator.mjs",
     "dev": "next dev",
     "build": "next build",
+    "pretypecheck": "node --experimental-vm-modules --test scripts/financial-identity-v2.test.mjs scripts/invoice-identity.test.mjs scripts/ns-integrity.test.mjs scripts/empenho-concurrency.test.mjs scripts/supplier-cnpj-migration.test.mjs scripts/ns-integrity-contract.test.mjs",
     "typecheck": "tsc --noEmit",
     "test:controle-credito": "node --test scripts/controle-credito-*.test.mjs",
     "test:controle-credito:emulator": "npx --yes firebase-tools emulators:exec --config firebase.credit-test.json --project demo-credit-r1 --only auth,firestore \"node --test scripts/controle-credito-emulator.mjs\"",
