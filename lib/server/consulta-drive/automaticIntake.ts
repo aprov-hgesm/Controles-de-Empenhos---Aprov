@@ -22,12 +22,12 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
   if(authorizationVersion&&(authorization?.data.runEnabled!==true||authorization.data.version!==authorizationVersion)||Number(current?.data.leaseUntil)>start)return null;
   const data=current?.data||{};
   tx.put(path,{...data,lease,leaseUntil:start+300000});
-  return String(data.cursor||'');
+  return {entry:String(data.cursor||''),review:String(data.reviewCursor||'')};
  });
  if(cursor===null)return {state:'busy',processed:0};
- let nextCursor=cursor,processed=0,lastState='success';
+ let nextCursor=cursor.entry,nextReviewCursor=cursor.review,processed=0,lastState='success';
  try {
-  for(const packageId of cursorBatch(pending,cursor,10)){
+  for(const packageId of cursorBatch(pending,cursor.entry,10)){
    if(processed>=policy.maxPerRun||Date.now()>start+60000)break;
    nextCursor=packageId;
    try{
@@ -68,10 +68,11 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
   }
   // Reconcile a human-confirmed exception without creating a second invoice.
   if(Date.now()<start+70000){
-   const reviewed=cursorBatch(await transport.list('Pendentes'),'',5);
+   const reviewed=cursorBatch(await transport.list('Pendentes'),cursor.review,5);
    const request=new Request('http://localhost/d4-reviewed',{headers:{'x-emprovex-drive-token':driveToken}});
    for(const packageId of reviewed){
     if(Date.now()>start+80000)break;
+    nextReviewCursor=packageId;
     try{
      const raw=await transport.read(packageId) as Data;
      if(!raw||raw.operacao!=='cadastrar-nf-automaticamente')continue;
@@ -92,7 +93,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
  }finally{
   await db.transaction(async tx=>{
    const [current]=await tx.getMany([path]);
-   if(current?.data.lease===lease)tx.put(path,{...current.data,leaseUntil:0,cursor:nextCursor,lastState,lastAt:new Date().toISOString()});
+   if(current?.data.lease===lease)tx.put(path,{...current.data,leaseUntil:0,cursor:nextCursor,reviewCursor:nextReviewCursor,lastState,lastAt:new Date().toISOString()});
   });
  }
 }
