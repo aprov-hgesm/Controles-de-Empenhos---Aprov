@@ -14,7 +14,7 @@ const compiled = ts.transpileModule(parser, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const api = {};
-runInNewContext(compiled, {exports: api, require, Buffer});
+runInNewContext(compiled, {exports: api, require, Buffer, TextDecoder});
 const extract = api.extractPregaoNumberFromText;
 
 test('6ª Bda Inf Bld: identifica PE NR mesmo no meio da observação', () => {
@@ -60,4 +60,61 @@ test('observação: editável durante importação PDF e após o registro; persi
   assert.match(actions, /const handleUpdateEmpenhoDescription = async/);
   assert.match(actions, /await saveEmpenho\(user\.uid, \{ \.\.\.currentEmpenho, description \}\)/);
   assert.match(host, /handleUpdateEmpenhoDescription/);
+});
+
+// Exercise the entry used by POST /api/empenhos/parse-ne, without storing real NEs.
+function syntheticNe(rows, total = '50,00') {
+  const summary = [
+    'Nota de Empenho', '160000', '2026', 'NE', '900001',
+    'Célula Orçamentária', '1', '123456', '1000000000', '339030', '160000', 'EXEMPLOQR',
+    'Data de Emissão', '01/12/2026', 'Ordinário', '00000.000000/2026-00', 'BRL', total,
+    '00.000.000/0001-00', 'Fornecedor Fictício', 'Teste 2026NC123456', 'Artigo', '1 de 2',
+  ];
+  const page = ['Nota de Empenho', 'Lista de Itens', '339030 - MATERIAL DE CONSUMO',
+    'Subelemento', '07', '- ALIMENTACAO', ...rows.flat(), '2 de 2'];
+  const object = (id, fields) => {
+    const stream = fields.map(field => '(' + field + ') Tj').join('\n');
+    return id + ' 0 obj\n<< >>\nstream\nBT\n' + stream + '\nET\nendstream\nendobj\n';
+  };
+  return Buffer.from('%PDF-1.4\n' + object(1, summary) + object(2, page) + '%%EOF', 'latin1');
+}
+
+const itemRow = (name, {
+  sequence = '001', operation = 'Inclusão', subtotal = '25,00', rowTotal = subtotal,
+} = {}) => [
+  sequence, subtotal, name, 'Descrição complementar',
+  'Data', 'Operação', 'Quantidade', 'Valor Unitário', 'Valor Total',
+  '01/12/2026', operation, '2,00000', '12,5000', rowTotal, 'Seq.', 'Descrição', 'Valor do Item',
+];
+
+test('PDF SIAFI: lê itens sem prefixo e preserva códigos, sequência e descrição', () => {
+  const parsed = api.parseEmpenhoPdfBytes(syntheticNe([
+    itemRow('51 - Alimento A'), itemRow('00042 - Alimento B', {sequence: '002'}),
+  ]));
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.items[0].itemCompraNumber, '00051');
+  assert.equal(parsed.items[0].name, 'Alimento A Descrição complementar');
+  assert.equal(parsed.items[1].itemCompraNumber, '00042');
+  assert.equal(parsed.items[1].sequence, '002');
+  assert.equal(parsed.items[1].quantity, 2);
+  assert.equal(parsed.items[1].unitPrice, 12.5);
+  assert.equal(parsed.items[1].declaredTotal, 25);
+  assert.equal(parsed.valorTotal, 50);
+  assert.equal(parsed.warnings.some(w => /diverge/i.test(w)), false);
+});
+
+test('PDF SIAFI: preserva a leitura de Item compra no formato anterior', () => {
+  const parsed = api.parseEmpenhoPdfBytes(syntheticNe([itemRow('Item compra: 007 - Material de teste')], '25,00'));
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].id, '00007');
+  assert.equal(parsed.items[0].declaredTotal, 25);
+});
+
+test('PDF SIAFI: não aceita operação de ajuste ou totais divergentes como item sem prefixo', () => {
+  assert.throws(() => api.parseEmpenhoPdfBytes(syntheticNe([
+    itemRow('51 - Alimento A', {operation: 'Anulação'}),
+  ], '25,00')), /movimentação/);
+  assert.throws(() => api.parseEmpenhoPdfBytes(syntheticNe([
+    itemRow('51 - Alimento A', {rowTotal: '26,00'}),
+  ], '25,00')), /diverge/);
 });
