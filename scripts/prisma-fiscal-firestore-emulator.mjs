@@ -57,6 +57,25 @@ await check('duas notas diferentes disputam o mesmo saldo',async()=>{
  const failed=outcomes[0].status==='rejected'?one:two;
  await assert.rejects(run({...failed.manual,empenhoRevision:2}),e=>e.status===409);
 });
+await check('ABORTED abre nova transação, confere novamente e aplica apenas uma baixa',async()=>{
+ const s=await scenario(scope,'118','RETRY',{queue:false});
+ const originalFetch=globalThis.fetch;
+ let commits=0,starts=0,verified=0;
+ globalThis.fetch=async (url,init)=>{
+  if(url===db.root+':beginTransaction')starts++;
+  if(url===db.root+':commit'&&++commits===1){
+   return new Response(JSON.stringify({error:{status:'ABORTED'}}),{status:409});
+  }
+  return originalFetch(url,init);
+ };
+ try{
+  const result=await confirmFiscalReceipt(db,s.manual,async pdf=>{verified++;await verify(pdf);});
+  assert.equal(result.state,'confirmada');
+  assert.equal(starts,2);assert.equal(commits,2);assert.equal(verified,1);
+  assert.equal((await state(s)).emp.items[0].received,2);
+  assert.equal((await state(s)).invoice.recordKey,s.key);
+ }finally{globalThis.fetch=originalFetch;}
+});
 await check('rollback real antes do commit com todas as escritas preparadas',async()=>{
  const s=await scenario(scope,'104','ROLLBACK');
  const before=await state(s);

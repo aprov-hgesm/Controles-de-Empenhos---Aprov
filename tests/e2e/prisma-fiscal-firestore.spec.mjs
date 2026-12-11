@@ -41,10 +41,14 @@ test('canais HTTP oficiais: concorrência, Rules antigas bloqueadas e download d
  expect((await request.post(pdfPath,{data:{recordKey:key('704')}})).status()).toBe(401);
  expect((await request.post(manualPath,{headers:s.other,data:payload})).status()).toBe(403);
 });
-for(const [viewport,number,label] of [[{width:1440,height:1000},'702','WEBIMPORT'],[{width:390,height:844},'703','WEBMOBILE']]){
- test('W05 Firestore e PDF retido '+viewport.width,async({page,request},testInfo)=>{
+for(const [viewport,number,origin] of [[{width:1440,height:1000},'702','Chat'],[{width:390,height:844},'703','Gmail']]){
+ test('W05/Danuzio 5: cadastro, origem '+origin+' e PDF original em '+viewport.width,async({page,request},testInfo)=>{
   test.setTimeout(120000);
-  const s=await setup();
+  const s=await setup(), qid=queueId(number);
+  const prepared=decode(await read(s.scope,'fiscalQueue',qid));
+  await seed(s.scope,'fiscalQueue',qid,{...prepared,inputProvider:'drive-private-package',origin:origin.toLowerCase()+'-pdf'});
+  const original=decode(await read(s.scope,'fiscalTestPdf',prepared.pdf.storage.objectKey));
+  const originalBytes=Buffer.from(original.base64,'base64');
   await page.setViewportSize(viewport);
   await registerEmulatedBillingPortal(page.context()); // legal endpoint real, with the existing local emulator guard
   await page.goto('/central-empenhos');
@@ -65,14 +69,21 @@ for(const [viewport,number,label] of [[{width:1440,height:1000},'702','WEBIMPORT
   await detail.getByRole('button',{name:'Confirmar cadastro'}).click();
   await expect(page.getByText('Nota Fiscal registrada com PDF.',{exact:true})).toBeVisible({timeout:30000});
   const doc=decode(await read(s.scope,'invoices',key(number)));expect(doc.notaFiscalPdf.storage.sha256).toMatch(/^[a-f0-9]{64}$/);
-  await remove(s.scope,'fiscalQueue',queueId(number));
+  expect(doc.fiscalOrigin).toBe(origin.toLowerCase());
+  await remove(s.scope,'fiscalQueue',qid);
   const dl=await request.post(pdfPath,{headers:s.headers,data:{recordKey:key(number)}});expect(dl.status()).toBe(200);
-  const bytes=await dl.body();expect(bytes.subarray(0,5).toString()).toBe('%PDF-');
+  const bytes=await dl.body();expect(bytes).toEqual(originalBytes);
   await openRegistered(page,number);
-  await expect(page.getByTestId('invoice-record-'+key(number))).toBeVisible();
+  const card=page.getByTestId('invoice-record-'+key(number));
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId('nf-origem-integracao')).toContainText('Origem: '+origin+' · Cadastrada em');
+  await expect(card.getByRole('paragraph').filter({hasText:/^R\$\s*10,00$/})).toBeVisible();
+  await expect(card.getByTitle('Editar Nota Fiscal')).toBeVisible();
+  await expect(card.getByRole('button',{name:'Confirmar cadastro',exact:true})).toHaveCount(0);
   const download=page.waitForEvent('download');
   await page.getByTestId('invoice-record-'+key(number)).getByRole('button',{name:'Baixar PDF',exact:true}).click();
   const file=await download;expect(file.suggestedFilename()).toMatch(/\.pdf$/);
+  expect(await readFile(await file.path())).toEqual(originalBytes);
   await page.screenshot({path:testInfo.outputPath('fiscal-'+viewport.width+'-registered.png'),fullPage:true});
  });
 }

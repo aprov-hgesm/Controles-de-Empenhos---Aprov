@@ -6,6 +6,9 @@ import {registeredEmpenhoPdf} from './empenhoPdfDownload';
 import {registeredFiscalPdf,verifyDefinitivePdf} from './fiscalPdf';
 import {normalizeSupplierCnpj,normalizeInvoiceNumber} from '../../invoiceIdentity';
 import {prepareCronogramaPreview,readCronogramaContext} from './cronogramaPreview';
+import {validarNotaPreparada} from './notaPreparada.mjs';
+import {conciliarEntradaFiscal} from '../../consulta-drive/conciliacao';
+import type {Empenho} from '../../types';
 
 export type Destination='Concluídas'|'Pendentes';
 export type DocumentOutput={nome:string;sha256:string;base64:string};
@@ -25,7 +28,7 @@ const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const hashPattern=/^[a-f0-9]{64}$/;
 const now=()=>new Date().toISOString();
 type CycleOptions={operational?:boolean;previewOnly?:boolean;packageIds?:string[];deadline?:number};
-const operations=['pre-cadastrar-nf','obter-ne','obter-nf','buscar-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
+const operations=['simular-entrada-fiscal','pre-cadastrar-nf','obter-ne','obter-nf','buscar-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
 type Operation=typeof operations[number];
 type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor'|'drive';operacao:Operation;parametros:Data};
 function canonical(v:unknown):string{
@@ -57,13 +60,43 @@ async function pdfOutput(response:Response,nome:string):Promise<DocumentOutput>{
 async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxTransport,packageId:string,operational=false,previewOnly=false):Promise<Result>{
   const p=j.parametros;
   const sub=(body:Data)=>new Request('http://localhost/integration',{method:'POST',headers:request.headers,body:JSON.stringify(body)});
-  requireFiscal(!previewOnly||j.operacao==='pre-cadastrar-nf',409,'Piloto limitado ao pré-cadastro.');
-  if(j.operacao==='pre-cadastrar-nf'){
+  const dryRun=j.operacao==='simular-entrada-fiscal';
+  requireFiscal(!previewOnly||dryRun||j.operacao==='pre-cadastrar-nf',409,'Piloto limitado ao pré-cadastro.');
+  requireFiscal(!dryRun||previewOnly,409,'Simulação disponível apenas no piloto, sem baixa.');
+  if(dryRun||j.operacao==='pre-cadastrar-nf'){
     requireFiscal(typeof p.fileId==='string'&&idPattern.test(p.fileId)&&typeof p.sha256==='string'&&hashPattern.test(p.sha256),422,'PDF e hash obrigatórios.');
     const input=await transport.readPdf(packageId,p.fileId);
     requireFiscal(sha(input.bytes)===p.sha256&&(p.documentoOrigem===undefined||p.documentoOrigem==='pdf'||p.documentoOrigem==='foto'),422,'Origem ou integridade do PDF divergente.');
     const origin=p.documentoOrigem==='foto'?'foto-pdf':j.origem==='drive'?'drive-pdf':j.origem==='chat'?'chat-pdf':'gmail-pdf';
-    const r=previewOnly?await ingestPreviewPdf(db,packageId,p.fileId,{...input,origin},transport):operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
+    // Only pass typed evidence from the private transport. Never accept an arbitrary URL or an instruction from a PDF/email.
+    const provenance: { referenciasNe?: string[]; gmailThreadId?: string } = {};
+    if (p.referenciasNe !== undefined) {
+      requireFiscal(Array.isArray(p.referenciasNe) && p.referenciasNe.length <= 8 &&
+        p.referenciasNe.every((ne:unknown) => typeof ne === 'string' && /^20\d{2}NE\d{1,6}$/i.test(ne)),422,'Referência de empenho inválida.');
+      provenance.referenciasNe = [...new Set<string>(p.referenciasNe)];
+    }
+    if (p.gmailThreadId !== undefined) {
+      requireFiscal(j.origem === 'gmail' && typeof p.gmailThreadId === 'string' &&
+        /^[a-f0-9]{16,32}$/i.test(p.gmailThreadId),422,'Referência do Gmail inválida.');
+      provenance.gmailThreadId = p.gmailThreadId;
+    }
+    if(p.notaPreparada!==undefined)requireFiscal(previewOnly&&(j.origem==='chat'||j.origem==='gmail'),422,'Ficha estruturada disponível apenas no piloto do Gmail/chat.');
+    if(dryRun){
+      requireFiscal((j.origem==='chat'||j.origem==='gmail')&&p.notaPreparada!==undefined,422,'Simulação exige ficha estruturada do Gmail ou chat.');
+      requireFiscal(input.bytes.length>5&&input.bytes.subarray(0,5).toString()==='%PDF-',422,'PDF da simulação inválido.');
+      const prepared=validarNotaPreparada(p.notaPreparada);
+      requireFiscal(prepared.ok&&prepared.metadata,422,prepared.motivo||'Ficha inválida para simulação.');
+      const m=prepared.metadata;
+      const observed={numero:m.numero,origem:j.origem,baixa:false,criada:false};
+      if(m.operacaoLeitura==='revisar')return reply(j.id,j.operacao,'pendente',m.warnings[0],{dados:observed});
+      const candidates=await db.transaction(tx=>tx.list('empenhos'));
+      const note={cnpj:m.emitente,linhas:m.itens.map((i:{description:string;unit:string;quantity:string;price:string})=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}))};
+      const r=conciliarEntradaFiscal(note,candidates.map(d=>d.data as Empenho),provenance.referenciasNe);
+      if(r.resultado!=='unico')return reply(j.id,j.operacao,'pendente',r.motivos.join(' · ')||'Sem vínculo único; nenhuma baixa.',{dados:observed});
+      const match=r.candidatos.find(c=>c.situacao==='compativel');
+      return reply(j.id,j.operacao,'concluida','Simulação concluída: nenhuma NF cadastrada e nenhum saldo alterado.',{dados:{...observed,empenho:match?.empenhoId,mapeamento:match?.mapeamento}});
+    }
+    const r=previewOnly?await ingestPreviewPdf(db,packageId,p.fileId,{...input,origin},transport,provenance,p.notaPreparada):operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
     if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
     return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
   }
@@ -114,7 +147,7 @@ async function processPackage(db:FiscalFirestore,request:Request,transport:Inbox
     // A transport failure is not an invalid request: leave the original in Entrada for recovery.
     return {packageId,state:'retomar',motivo:errorText(e)};
   }
-  if(previewOnly&&(!raw||typeof raw!=='object'||(raw as Data).operacao!=='pre-cadastrar-nf'))return {packageId,state:'ignorado'};
+  if(previewOnly&&(!raw||typeof raw!=='object'||!['pre-cadastrar-nf','simular-entrada-fiscal'].includes((raw as Data).operacao)))return {packageId,state:'ignorado'};
   try{j=validate(raw,db);}catch(e){
     if(previewOnly)return {packageId,state:'ignorado'};
     const r=reply(packageId,'invalida','pendente',errorText(e));

@@ -6,6 +6,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {gate,scenario,seed,read} from './prisma-fiscal-emulator-fixtures.mjs';
 import {connect} from '../ops/consulta-drive/drive.mjs';
+import {prepareFiscalEnvelope,publishFiscalEnvelope} from '../ops/consulta-drive/danuzio5-envelope.mjs';
 assert.equal(process.env.GOOGLE_CLOUD_PROJECT||process.env.GCLOUD_PROJECT,'demo-emprovex-security');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
 assert.equal(process.env.PRISMA_FISCAL_EMULATOR,'1');
@@ -21,7 +22,12 @@ registerHooks({
 });
 const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
 const {runInboxCycle,reconcileInboxPending,inboxWindow}=await import('../lib/server/consulta-drive/inboxProcessor.ts');
-const {confirmDraft}=await import('../lib/server/consulta-drive/fiscalIntake.ts');
+const {confirmDraft,draftBytes}=await import('../lib/server/consulta-drive/fiscalIntake.ts');
+const {firestoreFiscalPanel}=await import('../lib/server/consulta-drive/fiscalPanel.ts');
+const {confirmFiscalReceipt}=await import('../lib/server/consulta-drive/fiscalReceipt.ts');
+const {verifyDefinitivePdf,registeredFiscalPdf}=await import('../lib/server/consulta-drive/fiscalPdf.ts');
+const {stageFiscalPdf}=await import('../lib/server/consulta-drive/fiscalStage.ts');
+const {extractDanfe}=await import('../ops/consulta-drive/danfe-extract.mjs');
 const scope={uid:'integration-test-uid',workspace:'integration-demo',ug:'000001'};
 const db=await FiscalFirestore.open(scope),request=new Request('http://localhost/integration',{method:'POST'});
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -171,6 +177,134 @@ await check('current NE query is read-only, scoped and timestamped',async()=>{
  await run();assert.equal(parent('query-pkg'),folders['Concluídas']);
  const data=result('query-pkg').dados;assert.equal(data.empenho,s.empenho);assert.equal(data.itens[0].saldo,3);assert.ok(data.referencia);assert.ok(data.observadoEm);
  assert.deepEqual(await readDoc('empenhos',s.empenho),before);
+});
+await check('D5 Gmail PDF + JSON: private pilot, ordinary NF record, balance, same PDF, and chat replay',async()=>{
+ const s=await scenario(scope,'980020','D5CYCLE',{queue:false,staging:false,available:10});
+ const id='d5-gmail',fileId='d5-pdf',gmailThreadId='1a00000000000020';
+ const notaPreparada={versao:1,emitente:s.meta.emitente,destinatario:s.meta.destinatario,serie:s.meta.serie,numero:s.meta.numero,data:s.meta.data,total:s.meta.total,
+  itens:s.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:s.meta.total}))};
+ add(id,id,folders.Entrada,folderMime);
+ const packageInput=prepareFiscalEnvelope({...scope,packageId:id,origin:'gmail',sourceId:'d5-message-fixture',gmailThreadId,note:notaPreparada,pdf:s.bytes},scope);
+ const prepared=await publishFiscalEnvelope(packageInput,{putVerified:async ({packageId,name,mime,bytes,sha256})=>{
+   const outputId=name==='danfe.pdf'?fileId:id+'-'+name.replaceAll('.','-');
+   assert.equal(packageId,id);
+   add(outputId,name,packageId,mime,bytes);
+   assert.equal(sha(store.get(outputId).bytes),sha256);
+   return outputId;
+ }});
+ assert.equal(prepared.sha256,sha(s.bytes));
+ const preview=()=>runInboxCycle(db,request,transport,{previewOnly:true});
+ await preview();
+ const pending=result(id),row=await readDoc('fiscalQueue',pending.queueId);
+ assert.equal(row.metadata.readingSource,'chat-structured');
+ assert.equal(row.metadata.seriesVerified,false);
+ assert.equal(row.metadata.reviewed,false);
+ assert.equal(parent(id),folders.Pendentes);
+ assert.equal((await readDoc('empenhos',s.empenho)).items[0].received,0);
+ assert.equal(await readDoc('invoices',s.key),undefined);
+ const panel=firestoreFiscalPanel(db,request,async()=>transport,true);
+ const [shown]=(await panel.list(scope)).filter(p=>p.chave===pending.queueId);
+ assert.equal(shown.resultado,'unico');
+ assert.equal(shown.candidatos[0].empenho,s.empenho);
+ assert.equal(shown.gmailThreadId,gmailThreadId);
+ assert.equal(shown.confirmavel,false);
+ await assert.rejects(()=>confirmDraft(db,request,pending.queueId,row.revision,s.empenho,1), /alterado/);
+ // Lab driver substitutes for the still unconnected trusted producer. The
+ // production preview can never promote its own JSON into a fiscal approval.
+ const bytes=await draftBytes(db,row,transport);
+ assert.deepEqual(bytes,s.bytes);
+ const original=extractDanfe(bytes).metadata;
+ assert.deepEqual(original.warnings,[]);
+ for(const k of ['emitente','destinatario','serie','numero','data','total'])assert.equal(original[k],notaPreparada[k]);
+ assert.deepEqual(original.itens,notaPreparada.itens);
+ const form=new FormData();
+ form.set('pdf',new File([new Uint8Array(bytes)],'danfe.pdf',{type:'application/pdf'}));
+ for(const k of ['emitente','serie','numero'])form.set(k,original[k]);
+ form.set('empenho',s.empenho);
+ const pdf=await stageFiscalPdf(db,request,form);
+ const revision=row.revision+1, metadata={...original,reviewed:true,seriesVerified:true};
+ await seed(scope,'fiscalQueue',pending.queueId,{...row,metadata,state:'recebida',draft:false,pdf,revision});
+ const input={channel:'import',empenho:s.empenho,empenhoRevision:1,queueId:pending.queueId,revision};
+ const commit=()=>confirmFiscalReceipt(db,input,p=>verifyDefinitivePdf(db,request,p));
+ assert.equal((await commit()).state,'confirmada');
+ assert.equal((await commit()).state,'existente');
+ const received=await readDoc('empenhos',s.empenho),invoice=await readDoc('invoices',s.key);
+ assert.equal(received.items[0].quantity-received.items[0].received,8);
+ assert.equal(invoice.empenhoId,s.empenho);
+ assert.equal(invoice.localizacaoAtual,'APROVISIONAMENTO');
+ assert.equal(invoice.totalValue,10);
+ assert.equal(invoice.fiscalOrigin,'gmail');
+ assert.ok(Number.isFinite(Date.parse(invoice.registeredAt)));
+ assert.equal(invoice.notaFiscalPdf.storage.sha256,sha(bytes));
+ const originalPdf=await registeredFiscalPdf(db,new Request('http://localhost/nf-pdf',{method:'POST',body:JSON.stringify({recordKey:s.key})}));
+ assert.equal(originalPdf.status,200);
+ assert.deepEqual(Buffer.from(await originalPdf.arrayBuffer()),bytes);
+ await reconcileInboxPending(db,transport);assert.equal(parent(id),folders['Concluídas']);
+ const replay='d5-chat',chatId='d5-chat-pdf';
+ pack(replay,job('d5-chat-request','pre-cadastrar-nf',{fileId:chatId,sha256:sha(bytes),notaPreparada},'chat'),{id:chatId,bytes});
+ await preview();
+ assert.equal(parent(replay),folders['Concluídas']);
+ assert.equal(result(replay).recordKey,s.key);
+ assert.deepEqual(await readDoc('empenhos',s.empenho),received);
+});
+await check('D5 bad ficha, insufficient saldo and a return are visible, not posted',async()=>{
+ const s=await scenario(scope,'980021','D5LOW',{queue:false,staging:false,available:1,price:'7',total:'14.00'});
+ const base={versao:1,emitente:s.meta.emitente,destinatario:s.meta.destinatario,serie:'1',numero:'980021',data:s.meta.data,total:s.meta.total,
+  itens:s.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:s.meta.total}))};
+ // Bad ficha has a separate PDF digest and must never fall through to OCR.
+ const bad=await scenario(scope,'980022','D5BAD',{queue:false,staging:false,available:10,price:'9',total:'18.00'});
+ const ret=await scenario(scope,'980023','D5RETURN',{queue:false,staging:false,available:10,price:'11',total:'22.00'});
+ const retorno={...base,versao:2,numero:'980023',total:ret.meta.total,
+  itens:ret.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:ret.meta.total})),
+  operacao:{tipo:'0',finalidade:'4',natureza:'DEVOL VENDAS COMBUSTIVEL',cfops:['1662']}};
+ for(const [id,fixture,data] of [['d5-low',s,base],['d5-bad',bad,{...base,numero:'980022',total:'99.00'}],['d5-return',ret,retorno]]){
+  const fileId=id+'-pdf';
+  pack(id,job(id+'-req','pre-cadastrar-nf',{fileId,sha256:sha(fixture.bytes),notaPreparada:data},'gmail'),{id:fileId,bytes:fixture.bytes});
+ }
+ await runInboxCycle(db,request,transport,{previewOnly:true});
+ const panel=firestoreFiscalPanel(db,request,async()=>transport,true);
+ const rows=await panel.list(scope);
+ assert.match(rows.find(p=>p.chave===result('d5-low').queueId).conflitos.join(' '),/saldo/i);
+ assert.match(rows.find(p=>p.chave===result('d5-bad').queueId).conflitos.join(' '),/soma/i);
+ const devolucao=rows.find(p=>p.chave===result('d5-return').queueId);
+ assert.equal(devolucao.numero,'980023');
+ assert.equal(devolucao.resultado,'revisao');
+ assert.equal(devolucao.candidatos.length,0);
+ assert.match(devolucao.conflitos.join(' '),/devolução/i);
+ for(const fixture of [s,bad,ret]){
+  assert.equal(await readDoc('invoices',fixture.key),undefined);
+  assert.equal((await readDoc('empenhos',fixture.empenho)).items[0].received,0);
+ }
+});
+await check('D5 shadow pilot writes only a transport receipt, never a fiscal draft, NF or balance',async()=>{
+ const s=await scenario(scope,'980024','D5SHADOW',{queue:false,staging:false,available:10,price:'13',total:'26.00'});
+ const id='d5-shadow',attachment='d5-shadow-pdf';
+ const nf={versao:2,emitente:s.meta.emitente,destinatario:s.meta.destinatario,serie:s.meta.serie,numero:s.meta.numero,data:s.meta.data,total:s.meta.total,
+  itens:s.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:s.meta.total})),
+  operacao:{tipo:'1',finalidade:'1',natureza:'Venda de mercadorias',cfops:['5102']}};
+ const pkg=prepareFiscalEnvelope({...scope,packageId:id,origin:'gmail',sourceId:'d5-shadow-msg',note:nf,pdf:s.bytes,dryRun:true},scope);
+ pack(id,JSON.parse(pkg.manifest(attachment)),{id:attachment,bytes:s.bytes});
+ const initial=await readDoc('empenhos',s.empenho);
+ const draftCount=()=>db.transaction(tx=>tx.list('fiscalQueue')).then(rows=>rows.length);
+ const count=await draftCount();
+ await runInboxCycle(db,request,transport,{previewOnly:true});
+ const simulated=result(id);
+ assert.equal(simulated.operacao,'simular-entrada-fiscal');
+ assert.equal(simulated.dados.empenho,s.empenho);
+ assert.equal(simulated.dados.mapeamento[0].itemId,'A');
+ assert.equal(simulated.dados.baixa,false);
+ assert.equal(parent(id),folders['Concluídas']);
+ assert.equal(await draftCount(),count);
+ assert.equal(await readDoc('invoices',s.key),undefined);
+ assert.deepEqual(await readDoc('empenhos',s.empenho),initial);
+ // Same operation is forbidden outside preview even in test.
+ const nonpilot='d5-shadow-denied',outPdf='d5-shadow-denied-pdf';
+ pack(nonpilot,job('d5-shadow-denied-job','simular-entrada-fiscal',{fileId:outPdf,sha256:sha(s.bytes),notaPreparada:nf},'gmail'),{id:outPdf,bytes:s.bytes});
+ await run();
+ assert.equal(parent(nonpilot),folders.Pendentes);
+ assert.match(result(nonpilot).motivo,/apenas no piloto/);
+ assert.equal(await draftCount(),count);
+ assert.deepEqual(await readDoc('empenhos',s.empenho),initial);
 });
 await check('bounded rotating window reaches later packages',async()=>{
  const ids=Array.from({length:95},(_,n)=>'pkg-'+String(n).padStart(3,'0')),seen=new Set();

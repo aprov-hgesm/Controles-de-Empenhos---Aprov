@@ -3,6 +3,7 @@ export type Candidate = { empenho: string; item: string; unidade: string; saldo:
 export type FiscalDraft={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;itens:{description:string;unit:string;quantity:string;price:string}[]};
 export type Pending = {
   correcao?:FiscalDraft;
+  gmailThreadId?: string; neInformada?: string;
   emitente?: string; emissao?: string; total?: string;
   serie?: string; accessKey?: string; xml?: boolean; confirmavel?: boolean;
   // chave é o identificador opaco da pendência; 44 dígitos mantêm a compatibilidade XML legada.

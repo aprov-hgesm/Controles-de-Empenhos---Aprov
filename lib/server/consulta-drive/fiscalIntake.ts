@@ -1,5 +1,6 @@
 // Isolated preview of the private-folder -> fiscal queue handoff. No financial write on ingest.
 import {createHash} from 'node:crypto';
+import {validarNotaPreparada} from './notaPreparada.mjs';
 import {extractDanfe} from '../../../ops/consulta-drive/danfe-extract.mjs';
 import {MAX_WORKSPACE_PDF_UPLOAD_BYTES,assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 import {fiscalIdentity,fiscalKey,classifyFiscalCollision} from '../../danfeIdentity';
@@ -47,19 +48,25 @@ export async function ingestOperationalPdf(db:FiscalFirestore,packageId:string,f
   enabled(originals);requireFiscal(operationalInboxEnabled()&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Referência privada inválida.');
   return ingestPdf(db,fileId,input,packageId);
 }
-export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader){
-  requireFiscal(previewInboxEnabled()&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
-  return ingestPdf(db,fileId,input,packageId,true);
+type InboxProvenance = { referenciasNe?: string[]; gmailThreadId?: string };
+export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader,provenance?:InboxProvenance,notaPreparada?:unknown){
+  requireFiscal((previewInboxEnabled()||fiscalEmulator())&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
+  return ingestPdf(db,fileId,input,packageId,true,provenance,notaPreparada);
 }
-async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false){
+async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false,provenance?:InboxProvenance,notaPreparada?:unknown){
   const {bytes,origin,name}=input;
   requireFiscal(Buffer.isBuffer(bytes)&&bytes.length<=(packageId?MAX_WORKSPACE_PDF_UPLOAD_BYTES:500000)&&validOrigin(origin)&&typeof name==='string'&&name.length<=180,422,'PDF de entrada inválido.');
   const file=new File([new Uint8Array(bytes)],name,{type:'application/pdf'});
   await assertWorkspacePdfIsSafeForStorage(file);
   const sha=hashOf(bytes),id=idOf(sha),path=db.path('fiscalQueue',id),rawPath=packageId?null:db.path('fiscalTestPdf','input-'+sha);
   const gatePath=db.path('settings','fiscalReceiptV2');
-  const parsed=extractDanfe(bytes);
-  const metadata={...parsed.metadata,reviewed:false,seriesVerified:false} as Data;
+  const prepared=preview&&notaPreparada!==undefined?validarNotaPreparada(notaPreparada):null;
+  // A private package can carry an upstream reading in pilot mode. An invalid
+  // reading goes to the queue as an exception, not to a silent second OCR.
+  const metadata:Data=prepared
+    ? {...(prepared.ok?prepared.metadata:{itens:[],warnings:[prepared.motivo]}),reviewed:false,seriesVerified:false}
+    : {...extractDanfe(bytes).metadata,reviewed:false,seriesVerified:false};
+  if(prepared)metadata.readingSource='chat-structured';
   return db.transaction(async tx=>{
     const [g,old,raw]=await tx.getMany([gatePath,path,...(rawPath?[rawPath]:[])]);
     const gate=preview?null:gateData(g?.data,db.scope.ug);
@@ -77,15 +84,15 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
     if(preview)metadata.warnings=[...(metadata.warnings||[]),'Pré-cadastro piloto: confirmação fiscal bloqueada.'];
     if(rawPath){if(!raw)tx.put(rawPath,{base64:bytes.toString('base64'),sha,ug:db.scope.ug,workspace:db.scope.workspace});
     else requireFiscal(raw.data.sha===sha&&raw.data.ug===db.scope.ug&&raw.data.base64===bytes.toString('base64'),409,'Original divergente.');}
-    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true}:{}),createdAt:new Date().toISOString()});
+    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true,...(provenance?{provenance}: {})}:{}),createdAt:new Date().toISOString()});
     return {id,state,duplicate:false,recordKey:null};
   });
 }
 export async function draftBytes(db:FiscalFirestore,row:Data,originals?:OriginalReader){
-  if(!(previewInboxEnabled()&&row.previewOnly===true&&originals))enabled(originals);
+  if(!((previewInboxEnabled()||fiscalEmulator())&&row.previewOnly===true&&originals))enabled(originals);
   requireFiscal(row.ug===db.scope.ug&&/^[a-f0-9]{64}$/.test(row.inputSha),403,'Original fora da UG.');
   if(row.inputProvider==='drive-private-package'){
-    requireFiscal(originals&&(operationalInboxEnabled()||previewInboxEnabled()&&row.previewOnly===true)&&typeof row.inputPackageId==='string'&&typeof row.inputFileId==='string',403,'Original privado indisponível.');
+    requireFiscal(originals&&(operationalInboxEnabled()||(previewInboxEnabled()||fiscalEmulator())&&row.previewOnly===true)&&typeof row.inputPackageId==='string'&&typeof row.inputFileId==='string',403,'Original privado indisponível.');
     const {bytes}=await originals.readPdf(row.inputPackageId,row.inputFileId);
     requireFiscal(bytes.length===row.inputSize&&bytes.length<=MAX_WORKSPACE_PDF_UPLOAD_BYTES&&hashOf(bytes)===row.inputSha,409,'Original alterado.');return bytes;
   }

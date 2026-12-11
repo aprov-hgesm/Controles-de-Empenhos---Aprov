@@ -194,6 +194,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       items: enteredItems,
       totalValue: invoiceTotal,
       registeredAt: editingInvoice?.registeredAt || new Date().toISOString(),
+      ...(editingInvoice?.fiscalOrigin ? { fiscalOrigin: editingInvoice.fiscalOrigin } : {}),
       localizacaoAtual: editingInvoice?.localizacaoAtual || (editingInvoice?.tesourariaDate ? 'TESOURARIA' : editingInvoice?.comissaoDate ? 'COMISSAO' : 'APROVISIONAMENTO'),
       ...(editingInvoice?.termoEmissaoDate ? { termoEmissaoDate: editingInvoice.termoEmissaoDate } : {}),
       ...(editingInvoice?.comissaoDate ? { comissaoDate: editingInvoice.comissaoDate } : {}),

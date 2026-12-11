@@ -730,6 +730,11 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                                 />
                               </div>
                               <h4 className="text-base font-bold text-[#0b1c30] mt-1">{inv.supplier}</h4>
+                              {inv.fiscalOrigin && inv.registeredAt && (
+                                <p className="mt-1 text-xs text-slate-500" data-testid="nf-origem-integracao">
+                                  Origem: {inv.fiscalOrigin === 'gmail' ? 'Gmail' : 'Chat'} · Cadastrada em {formatDateTime(inv.registeredAt)}
+                                </p>
+                              )}
                             </div>
                             <div className="flex items-center justify-between w-full sm:w-auto gap-4">
                               <div className="text-left sm:text-right">

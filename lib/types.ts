@@ -137,6 +137,7 @@ export interface Invoice {
   fiscalUg?: string;
   fiscalFingerprint?: string;
   fiscalChannel?: 'manual' | 'import';
+  fiscalOrigin?: 'gmail' | 'chat';
   registeredAt?: string; // Data de cadastramento da nota fiscal
   termoEmissaoDate?: string; // Data de emissão do termo de recebimento
   comissaoDate?: string; // Data de envio para a comissão de recebimento

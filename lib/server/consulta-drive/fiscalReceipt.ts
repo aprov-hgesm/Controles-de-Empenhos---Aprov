@@ -125,7 +125,10 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     const items=current.items.map(i=>({...i,received:num(exact(i.received)+(quantities.get(i.id)||BigInt(0)))}));
     const now=new Date().toISOString();
     const next=buildNextEmpenho({...current,items,status:items.every(i=>exact(i.received)>=exact(i.quantity))?'Encerrado':'Ativo',lastNFDaysAgo:0},current,db.scope.uid,now);
-    const invoice:Invoice={id:meta.numero,recordKey:key,empenhoId:current.id,supplier:current.supplier,supplierCnpj:meta.emitente,issueDate:meta.data,items:invoiceItems,totalValue:num(total),registeredAt:now,localizacaoAtual:'APROVISIONAMENTO',notaFiscalPdf:pdf,notaFiscalPdfVersions:[pdf],fiscalSeries:meta.serie,fiscalSeriesVerified:true,fiscalUg:db.scope.ug,fiscalFingerprint:hash,fiscalChannel:input.channel};
+    const fiscalOrigin=queued?.data.inputProvider==='drive-private-package'
+      ? queued.data.origin==='gmail-pdf'?'gmail':queued.data.origin==='chat-pdf'?'chat':undefined
+      : undefined;
+    const invoice:Invoice={id:meta.numero,recordKey:key,empenhoId:current.id,supplier:current.supplier,supplierCnpj:meta.emitente,issueDate:meta.data,items:invoiceItems,totalValue:num(total),registeredAt:now,localizacaoAtual:'APROVISIONAMENTO',notaFiscalPdf:pdf,notaFiscalPdfVersions:[pdf],fiscalSeries:meta.serie,fiscalSeriesVerified:true,fiscalUg:db.scope.ug,fiscalFingerprint:hash,fiscalChannel:input.channel,...(fiscalOrigin?{fiscalOrigin}:{})};
     tx.put(empPath,{...next,userId:db.scope.uid});
     tx.put(invoicePath,{...invoice,userId:db.scope.uid});
     tx.put(pdfLock,{ug:db.scope.ug,recordKey:key,hash:pdf.storage!.sha256});
@@ -134,7 +137,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     for(const q of matching)closePending(q);
     if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter
     return {state:'confirmada',invoice,empenho:next};
-  });
+  },{retryContention:true});
 }
 
 // Handoff from reviewed PDF/photo input. Never changes balances. Reuses the same fiscal group lock,
