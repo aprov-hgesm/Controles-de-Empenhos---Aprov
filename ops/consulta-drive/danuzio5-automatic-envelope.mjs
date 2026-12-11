@@ -3,7 +3,7 @@
 import {createHash} from 'node:crypto';
 import {prepareFiscalEnvelope} from './danuzio5-envelope.mjs';
 import {validarNotaPreparada} from '../../lib/server/consulta-drive/notaPreparada.mjs';
-import {automaticIntakePolicy,signAutomaticManifest} from '../../lib/server/consulta-drive/automaticIntakeContract.mjs';
+import {automaticIntakePolicy,signAutomaticManifest,verifyPrivateDriveManifest} from '../../lib/server/consulta-drive/automaticIntakeContract.mjs';
 const digest=v=>createHash('sha256').update(v).digest('hex');
 const id=/^[A-Za-z0-9_-]{1,100}$/;
 export async function publishAutomaticFiscalEnvelope(input,writer,privatePolicy){
@@ -12,8 +12,17 @@ export async function publishAutomaticFiscalEnvelope(input,writer,privatePolicy)
  const parsed=validarNotaPreparada(input.note);
  if(!parsed.ok||parsed.metadata?.operacaoLeitura!=='venda-indicada')return {state:'needs-review',reason:parsed.motivo||'Operação fiscal exige conferência.'};
  const prepared=prepareFiscalEnvelope({...input,dryRun:false});
+ const privateDrive=policy.admission==='private-drive';
+ const source={id:input.sourceId,receivedAt:input.receivedAt};
+ const envelope=(fileId,definitiveFileId)=>({
+  version:privateDrive?2:1,id:prepared.jobId,workspace:input.workspace,ug:input.ug,origem:input.origin,operacao:'cadastrar-nf-automaticamente',
+  ...(privateDrive?{source}:{}),
+  parametros:{fileId,sha256:prepared.sha256,definitiveFileId,referenciasNe:[...new Set(input.neRefs||[])],notaPreparada:JSON.parse(JSON.stringify(input.note))}
+ });
+ if(privateDrive&&!verifyPrivateDriveManifest(envelope('original','definitive'),policy,prepared.packageId,input))
+  return {state:'outside-scope',reason:'Origem inválida ou anterior ao corte operacional.'};
  const write=(name,mime,bytes)=>writer.putVerified({packageId:prepared.packageId,name,mime,bytes,sha256:digest(bytes)});
- const original=Buffer.from(prepared.original),note=JSON.parse(JSON.stringify(input.note)),ne=[...new Set(input.neRefs||[])];
+ const original=Buffer.from(prepared.original);
  const fileId=await write('danfe.pdf','application/pdf',original);
  if(typeof fileId!=='string'||!id.test(fileId))throw Error('PDF original não confirmado.');
  // The destination adapter reserves the invoice PDF as Aprov, sharing only
@@ -21,10 +30,8 @@ export async function publishAutomaticFiscalEnvelope(input,writer,privatePolicy)
  const definitiveFileId=await writer.reserveDefinitive({id:prepared.jobId,sha256:prepared.sha256,bytes:Buffer.from(original)});
  if(typeof definitiveFileId!=='string'||!id.test(definitiveFileId)||definitiveFileId===fileId)throw Error('PDF definitivo privado não confirmado.');
  await write('reserva-resultado.json','application/json',prepared.reserve);
- const manifest=signAutomaticManifest({packageId:prepared.packageId,key:policy.key,envelope:{
-  version:1,id:prepared.jobId,workspace:input.workspace,ug:input.ug,origem:input.origin,operacao:'cadastrar-nf-automaticamente',
-  parametros:{fileId,sha256:prepared.sha256,definitiveFileId,referenciasNe:ne,notaPreparada:note}
- }});
+ const raw=envelope(fileId,definitiveFileId);
+ const manifest=privateDrive?raw:signAutomaticManifest({packageId:prepared.packageId,key:policy.key,envelope:raw});
  const bytes=Buffer.from(JSON.stringify(manifest));
  if(bytes.length>64000)throw Error('Pacote automático acima do limite.');
  await write('solicitacao.json','application/json',bytes);
