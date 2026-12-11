@@ -81,7 +81,7 @@ if [[ $(jq -r .state "$D/job.json") == ENABLED ]]; then
  [[ "$code" == 200 && $(jq -r .fields.runEnabled.booleanValue "$D/auth.json") == true ]] || fail 'Agendador já habilitado sem configuração esperada; interromper.'
 fi
 
-echo '2/6 — preparar regras exatas da versão publicada e política privada'
+echo '2/6 — reconciliar somente o delta fiscal com as regras ativas e preparar política privada'
 gh api "repos/$REPO/git/blobs/$RULE_BLOB" --jq .content | base64 -d > "$D/firestore.rules"
 [[ $(git hash-object "$D/firestore.rules") == "$RULE_BLOB" ]] || fail 'Integridade das Rules divergente.'
 RULES="https://firebaserules.googleapis.com/v1"
@@ -94,29 +94,106 @@ jq -erj '.source.files[0].content | select(type=="string" and length>0)' "$D/old
 BASE_RULE_BLOB=d7d0053852d7da2cc7f2388ed6fc4bd436d59a65
 gh api "repos/$REPO/git/blobs/$BASE_RULE_BLOB" --jq .content | base64 -d > "$D/rules-base.txt"
 [[ $(git hash-object "$D/rules-base.txt") == "$BASE_RULE_BLOB" ]] || fail 'Integridade da base de Rules divergente.'
-# Only ignore CRLF, final newline and blank lines at the end. Do not ignore
-# differences in spaces inside strings, rule expressions, or internal lines.
-normalize_rules(){
- python3 - "$1" <<'PY'
-import pathlib, sys
-s = pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n", b"\n")
-sys.stdout.buffer.write(s.rstrip(b"\n") + b"\n")
-PY
-}
-if cmp -s <(normalize_rules "$D/firestore.rules") <(normalize_rules "$D/rules-old.txt"); then
+# The exact active ruleset was inspected on the administrator's Cloud Shell.
+# It predates the billing/telemetry changes in GitHub. Apply ONLY the D5
+# fiscal delta to those existing rules, not the entire GitHub candidate.
+REVIEWED_RULESET="projects/$P/rulesets/1724f79b-bd5e-4f2f-8f05-3a589cad24d3"
+REVIEWED_BLOB=51f98bc307acdeafd4ae9c377393f3d9793c601e
+api "$RULES/$REVIEWED_RULESET" > "$D/reviewed.json"
+jq -e '.source.files|length==1' "$D/reviewed.json" >/dev/null
+jq -erj '.source.files[0].content | select(type=="string" and length>0)' "$D/reviewed.json" > "$D/reviewed.rules"
+[[ $(git hash-object "$D/reviewed.rules") == "$REVIEWED_BLOB" ]] || fail 'Ruleset analisado não corresponde ao hash confirmado.'
+mkdir "$D/check-base" "$D/reconcile"
+cp "$D/rules-base.txt" "$D/check-base/firestore.rules"
+cp "$D/reviewed.rules" "$D/reconcile/firestore.rules"
+cat > "$D/fiscal.patch" <<'D5_FISCAL_PATCH'
+diff --git a/firestore.rules b/firestore.rules
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -2339,6 +2339,23 @@ service cloud.firestore {
+       allow update, delete: if false;
+     }
+ 
++    // Fiscal activation is IAM-only. Before it exists, the legacy flow is unchanged.
++    function fiscalServerRequired(workspaceId) {
++      return workspaceId == 'hgesm-aprov' && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/settings/fiscalReceiptV2);
++    }
++    function preservesFiscalReceipt() {
++      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
++        'id','recordKey','supplier','supplierCnpj','empenhoId','issueDate','items','totalValue','registeredAt',
++        'fiscalSeries','fiscalSeriesVerified','fiscalUg','fiscalFingerprint','fiscalChannel','fiscalDriveService','fiscalOrigin'
++      ]) && (!('fiscalFingerprint' in resource.data) ||
++        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notaFiscalPdf','notaFiscalPdfVersions']));
++    }
++    match /workspaces/{workspaceId}/integrationRequests/{id} { allow read, write: if false; }
++    match /workspaces/{workspaceId}/fiscalQueue/{id} { allow read, write: if false; }
++    match /workspaces/{workspaceId}/fiscalNumberLocks/{id} { allow read, write: if false; }
++    match /workspaces/{workspaceId}/fiscalPdfLocks/{id} { allow read, write: if false; }
++    match /workspaces/{workspaceId}/fiscalPdfStaging/{id} { allow read, write: if false; }
++
+     match /workspaces/{workspaceId}/empenhos/{id} {
+       allow read: if canAccessWorkspace(workspaceId);
+       allow create: if canAccessWorkspace(workspaceId)
+@@ -2417,10 +2434,13 @@ service cloud.firestore {
+     match /workspaces/{workspaceId}/invoices/{id} {
+       allow read: if canAccessWorkspace(workspaceId);
+       allow create: if canAccessWorkspace(workspaceId)
++        && !fiscalServerRequired(workspaceId)
+         && validInvoiceCreate(workspaceId, id);
+       allow update: if canAccessWorkspace(workspaceId)
++        && (!fiscalServerRequired(workspaceId) || preservesFiscalReceipt())
+         && validInvoiceUpdate(workspaceId, id);
+       allow delete: if canAccessWorkspace(workspaceId)
++        && !fiscalServerRequired(workspaceId)
+         && validInvoiceDelete(workspaceId, id);
+     }
+ 
+@@ -2481,7 +2501,7 @@ service cloud.firestore {
+         && id != 'documentStorage'
+         && id != 'homeSnapshot'
+         && canAccessWorkspace(workspaceId);
+-      allow create: if id != 'termoRecebimentoCounter'
++      allow create: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
+         && id != 'documentStorage'
+         && id != 'homeSnapshot'
+         && canAccessWorkspace(workspaceId)
+@@ -2498,7 +2518,7 @@ service cloud.firestore {
+             )
+           )
+         );
+-      allow update: if id != 'termoRecebimentoCounter'
++      allow update: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
+         && id != 'documentStorage'
+         && id != 'homeSnapshot'
+         && canAccessWorkspace(workspaceId)
+@@ -2507,7 +2527,7 @@ service cloud.firestore {
+           !isSagNsLockId(id)
+           || validSagNsLockUpdate(workspaceId, id)
+         );
+-      allow delete: if id != 'termoRecebimentoCounter'
++      allow delete: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
+         && id != 'documentStorage'
+         && id != 'homeSnapshot'
+         && canAccessWorkspace(workspaceId)
+D5_FISCAL_PATCH
+# Verify the embedded patch reconstructs the exact reviewed PR result.
+(cd "$D/check-base"; git apply --check "$D/fiscal.patch"; git apply "$D/fiscal.patch")
+cmp -s "$D/check-base/firestore.rules" "$D/firestore.rules" || fail 'Delta fiscal não reproduz a versão aprovada.'
+# No fuzz, no three-way merge, no manual conflict resolution.
+(cd "$D/reconcile"; git apply --check "$D/fiscal.patch"; git apply "$D/fiscal.patch")
+cp "$D/reconcile/firestore.rules" "$D/firestore.rules"
+# Ensure removing the fiscal patch restores every byte of the live baseline.
+(cd "$D/reconcile"; git apply --reverse --check "$D/fiscal.patch"; git apply --reverse "$D/fiscal.patch")
+cmp -s "$D/reconcile/firestore.rules" "$D/reviewed.rules" || fail 'Delta contém alterações fora da missão.'
+if cmp -s "$D/firestore.rules" "$D/rules-old.txt"; then
  NEW_RULESET="$OLD_RULESET"
-else
- if ! cmp -s <(normalize_rules "$D/rules-base.txt") <(normalize_rules "$D/rules-old.txt"); then
-   echo "Ruleset atual: $OLD_RULESET"
-   echo "Hash Git atual: $(git hash-object "$D/rules-old.txt")"
-   echo "===== DIFERENÇAS REAIS: BASE GITHUB -> REGRAS ATIVAS ====="
-   diff -u --label base-github --label firestore-ativo <(normalize_rules "$D/rules-base.txt") <(normalize_rules "$D/rules-old.txt") || true
-   echo "===== FIM DAS DIFERENÇAS ====="
-   fail 'Rules atuais têm conteúdo diferente da base; reconciliar antes de publicar.'
- fi
+elif [[ "$OLD_RULESET" == "$REVIEWED_RULESET" ]] && cmp -s "$D/reviewed.rules" "$D/rules-old.txt"; then
+ echo "Rules ativas verificadas. Aplicando exclusivamente o delta fiscal do PR #589."
  jq -n --rawfile rules "$D/firestore.rules" '{source:{files:[{name:"firestore.rules",content:$rules}]}}' > "$D/rules-request.json"
  api -X POST -H 'Content-Type: application/json' --data-binary @"$D/rules-request.json" "$RULES/projects/$P/rulesets" > "$D/rules-new.json"
  NEW_RULESET=$(jq -er .name "$D/rules-new.json")
+else
+ fail 'Rules ativas foram alteradas desde a análise; não substituir.'
 fi
 g secrets versions access latest --secret="$SECRET" > "$D/secret-old.json"
 jq -e '.enabled==true and .accessMode=="service-account-v1" and (.folders|keys)==["Concluídas","Entrada","Pendentes"] and (.schedulerSubject|type)=="string"' "$D/secret-old.json" >/dev/null
