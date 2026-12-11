@@ -93,6 +93,7 @@ jq -j '.source.files[0].content' "$D/old-ruleset.json" > "$D/rules-old.txt"
 if cmp -s "$D/firestore.rules" "$D/rules-old.txt"; then
  NEW_RULESET="$OLD_RULESET"
 else
+ [[ $(git hash-object "$D/rules-old.txt") == d7d0053852d7da2cc7f2388ed6fc4bd436d59a65 ]] || fail 'Rules atuais não correspondem à base publicada anterior; preservar regras não reconhecidas.'
  jq -n --rawfile rules "$D/firestore.rules" '{source:{files:[{name:"firestore.rules",content:$rules}]}}' > "$D/rules-request.json"
  api -X POST -H 'Content-Type: application/json' --data-binary @"$D/rules-request.json" "$RULES/projects/$P/rulesets" > "$D/rules-new.json"
  NEW_RULESET=$(jq -er .name "$D/rules-new.json")
@@ -168,7 +169,7 @@ api "$AUTH" | jq -e '.fields.runEnabled.booleanValue==true and .fields.authorize
 
 echo '6/6 — reativar job existente e comprovar ciclo operacional'
 ARMED=1
-START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+START=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
 if [[ $(g scheduler jobs describe "$J" --location="$R" --format='value(state)') == PAUSED ]]; then
  g scheduler jobs resume "$J" --location="$R" --quiet >/dev/null
 fi
