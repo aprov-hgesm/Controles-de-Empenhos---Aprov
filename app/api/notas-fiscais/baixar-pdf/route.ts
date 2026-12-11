@@ -3,8 +3,9 @@ import { resolveBillingPortalSession, extractBearer, BillingPortalFailure } from
 import { invoicePdfDownload } from '@/lib/server/consulta-drive/invoicePdfDownload';
 import type { Invoice } from '@/lib/types';
 import {fiscalAccess,fiscalResponse} from '@/lib/server/consulta-drive/fiscalAccess';
-import {fiscalEmulator} from '@/lib/server/consulta-drive/fiscalFirestore';
+import {fiscalEmulator,requireFiscal} from '@/lib/server/consulta-drive/fiscalFirestore';
 import {registeredFiscalPdf} from '@/lib/server/consulta-drive/fiscalPdf';
+import {openD4Session} from '@/lib/server/consulta-drive/d4Runtime';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const root='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(firebaseConfig.projectId)+'/databases/'+encodeURIComponent(firebaseConfig.firestoreDatabaseId)+'/documents/';
@@ -24,7 +25,24 @@ export async function POST(request:Request){
     // Local tests must never fall through to a real Firebase/Google endpoint.
     const body=await request.clone().json().catch(()=>null);
     if(fiscalEmulator()||typeof body?.recordKey==='string'&&/^nf_[0-9A-Z]{14}_\d{1,3}_\d{1,9}$/.test(body.recordKey)){
-      try{return await registeredFiscalPdf(await fiscalAccess(request),request);}
+      try{
+        const db=await fiscalAccess(request);
+        const invoice=typeof body?.recordKey==='string'&&/^nf_[0-9A-Z]{14}_\d{1,3}_\d{1,9}$/.test(body.recordKey)?
+          (await db.get(db.path('invoices',body.recordKey)))?.data as Invoice|undefined:undefined;
+        if(!fiscalEmulator()&&invoice?.fiscalUg===db.scope.ug&&invoice?.fiscalDriveService===true){
+          const storage=invoice.notaFiscalPdf?.storage;
+          requireFiscal(storage?.sha256&&/^[a-f0-9]{64}$/.test(storage.sha256),404,'Reserva privada indisponível.');
+          const lock=await db.get(db.path('fiscalPdfLocks',storage.sha256));
+          const stage=await db.get(db.path('fiscalPdfStaging',storage.sha256));
+          requireFiscal(lock?.data.ug===db.scope.ug&&lock.data.recordKey===body.recordKey&&
+            stage?.data.ug===db.scope.ug&&stage.data.recordKey===body.recordKey&&stage.data.empenho===invoice.empenhoId&&
+            stage.data.objectKey===storage.objectKey&&stage.data.folderKey===storage.folderKey,403,'Reserva privada divergente.');
+          const {token}=await openD4Session();
+          const serverRequest=new Request(request.url,{method:'POST',headers:{'x-emprovex-drive-token':token},body:JSON.stringify({recordKey:body.recordKey})});
+          return await registeredFiscalPdf(db,serverRequest,invoice);
+        }
+        return await registeredFiscalPdf(db,request,invoice);
+      }
       catch(e){return fiscalResponse(e);}
     }
     const session=await resolveBillingPortalSession(request);
