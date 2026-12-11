@@ -135,7 +135,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
     const invoiceSource = await loadCompleteInvoiceSource('O cadastro da Nota Fiscal');
     if (!invoiceSource) return false;
     const identityConflict = findInvoiceIdentityConflict(
-      invoiceSource,
+      editingInvoice?.fiscalSeriesVerified ? invoiceSource.filter(inv=>!inv.fiscalSeriesVerified||inv.fiscalSeries===editingInvoice.fiscalSeries) : invoiceSource,
       supplierCnpj,
       cleanNfNum,
       previousRecordKey

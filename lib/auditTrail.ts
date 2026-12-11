@@ -22,6 +22,8 @@ export type AuditOperation =
   | 'ns.assign'
   | 'ns.replace'
   | 'ns.remove'
+  | 'invoice.receipt'
+  | 'invoice.receipt_edit'
   | 'invoice.identity_migrate'
   | 'invoice.delete'
   | 'invoice.bulk_delete'
