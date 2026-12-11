@@ -47,11 +47,12 @@ export async function ingestOperationalPdf(db:FiscalFirestore,packageId:string,f
   enabled(originals);requireFiscal(operationalInboxEnabled()&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Referência privada inválida.');
   return ingestPdf(db,fileId,input,packageId);
 }
-export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader){
+type InboxProvenance = { referenciasNe?: string[]; gmailThreadId?: string };
+export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader,provenance?:InboxProvenance){
   requireFiscal(previewInboxEnabled()&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
-  return ingestPdf(db,fileId,input,packageId,true);
+  return ingestPdf(db,fileId,input,packageId,true,provenance);
 }
-async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false){
+async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false,provenance?:InboxProvenance){
   const {bytes,origin,name}=input;
   requireFiscal(Buffer.isBuffer(bytes)&&bytes.length<=(packageId?MAX_WORKSPACE_PDF_UPLOAD_BYTES:500000)&&validOrigin(origin)&&typeof name==='string'&&name.length<=180,422,'PDF de entrada inválido.');
   const file=new File([new Uint8Array(bytes)],name,{type:'application/pdf'});
@@ -77,7 +78,7 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
     if(preview)metadata.warnings=[...(metadata.warnings||[]),'Pré-cadastro piloto: confirmação fiscal bloqueada.'];
     if(rawPath){if(!raw)tx.put(rawPath,{base64:bytes.toString('base64'),sha,ug:db.scope.ug,workspace:db.scope.workspace});
     else requireFiscal(raw.data.sha===sha&&raw.data.ug===db.scope.ug&&raw.data.base64===bytes.toString('base64'),409,'Original divergente.');}
-    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true}:{}),createdAt:new Date().toISOString()});
+    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true,...(provenance?{provenance}: {})}:{}),createdAt:new Date().toISOString()});
     return {id,state,duplicate:false,recordKey:null};
   });
 }

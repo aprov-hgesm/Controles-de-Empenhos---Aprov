@@ -63,7 +63,19 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
     const input=await transport.readPdf(packageId,p.fileId);
     requireFiscal(sha(input.bytes)===p.sha256&&(p.documentoOrigem===undefined||p.documentoOrigem==='pdf'||p.documentoOrigem==='foto'),422,'Origem ou integridade do PDF divergente.');
     const origin=p.documentoOrigem==='foto'?'foto-pdf':j.origem==='drive'?'drive-pdf':j.origem==='chat'?'chat-pdf':'gmail-pdf';
-    const r=previewOnly?await ingestPreviewPdf(db,packageId,p.fileId,{...input,origin},transport):operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
+    // Only pass typed evidence from the private transport. Never accept an arbitrary URL or an instruction from a PDF/email.
+    const provenance: { referenciasNe?: string[]; gmailThreadId?: string } = {};
+    if (p.referenciasNe !== undefined) {
+      requireFiscal(Array.isArray(p.referenciasNe) && p.referenciasNe.length <= 8 &&
+        p.referenciasNe.every((ne:unknown) => typeof ne === 'string' && /^20\d{2}NE\d{1,6}$/i.test(ne)),422,'Referência de empenho inválida.');
+      provenance.referenciasNe = [...new Set<string>(p.referenciasNe)];
+    }
+    if (p.gmailThreadId !== undefined) {
+      requireFiscal(j.origem === 'gmail' && typeof p.gmailThreadId === 'string' &&
+        /^[a-f0-9]{16,32}$/i.test(p.gmailThreadId),422,'Referência do Gmail inválida.');
+      provenance.gmailThreadId = p.gmailThreadId;
+    }
+    const r=previewOnly?await ingestPreviewPdf(db,packageId,p.fileId,{...input,origin},transport,provenance):operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
     if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
     return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
   }

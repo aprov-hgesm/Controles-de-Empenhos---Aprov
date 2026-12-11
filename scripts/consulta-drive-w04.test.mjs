@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { conciliar } from '../lib/consulta-drive/conciliacao.ts';
+import { conciliar, conciliarEntradaFiscal, extrairReferenciasNe } from '../lib/consulta-drive/conciliacao.ts';
 
 const cnpj = '00000000000000';
 const linha = { descricao: 'Item sintético', unidade: 'KG', quantidade: '0.1000', precoUnitario: '1.2000000000' };
@@ -75,4 +75,69 @@ test('Entrada do servidor verifica o escopo e relê revisão e saldo atuais', as
     assert.equal(autorizacoes, 4);
     assert.ok(Number.isFinite(Date.parse(depois.lidoEm)));
   } finally { hooks.deregister(); }
+});
+
+const ne207 = { ...ne, id: '2026NE000207' };
+const ne208 = { ...ne, id: '2026NE208' };
+const curta = { ...linha, descricao: 'Rótulo curto do fornecedor', unidade: 'quilo' };
+
+test('Entrada: referencia a NE do e-mail e do PDF com a mesma identidade canônica', () => {
+  assert.deepEqual(extrairReferenciasNe('Segue NF, referente à 2026 NE 000207. Cotação 2026NE000207.'), ['2026NE000207']);
+  const r = conciliarEntradaFiscal({...nota, linhas: [curta]}, [ne207, ne208], ['2026NE207', '2026NE000207']);
+  assert.equal(r.resultado,'unico');
+  assert.equal(r.candidatos[0].empenhoId,ne207.id);
+  assert.equal(r.candidatos[0].mapeamento[0].itemId,item.id);
+});
+
+test('Entrada: NE inexistente, de outro fornecedor, encerrada ou conflitante não cai em outro empenho', () => {
+  for (const [empenhos, referencias, motivo] of [
+    [[ne207], ['2026NE208'], /não encontrada/],
+    [[ne207,ne208], ['2026NE207','2026NE208'], /divergem/],
+    [[{ ...ne207, supplierCnpj: '12345678900000' },ne208], ['2026NE207'], /CNPJ/],
+    [[{ ...ne207, status:'Encerrado' },ne208], ['2026NE207'], /encerrada/],
+    [[ne207,{...ne207,id:'2026NE207'}], ['2026NE207'], /Mais de um/],
+  ]) {
+    const r = conciliarEntradaFiscal(nota,empenhos,referencias);
+    assert.equal(r.resultado,'revisao'); assert.match(r.motivos[0],motivo);
+  }
+});
+
+test('Entrada: preço exato e unidade, com saldo acumulado antes de sugerir a NF', () => {
+  for(const [linhas,motivo] of [
+    [[{...curta,precoUnitario:'1.200001'}],/preço/],
+    [[{...curta,unidade:'G'}],/unidade/],
+    [[curta,curta,curta],/saldo/],
+  ]){
+    const r=conciliarEntradaFiscal({...nota,linhas},[ne207],['2026NE207']);
+    assert.equal(r.resultado,'revisao');assert.match(r.motivos[0],motivo);
+  }
+});
+
+test('Entrada: empate não se resolve por saldo; descrição exata e código equivalente podem distinguir', () => {
+  const b={...item,id:'b',name:'Outro item',quantity:0.1,received:0.1,itemCompraNumber:'00002'};
+  const a={...item,itemCompraNumber:'00001'};
+  const ns=[{...ne207,items:[a,b]}];
+  assert.equal(conciliarEntradaFiscal({...nota,linhas:[curta]},ns,['2026NE207']).resultado,'revisao');
+  assert.equal(conciliarEntradaFiscal(nota,ns,['2026NE207']).resultado,'unico');
+  assert.equal(conciliarEntradaFiscal({...nota,linhas:[{...curta,itemCompraNumber:'1'}]},ns,['2026NE207']).resultado,'unico');
+  assert.match(conciliarEntradaFiscal({...nota,linhas:[{...curta,descricao:'Outro item',itemCompraNumber:'1'}]},ns,['2026NE207']).motivos[0], /outro item/);
+});
+
+test('Entrada sem NE: usa semelhança, CNPJ, vigência e saldo integral para selecionar um candidato', () => {
+  const a={...item,name:'Arroz parboilizado tipo 1 pacote 5 kg'};
+  const nf={...nota,linhas:[{...linha,descricao:'Arroz parboilizado 5 kg'}]};
+  const es=[{...ne207,items:[a]}, {...ne208,items:[{...a,received:0.3}]}, {...ne208,id:'2026NE00999',items:[a],status:'Encerrado'}];
+  const r=conciliarEntradaFiscal(nf,es);
+  assert.equal(r.resultado,'unico');
+  assert.equal(r.candidatos.find(c=>c.situacao==='compativel').empenhoId,ne207.id);
+  assert.equal(conciliarEntradaFiscal(nf,[es[0],{...ne208,items:[a]}]).resultado,'multiplos');
+  assert.equal(conciliar(nf,[es[0]]).resultado,'nenhum');
+});
+
+test('Entrada sem NE: mesmo preço não basta para outro produto ou tamanho de embalagem', () => {
+  const a={...item,name:'Arroz parboilizado tipo 1 pacote 5 kg'};
+  for (const descricao of ['Arroz branco tipo 1 pacote 5 kg','Arroz parboilizado 1 kg','Rótulo curto do fornecedor']) {
+    const nf={...nota,linhas:[{...linha,descricao}]};
+    assert.notEqual(conciliarEntradaFiscal(nf,[{...ne207,items:[a]}]).resultado,'unico');
+  }
 });
