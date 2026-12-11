@@ -157,8 +157,20 @@ jobs:
             d4_enabled=1
             preview_enabled=0
             if jq -e '.mode == "documentary-and-draft-pilot"' "$d4" >/dev/null; then preview_enabled=1; fi
+            # Preserve an explicitly activated operational configuration on later releases.
+            # This workflow never upgrades a pilot into an operational mode by itself.
+            operational_enabled="$(jq -r '[.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_OPERATIONAL") | .value][0] // "0"' "${RUNNER_TEMP}/before.json")"
+            [[ "$operational_enabled" == "0" || "$operational_enabled" == "1" ]] || exit 1
+            if [[ "$operational_enabled" == "1" ]]; then
+              jq -e --arg uid "$founder_uid" '
+                ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_FISCAL_CONFIRMATION" and .value=="1")] | length)==1
+                and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_PAINEL_ATIVO" and .value=="1")] | length)==1
+                and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_FUNDADOR_UID" and .value==$uid)] | length)==1
+              ' "${RUNNER_TEMP}/before.json" >/dev/null
+              preview_enabled=0
+            fi
             env_updates+=("PRISMA_D4_PREVIEW=$preview_enabled")
-            env_updates+=("PRISMA_D4_ENABLED=1" "PRISMA_D4_FOUNDER_UID=$founder_uid" "PRISMA_D4_OPERATIONAL=0")
+            env_updates+=("PRISMA_D4_ENABLED=1" "PRISMA_D4_FOUNDER_UID=$founder_uid" "PRISMA_D4_OPERATIONAL=$operational_enabled")
           fi
           if (( ${#env_updates[@]} )); then
             pilot_args=(--update-env-vars="$(IFS=,; echo "${env_updates[*]}")")
@@ -183,11 +195,11 @@ jobs:
             env_filter='(.spec.template.spec.containers[0].env // []) | sort_by(.name)'
           fi
           if (( d4_enabled )); then
-            jq -e --arg uid "$founder_uid" --arg preview "$preview_enabled" '
+            jq -e --arg uid "$founder_uid" --arg preview "$preview_enabled" --arg operational "$operational_enabled" '
               ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_PREVIEW" and .value==$preview)] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_ENABLED" and .value=="1")] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_FOUNDER_UID" and .value==$uid)] | length)==1
-              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_OPERATIONAL" and .value=="0")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_D4_OPERATIONAL" and .value==$operational)] | length)==1
             ' "${RUNNER_TEMP}/after.json" >/dev/null
             env_filter="$env_filter"' | map(select(.name!="PRISMA_D4_ENABLED" and .name!="PRISMA_D4_FOUNDER_UID" and .name!="PRISMA_D4_OPERATIONAL" and .name!="PRISMA_D4_PREVIEW"))'
           fi
