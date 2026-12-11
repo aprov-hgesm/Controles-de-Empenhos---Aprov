@@ -2,7 +2,7 @@ import type {InboxTransport,Result} from './inboxProcessor';
 import {FiscalError,FiscalFirestore} from './fiscalFirestore';
 import {gateData} from './fiscalReceipt';
 import {confirmPreparedIntake} from './liveIntake';
-import {automaticIntakePolicy,verifyAutomaticManifest} from './automaticIntakeContract.mjs';
+import {automaticIntakePolicy,verifyAutomaticManifest,verifyPrivateDriveManifest} from './automaticIntakeContract.mjs';
 import {cursorBatch} from './d4Contracts.mjs';
 import {randomUUID} from 'node:crypto';
 
@@ -29,9 +29,14 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
    if(processed>=policy.maxPerRun||Date.now()>start+60000)break;
    nextCursor=packageId;
    try{
-    const raw=verifyAutomaticManifest(await transport.read(packageId),policy,packageId,db.scope);
+    const manifest=await transport.read(packageId);
+    const raw=policy.admission==='private-drive'
+      ?verifyPrivateDriveManifest(manifest,policy,packageId,db.scope)
+      :verifyAutomaticManifest(manifest,policy,packageId,db.scope);
     if(!raw)continue;
     processed++;
+    const provenance=raw.source?{sourceId:raw.source.id,receivedAt:raw.source.receivedAt,
+     ...(raw.origem==='gmail'?{gmailUrl:'https://mail.google.com/mail/u/?authuser=aprov1hgesm%40gmail.com#all/'+raw.source.id}:{})}:{};
     const common={id:raw.id,operacao:raw.operacao,data:new Date().toISOString()};
     let response:Result;
     try{
@@ -41,13 +46,13 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
      });
      response={...common,estado:'concluida',recordKey:result.recordKey,
       motivo:result.state==='confirmada'?'Cadastro definitivo e baixa confirmados.':'Nota já cadastrada. Nenhuma baixa adicional.',
-      dados:{empenho:result.empenho,confirmacao:result.state}};
+      dados:{empenho:result.empenho,confirmacao:result.state,...provenance}};
     }catch(e){
      // Keep infrastructure, gate and concurrency failures in Entrada for retry.
      // Never log the document, token or full upstream response.
      if(!(e instanceof FiscalError)||!['Saldo insuficiente.','PDF original divergente da ficha.','NF existente com outra evidência ou empenho. Confira o cadastro anterior.','O empenho da nota já cadastrada diverge da referência recebida.','Vínculo do empenho exige revisão.','Itens, unidades, preços ou saldo exigem revisão.'].includes(e.message)&&
        e.status!==422&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
-     response={...common,estado:'pendente',motivo:e.message.slice(0,240)};
+     response={...common,estado:'pendente',motivo:e.message.slice(0,240),dados:{numero:raw.parametros.notaPreparada?.numero,referenciasNe:raw.parametros.referenciasNe,...provenance}};
     }
     await transport.writeResult(packageId,response);
     await transport.move(packageId,'Entrada',response.estado==='concluida'?'Concluídas':'Pendentes');
