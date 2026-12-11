@@ -237,3 +237,37 @@ test('PRISMA cronograma: consulta de saldo e histórico, prévia dos dois PDFs, 
  expect(await read(s.scope,'empenhos',source.empenho)).toEqual(beforeEmp);
  expect(await read(s.scope,'cronogramas',source.empenho)).toEqual(beforeCron);
 });
+
+test('Danuzio 5: abrir Notas Fiscais mostra NF pronta, origem discreta e PDF original',async({page},testInfo)=>{
+  test.setTimeout(120000);
+  const s=await setup(),number='980029';
+  const source=await scenario(s.scope,number,'D5BROWSER',{available:10,queue:false,staging:false});
+  const emp=decode(await read(s.scope,'empenhos',source.empenho));
+  await seed(s.scope,'empenhos',source.empenho,{...emp,revision:2,items:[{...emp.items[0],received:2}]});
+  await seed(s.scope,'invoices',source.key,{
+    id:number,recordKey:source.key,userId:s.scope.uid,empenhoId:source.empenho,supplier:emp.supplier,
+    supplierCnpj:supplier,issueDate:'2026-01-01',items:[{itemId:'A',quantity:2,unitPrice:5,subtotal:10}],
+    totalValue:10,registeredAt:'2026-01-02T11:00:00Z',localizacaoAtual:'APROVISIONAMENTO',
+    fiscalSeries:'1',fiscalSeriesVerified:true,fiscalUg:s.scope.ug,fiscalOrigin:'gmail',
+    notaFiscalPdf:source.pdf,notaFiscalPdfVersions:[source.pdf]
+  });
+  await page.setViewportSize({width:390,height:844});
+  await registerEmulatedBillingPortal(page.context());
+  await page.goto('/central-empenhos');
+  await expect(page.getByTestId('sector-login-email')).toBeVisible({timeout:30000});
+  await page.getByTestId('sector-login-email').fill(s.identity.email);
+  await page.getByTestId('sector-login-password').fill(s.identity.password);
+  await page.getByTestId('sector-login-submit').click();
+  await openInvoices(page);
+  await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill(number);
+  const card=page.getByTestId('invoice-record-'+source.key);
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId('nf-origem-integracao')).toContainText(/Origem: Gmail · Cadastrada em/);
+  await expect(card.getByText('R$ 10,00',{exact:true})).toBeVisible();
+  await expect(card.getByTitle('Editar Nota Fiscal')).toBeVisible();
+  await expect(card.getByRole('button',{name:'Confirmar cadastro',exact:true})).toHaveCount(0);
+  const download=page.waitForEvent('download');
+  await card.getByRole('button',{name:'Baixar PDF',exact:true}).click();
+  expect(await readFile(await (await download).path())).toEqual(source.bytes);
+  await page.screenshot({path:testInfo.outputPath('fiscal-danuzio5-gmail.png'),fullPage:true});
+});

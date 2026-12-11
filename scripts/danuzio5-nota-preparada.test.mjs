@@ -13,3 +13,21 @@ test('isola divergência de subtotal e total sem corrigir nem baixar saldo',()=>
  assert.match(validarNotaPreparada({...nf,itens:[{...item,subtotal:'30.01'}]}).motivo,/subtotal/);
  assert.match(validarNotaPreparada({...nf,total:'31.02'}).motivo,/soma/);
 });
+
+test('ficha não transforma devolução de entrada em compra, mesmo com valores consistentes',()=>{
+ const operacao={tipo:'1',finalidade:'1',natureza:'Venda de mercadorias',cfops:['5102']};
+ const v2={...nf,versao:2,operacao};
+ const venda=validarNotaPreparada(v2);
+ assert.equal(venda.metadata.operacaoLeitura,'venda-indicada');
+ assert.equal(venda.metadata.seriesVerified,false);
+ for(const op of [
+   {...operacao,tipo:'0',finalidade:'4',natureza:'DEVOL VENDAS COMBUSTIVEL',cfops:['1662']},
+   {...operacao,finalidade:'2'},{...operacao,natureza:'Venda cancelada'},
+   {...operacao,cfops:['5910']},{...operacao,cfops:[]},null,
+ ]){
+   const r=validarNotaPreparada({...v2,operacao:op});
+   assert.ok(r.ok);assert.equal(r.metadata.operacaoLeitura,'revisar');assert.match(r.metadata.warnings[0],/Operação fiscal/);
+   assert.equal(r.metadata.numero,nf.numero);
+ }
+ assert.equal(validarNotaPreparada(nf).metadata.operacaoLeitura,'nao-informada');
+});

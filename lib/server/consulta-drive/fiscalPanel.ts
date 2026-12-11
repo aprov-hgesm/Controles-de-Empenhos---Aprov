@@ -23,7 +23,9 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
           const m=q.data.metadata||{},itens:Pending['itens']=(Array.isArray(m.itens)?m.itens:[]).map((i:any)=>({descricao:str(i.description),unidade:str(i.unit),quantidade:str(i.quantity),preco:str(i.price)}));
           const nota={cnpj:str(m.emitente),linhas:itens.map(i=>({descricao:i.descricao,unidade:i.unidade,quantidade:i.quantidade,precoUnitario:i.preco}))};
           const referencias=preview&&Array.isArray(q.data.provenance?.referenciasNe)?q.data.provenance.referenciasNe as string[]:[];
-          const result=preview?conciliarEntradaFiscal(nota,empenhos,referencias):conciliar(nota,empenhos);
+          const result=preview&&m.operacaoLeitura==='revisar'
+            ? {resultado:'revisao' as const,motivos:[],candidatos:[]}
+            : preview?conciliarEntradaFiscal(nota,empenhos,referencias):conciliar(nota,empenhos);
           const threadId=q.data.provenance?.gmailThreadId;
           const gmailThreadId=preview&&q.data.origin==='gmail-pdf'&&typeof threadId==='string'&&/^[a-f0-9]{16,32}$/i.test(threadId)?threadId:undefined;
           const conflitos=[...(Array.isArray(m.warnings)?m.warnings:[]),...result.motivos];
@@ -35,7 +37,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
             correcao:q.data.draft===true&&readyMode&&!['confirmada','rejeitada'].includes(q.data.state)?{emitente:str(m.emitente),destinatario:str(m.destinatario),serie:str(m.serie),numero:str(m.numero),data:str(m.data),total:str(m.total),itens:itens.map(i=>({description:i.descricao,unit:i.unidade,quantity:i.quantidade,price:i.preco}))}:undefined,
             origem:str(q.data.origin),gmailThreadId,neInformada:referencias.join(', ')||undefined,digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:preview?result.resultado:confirmavel?result.resultado:'revisao',
             estado:q.data.state,revisao:q.data.revision,conflitos,danfe:!!q.data.pdf||q.data.draft===true,xml:false,confirmavel,justificativa:q.data.reason,
-            candidatos:preview&&result.resultado!=='unico'?[...(referencias.length?[]:previewSuggestions(nota.linhas,nota.cnpj,empenhos)),...result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?[]:[{empenho:c.empenhoId,item:'Sem mapeamento exato',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])]:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
+            candidatos:preview&&result.resultado!=='unico'?[...(referencias.length||m.operacaoLeitura==='revisar'?[]:previewSuggestions(nota.linhas,nota.cnpj,empenhos)),...result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?[]:[{empenho:c.empenhoId,item:'Sem mapeamento exato',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])]:result.candidatos.flatMap<Candidate>(c=>c.mapeamento.length?c.mapeamento.map(i=>({empenho:c.empenhoId,item:i.itemId,linha:i.linha,unidade:itens[i.linha-1]?.unidade||'—',saldo:i.saldoObservado,preco:i.precoUnitario,motivo:c.motivos.join(' · ')||'Itens, unidade, preço e saldo compatíveis.',situacao:c.situacao,revisao:c.revisao})):
               [{empenho:c.empenhoId,item:'Sem mapeamento',unidade:'—',saldo:'—',preco:'—',motivo:c.motivos.join(' · '),situacao:c.situacao,revisao:c.revisao}])} as Pending;
         });
       });

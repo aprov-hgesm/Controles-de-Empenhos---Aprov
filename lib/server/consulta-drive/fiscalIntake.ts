@@ -50,7 +50,7 @@ export async function ingestOperationalPdf(db:FiscalFirestore,packageId:string,f
 }
 type InboxProvenance = { referenciasNe?: string[]; gmailThreadId?: string };
 export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader,provenance?:InboxProvenance,notaPreparada?:unknown){
-  requireFiscal(previewInboxEnabled()&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
+  requireFiscal((previewInboxEnabled()||fiscalEmulator())&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
   return ingestPdf(db,fileId,input,packageId,true,provenance,notaPreparada);
 }
 async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false,provenance?:InboxProvenance,notaPreparada?:unknown){
@@ -89,10 +89,10 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
   });
 }
 export async function draftBytes(db:FiscalFirestore,row:Data,originals?:OriginalReader){
-  if(!(previewInboxEnabled()&&row.previewOnly===true&&originals))enabled(originals);
+  if(!((previewInboxEnabled()||fiscalEmulator())&&row.previewOnly===true&&originals))enabled(originals);
   requireFiscal(row.ug===db.scope.ug&&/^[a-f0-9]{64}$/.test(row.inputSha),403,'Original fora da UG.');
   if(row.inputProvider==='drive-private-package'){
-    requireFiscal(originals&&(operationalInboxEnabled()||previewInboxEnabled()&&row.previewOnly===true)&&typeof row.inputPackageId==='string'&&typeof row.inputFileId==='string',403,'Original privado indisponível.');
+    requireFiscal(originals&&(operationalInboxEnabled()||(previewInboxEnabled()||fiscalEmulator())&&row.previewOnly===true)&&typeof row.inputPackageId==='string'&&typeof row.inputFileId==='string',403,'Original privado indisponível.');
     const {bytes}=await originals.readPdf(row.inputPackageId,row.inputFileId);
     requireFiscal(bytes.length===row.inputSize&&bytes.length<=MAX_WORKSPACE_PDF_UPLOAD_BYTES&&hashOf(bytes)===row.inputSha,409,'Original alterado.');return bytes;
   }

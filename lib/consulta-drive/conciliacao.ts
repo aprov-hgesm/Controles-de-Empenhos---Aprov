@@ -51,15 +51,20 @@ function codigoCompra(v: unknown) {
 }
 
 function descricaoProxima(a: unknown, b: unknown) {
-  const x = palavras(a), y = palavras(b);
+  // Padroniza somente grafia da mesma medida: 1,8 L e 1,80L, não 1800 mL.
+  const padronizar = (v: unknown) => texto(v).replace(/\b(\d+)(?:[.,](\d+))?\s*(KG|G|ML|L)\b/g,
+    (_m, inteiro: string, fracao: string | undefined, unidade: string) =>
+      inteiro.replace(/^0+(?=\d)/,'') + (fracao?.replace(/0+$/,'') ? '.' + fracao.replace(/0+$/,'') : '') + ' ' + unidade);
+  const nx = padronizar(a), ny = padronizar(b);
+  const x = palavras(nx), y = palavras(ny);
   if (!x || !y) return false;
-  if (x === y) return true;
   const ignorar = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'COM', 'TIPO', 'CLASSE', 'PRODUTO', 'PACOTE', 'EMBALAGEM', 'KG', 'G', 'UN', 'UNIDADE', 'L', 'ML']);
   const tokens = (t:string) => new Set(t.split(' ').filter(w => !ignorar.has(w)));
   // Não converte peso/volume nem trata embalagens distintas como iguais.
   const medidas = (v: unknown) => texto(v).replace(/,/g, '.').match(/\b\d+(?:\.\d+)?\s*(?:KG|G|ML|L)\b/g)?.map(m => m.replace(/\s+/g, '')).sort().join('|') || '';
-  const mx = medidas(a), my = medidas(b);
+  const mx = medidas(nx), my = medidas(ny);
   if (mx && my && mx !== my) return false;
+  if (x === y) return true;
   const A = tokens(x), B = tokens(y);
   const [menor, maior] = A.size <= B.size ? [A, B] : [B, A];
   // Uma abreviação descritiva pode omitir detalhes, mas não substituir carne,

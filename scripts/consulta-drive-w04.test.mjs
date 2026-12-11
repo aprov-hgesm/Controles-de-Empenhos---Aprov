@@ -141,3 +141,13 @@ test('Entrada sem NE: mesmo preço não basta para outro produto ou tamanho de e
     assert.notEqual(conciliarEntradaFiscal(nf,[{...ne207,items:[a]}]).resultado,'unico');
   }
 });
+
+test('Entrada sem NE harmoniza grafia de capacidade, não converte medidas físicas', () => {
+  const p={...item,name:'Garrafa térmica de Inox 1,80 L com pressão'};
+  const nf={...nota,linhas:[{...linha,descricao:'Garrafa térmica inox 1,8L pressão'}]};
+  assert.equal(conciliarEntradaFiscal(nf,[{...ne207,items:[p]}]).resultado,'unico');
+  for(const forma of ['1,08 L','1800 mL','2 L']){
+    const x={...nf,linhas:[{...nf.linhas[0],descricao:'Garrafa térmica inox '+forma+' pressão'}]};
+    assert.notEqual(conciliarEntradaFiscal(x,[{...ne207,items:[p]}]).resultado,'unico');
+  }
+});
