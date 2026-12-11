@@ -2,7 +2,6 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g1d9c9a6aff68-67",
-  "sourceSha": "1d9c9a6aff68b96fb83bfd458fa805d32efec5c9",
-  "reason": "Publicação autorizada do pré-cadastro piloto D4, PR #583, 8/8 workflows e 5/5 D4. Main Application CI 47744863979, Core 47744864009, staging 47744863966 SUCCESS. Digest sha256:f74a49a0a1869bce0ee73e352d19ae4bd36fd09badecab8b01f0c182a7b59c06. PRISMA_D4_PREVIEW=1, PRISMA_D4_OPERATIONAL=0; preservar confirmação fiscal bloqueada, agendador pausado, backup 22h e Rules. Promover revisão homologada via pipeline com rollback."
+  "revision": "emprovex-cloudrun-candidate-gdfd4b390e5c8-68",
+  "sourceSha": "dfd4b390e5c8d9f39c4fd5ebe6a5afa7a976da2e"
 }
