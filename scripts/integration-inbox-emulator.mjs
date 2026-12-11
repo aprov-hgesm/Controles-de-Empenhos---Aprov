@@ -6,6 +6,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {gate,scenario,seed,read} from './prisma-fiscal-emulator-fixtures.mjs';
 import {connect} from '../ops/consulta-drive/drive.mjs';
+import {prepareFiscalEnvelope,publishFiscalEnvelope} from '../ops/consulta-drive/danuzio5-envelope.mjs';
 assert.equal(process.env.GOOGLE_CLOUD_PROJECT||process.env.GCLOUD_PROJECT,'demo-emprovex-security');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
 assert.equal(process.env.PRISMA_FISCAL_EMULATOR,'1');
@@ -182,7 +183,16 @@ await check('D5 Gmail PDF + JSON: private pilot, ordinary NF record, balance, sa
  const id='d5-gmail',fileId='d5-pdf',gmailThreadId='1a00000000000020';
  const notaPreparada={versao:1,emitente:s.meta.emitente,destinatario:s.meta.destinatario,serie:s.meta.serie,numero:s.meta.numero,data:s.meta.data,total:s.meta.total,
   itens:s.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:s.meta.total}))};
- pack(id,job('d5-gmail-request','pre-cadastrar-nf',{fileId,sha256:sha(s.bytes),notaPreparada,gmailThreadId},'gmail'),{id:fileId,bytes:s.bytes});
+ add(id,id,folders.Entrada,folderMime);
+ const packageInput=prepareFiscalEnvelope({...scope,packageId:id,origin:'gmail',sourceId:'d5-message-fixture',gmailThreadId,note:notaPreparada,pdf:s.bytes},scope);
+ const prepared=await publishFiscalEnvelope(packageInput,{putVerified:async ({packageId,name,mime,bytes,sha256})=>{
+   const outputId=name==='danfe.pdf'?fileId:id+'-'+name.replaceAll('.','-');
+   assert.equal(packageId,id);
+   add(outputId,name,packageId,mime,bytes);
+   assert.equal(sha(store.get(outputId).bytes),sha256);
+   return outputId;
+ }});
+ assert.equal(prepared.sha256,sha(s.bytes));
  const preview=()=>runInboxCycle(db,request,transport,{previewOnly:true});
  await preview();
  const pending=result(id),row=await readDoc('fiscalQueue',pending.queueId);

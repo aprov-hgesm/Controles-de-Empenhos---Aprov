@@ -258,6 +258,16 @@ test('Danuzio 5: abrir Notas Fiscais mostra NF pronta, origem discreta e PDF ori
   await page.getByTestId('sector-login-email').fill(s.identity.email);
   await page.getByTestId('sector-login-password').fill(s.identity.password);
   await page.getByTestId('sector-login-submit').click();
+  // Navigation can mount while the legal/session state is still restoring when
+  // the founder already accepted in a previous test. Wait for real content.
+  const dashboard=page.getByTestId('dashboard-surface');
+  const legal=page.getByRole('heading',{name:'Termos e Privacidade'});
+  await expect(dashboard.or(legal).first()).toBeVisible({timeout:30000});
+  if(await legal.isVisible()){
+    await page.getByRole('checkbox',{name:'Li e aceito os Termos de Serviço e a Política de Privacidade.'}).check();
+    await page.getByRole('button',{name:'Aceitar e continuar'}).click();
+  }
+  await expect(dashboard).toBeVisible({timeout:30000});
   await openInvoices(page);
   await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill(number);
   const card=page.getByTestId('invoice-record-'+source.key);
