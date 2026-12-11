@@ -89,11 +89,31 @@ RELEASE="projects/$P/releases/cloud.firestore/$DB"
 api "$RULES/$RELEASE" > "$D/release-before.json"
 OLD_RULESET=$(jq -er .rulesetName "$D/release-before.json")
 api "$RULES/$OLD_RULESET" > "$D/old-ruleset.json"
-jq -j '.source.files[0].content' "$D/old-ruleset.json" > "$D/rules-old.txt"
-if cmp -s "$D/firestore.rules" "$D/rules-old.txt"; then
+jq -e '.source.files|length==1' "$D/old-ruleset.json" >/dev/null || fail 'Release atual contém múltiplos arquivos de regras; não substituir automaticamente.'
+jq -erj '.source.files[0].content | select(type=="string" and length>0)' "$D/old-ruleset.json" > "$D/rules-old.txt"
+BASE_RULE_BLOB=d7d0053852d7da2cc7f2388ed6fc4bd436d59a65
+gh api "repos/$REPO/git/blobs/$BASE_RULE_BLOB" --jq .content | base64 -d > "$D/rules-base.txt"
+[[ $(git hash-object "$D/rules-base.txt") == "$BASE_RULE_BLOB" ]] || fail 'Integridade da base de Rules divergente.'
+# Only ignore CRLF, final newline and blank lines at the end. Do not ignore
+# differences in spaces inside strings, rule expressions, or internal lines.
+normalize_rules(){
+ python3 - "$1" <<'PY'
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n", b"\n")
+sys.stdout.buffer.write(s.rstrip(b"\n") + b"\n")
+PY
+}
+if cmp -s <(normalize_rules "$D/firestore.rules") <(normalize_rules "$D/rules-old.txt"); then
  NEW_RULESET="$OLD_RULESET"
 else
- [[ $(git hash-object "$D/rules-old.txt") == d7d0053852d7da2cc7f2388ed6fc4bd436d59a65 ]] || fail 'Rules atuais não correspondem à base publicada anterior; preservar regras não reconhecidas.'
+ if ! cmp -s <(normalize_rules "$D/rules-base.txt") <(normalize_rules "$D/rules-old.txt"); then
+   echo "Ruleset atual: $OLD_RULESET"
+   echo "Hash Git atual: $(git hash-object "$D/rules-old.txt")"
+   echo "===== DIFERENÇAS REAIS: BASE GITHUB -> REGRAS ATIVAS ====="
+   diff -u --label base-github --label firestore-ativo <(normalize_rules "$D/rules-base.txt") <(normalize_rules "$D/rules-old.txt") || true
+   echo "===== FIM DAS DIFERENÇAS ====="
+   fail 'Rules atuais têm conteúdo diferente da base; reconciliar antes de publicar.'
+ fi
  jq -n --rawfile rules "$D/firestore.rules" '{source:{files:[{name:"firestore.rules",content:$rules}]}}' > "$D/rules-request.json"
  api -X POST -H 'Content-Type: application/json' --data-binary @"$D/rules-request.json" "$RULES/projects/$P/rulesets" > "$D/rules-new.json"
  NEW_RULESET=$(jq -er .name "$D/rules-new.json")
