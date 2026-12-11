@@ -137,7 +137,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     for(const q of matching)closePending(q);
     if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter
     return {state:'confirmada',invoice,empenho:next};
-  });
+  },{retryContention:true});
 }
 
 // Handoff from reviewed PDF/photo input. Never changes balances. Reuses the same fiscal group lock,

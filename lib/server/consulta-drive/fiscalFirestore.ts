@@ -5,6 +5,9 @@ export type FiscalScope={uid:string;workspace:string;ug:string};
 export type Data=Record<string,any>;
 export type Stored={path:string;data:Data;updateTime:string};
 export class FiscalError extends Error {readonly status:number;constructor(status:number,message:string){super(message);this.status=status;}}
+class FirestoreContention extends FiscalError {
+  constructor(){super(409,'Registro alterado simultaneamente. Atualize e confira novamente.');}
+}
 export function requireFiscal(ok:unknown,status:number,message:string):asserts ok {if(!ok)throw new FiscalError(status,message);}
 export function fiscalEmulator(){
   const requested=process.env.PRISMA_FISCAL_EMULATOR==='1';
@@ -58,6 +61,9 @@ export class FiscalFirestore {
     if(!res.ok){
       const raw=await res.text();
       if(res.status===404&&body===undefined)return new Response(null,{status:404});
+      let backendStatus:unknown;
+      try{backendStatus=JSON.parse(raw)?.error?.status;}catch{/* non-JSON failures are not retried */}
+      if(backendStatus==='ABORTED')throw new FirestoreContention();
       if([409,412].includes(res.status)||/ABORTED|FAILED_PRECONDITION|ALREADY_EXISTS/.test(raw))throw new FiscalError(409,'Registro alterado simultaneamente. Atualize e confira novamente.');
       throw new FiscalError(503,'Firestore operacional indisponível.');
     }return res;
@@ -71,7 +77,19 @@ export class FiscalFirestore {
     const res=await this.request('/'+path.split('/').map(encodeURIComponent).join('/'));
     return res.status===404?null:this.doc(await res.json(),this.prefix+'/'+path);
   }
-  async transaction<T>(fn:(tx:FiscalTransaction)=>Promise<T>):Promise<T>{
+  async transaction<T>(fn:(tx:FiscalTransaction)=>Promise<T>,options?:{retryContention:true}):Promise<T>{
+    // Only opt in with a callback that has no side effects outside Firestore.
+    // Never replay business conflicts, precondition failures or an unknown commit result.
+    for(let attempt=0;;attempt++){
+      try{return await this.transactionAttempt(fn);}
+      catch(e){
+        if(!options?.retryContention||!(e instanceof FirestoreContention)||attempt>=3)throw e;
+        const base=50*2**attempt;
+        await new Promise(resolve=>setTimeout(resolve,base+Math.floor(Math.random()*base)));
+      }
+    }
+  }
+  private async transactionAttempt<T>(fn:(tx:FiscalTransaction)=>Promise<T>):Promise<T>{
     const {transaction}=await (await this.request(':beginTransaction',{options:{readWrite:{}}})).json();
     requireFiscal(typeof transaction==='string'&&!!transaction,503,'Transação indisponível.');
     const tx=new FiscalTransaction(this,transaction);let committed=false;
