@@ -5,9 +5,10 @@ import {fiscalIdentity,fiscalKey} from '../../danfeIdentity';
 import {normalizeSupplierCnpj} from '../../invoiceIdentity';
 import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
+import {D4_DRIVE_ACCOUNT,D4_OWNER} from './d4ServiceIdentity.mjs';
 import {gateData} from './fiscalReceipt';
 import {verifyDefinitivePdf} from './fiscalPdf';
-export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:FormData):Promise<InvoicePdfDocument>{
+export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:FormData,serverReservation?:{existingPrivateFileId:string}):Promise<InvoicePdfDocument>{
   const identity=fiscalIdentity({emitente:String(form.get('emitente')||''),serie:String(form.get('serie')||''),numero:String(form.get('numero')||'')});
   const empenho=String(form.get('empenho')||''),file=form.get('pdf');
   requireFiscal(identity&&file instanceof File&&/^[A-Za-z0-9_-]{1,100}$/.test(empenho),422,'Informe identidade fiscal, empenho e PDF.');
@@ -20,8 +21,22 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
   const token=request.headers.get('x-emprovex-drive-token')||'';
   if(!emulator)requireFiscal(/^[A-Za-z0-9._~-]{10,4096}$/.test(token),401,'Reconecte o Drive do setor.');
   const drive=(url:string,init:RequestInit={})=>fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(25000)});
+  const pinned=serverReservation?.existingPrivateFileId;
+  if(pinned){
+    requireFiscal(!emulator&&/^[A-Za-z0-9_-]{1,100}$/.test(pinned),422,'Reserva do PDF real inválida.');
+    const check=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?fields=id,sha256Checksum,mimeType,size,trashed,parents,permissions(type,emailAddress,role),appProperties');
+    requireFiscal(check.ok,503,'Reserva privada do PDF não está disponível.');
+    const m=await check.json();
+    requireFiscal(m.id===pinned&&m.sha256Checksum===hash&&m.mimeType==='application/pdf'&&Number(m.size)===bytes.length&&
+      m.trashed===false&&m.parents?.length===1&&m.parents[0]===gate.invoicesFolderId&&Array.isArray(m.permissions)&&
+      m.permissions.length===2&&m.permissions.every((permission:{type?:string;emailAddress?:string;role?:string})=>
+        permission.type==='user'&&((permission.emailAddress===D4_OWNER&&permission.role==='owner')||(permission.emailAddress===D4_DRIVE_ACCOUNT&&permission.role==='writer'))) &&
+      new Set(m.permissions.map((permission:{emailAddress:string})=>permission.emailAddress)).size===2&&
+      (!m.appProperties?.ownerApp||(m.appProperties.ownerApp==='EMPROVEX'&&m.appProperties.emprovexWorkspaceId===db.scope.workspace&&
+        m.appProperties.emprovexDocumentType==='invoice'&&m.appProperties.emprovexInvoiceId===identity.numero&&m.appProperties.emprovexEmpenhoId===empenho.toUpperCase())),409,'Arquivo reservado não é uma cópia privada do PDF autorizado.');
+  }
   const existing=await db.get(path);
-  let proposed=existing?.data.objectKey||'';
+  let proposed=pinned||existing?.data.objectKey||'';
   if(!proposed){
     if(emulator)proposed='fiscal-'+hash;
     else{
@@ -36,7 +51,7 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
     const current=gateData(g?.data,db.scope.ug);
     requireFiscal(current.invoicesFolderId===gate.invoicesFolderId&&normalizeSupplierCnpj(emp?.data.supplierCnpj)===identity.emitente,409,'Fornecedor, pasta ou configuração alterados.');
     if(old){
-      requireFiscal(old.data.recordKey===key&&old.data.empenho===empenho&&old.data.ug===db.scope.ug&&old.data.folderKey===gate.invoicesFolderId,409,'PDF já reservado para outra identidade ou vínculo. Revisar.');
+      requireFiscal(old.data.recordKey===key&&old.data.empenho===empenho&&old.data.ug===db.scope.ug&&old.data.folderKey===gate.invoicesFolderId&&(!pinned||old.data.objectKey===pinned),409,'PDF já reservado para outra identidade ou vínculo. Revisar.');
       return String(old.data.objectKey);
     }
     tx.put(path,{recordKey:key,empenho,ug:db.scope.ug,folderKey:gate.invoicesFolderId,objectKey:proposed,hash,size:bytes.length});
@@ -55,6 +70,11 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
       const [old]=await tx.getMany([object]);
       if(!old)tx.put(object,{metadata:{...meta,size:String(bytes.length),trashed:false,permissions:[{type:'user'}]},base64:Buffer.from(bytes).toString('base64')});
     });}catch(e){if(!await db.get(object))throw e;}
+  }else if(pinned){
+    const result=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?fields=id',{
+      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({appProperties:meta.appProperties})
+    });
+    requireFiscal(result.ok&&(await result.json()).id===pinned,503,'Não foi possível vincular o PDF final.');
   }else{
     const current=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(objectKey)+'?fields=id');
     if(current.status===404){

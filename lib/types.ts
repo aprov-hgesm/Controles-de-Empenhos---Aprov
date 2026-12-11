@@ -137,6 +137,7 @@ export interface Invoice {
   fiscalUg?: string;
   fiscalFingerprint?: string;
   fiscalChannel?: 'manual' | 'import';
+  fiscalDriveService?: true; // PDF reservado pelo fluxo servidor na pasta fiscal privada
   fiscalOrigin?: 'gmail' | 'chat';
   registeredAt?: string; // Data de cadastramento da nota fiscal
   termoEmissaoDate?: string; // Data de emissão do termo de recebimento

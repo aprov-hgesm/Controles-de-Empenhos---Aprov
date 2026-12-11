@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   contracts:
-    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal')
+    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal' || github.head_ref == 'feat/danuzio5-cadastro-real' || github.ref == 'refs/heads/feat/danuzio5-cadastro-real')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -31,14 +31,14 @@ jobs:
         run: node --test ops/consulta-drive/danfe-store.test.mjs ops/consulta-drive/danfe-extract.test.mjs ops/consulta-drive/danfe-panel-adapter.test.mjs scripts/prisma-invoice-pdf-download.test.mjs
       - name: Workers and cross-contracts, synthetic only
         run: |
-          node --test scripts/consulta-drive-w04.test.mjs scripts/danuzio5-nota-preparada.test.mjs scripts/danuzio5-envelope.test.mjs scripts/prisma-painel-w05.test.mjs scripts/prisma-painel-w05-ux.test.mjs scripts/prisma-painel-w05-journey.mjs
+          node --test scripts/consulta-drive-w04.test.mjs scripts/danuzio5-nota-preparada.test.mjs scripts/danuzio5-envelope.test.mjs scripts/danuzio5-live-permit.test.mjs scripts/prisma-painel-w05.test.mjs scripts/prisma-painel-w05-ux.test.mjs scripts/prisma-painel-w05-journey.mjs
           python3 -B -m unittest discover -s ops/consulta_drive_entrada
       - name: Runtime operational contracts (isolated fixtures)
         run: node --test scripts/danuzio4-runtime.test.mjs scripts/danuzio4-integracao-ux.test.mjs scripts/d4-service-transport.test.mjs scripts/d4-preview.test.mjs
       - name: Controle de Crédito regression
         run: npm run test:controle-credito
   build:
-    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal')
+    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal' || github.head_ref == 'feat/danuzio5-cadastro-real' || github.ref == 'refs/heads/feat/danuzio5-cadastro-real')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -53,7 +53,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
   browser:
-    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal')
+    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal' || github.head_ref == 'feat/danuzio5-cadastro-real' || github.ref == 'refs/heads/feat/danuzio5-cadastro-real')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -87,7 +87,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   firestore:
-    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal')
+    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal' || github.head_ref == 'feat/danuzio5-cadastro-real' || github.ref == 'refs/heads/feat/danuzio5-cadastro-real')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -113,7 +113,7 @@ jobs:
       - name: Real Firestore REST transactions (demo only)
         run: npx --yes firebase-tools emulators:exec --config firebase.danuzio4-emulator.json --project demo-emprovex-security --only auth,firestore "node --experimental-transform-types scripts/prisma-fiscal-firestore-emulator.mjs && node --experimental-transform-types scripts/integration-inbox-emulator.mjs"
   fiscal-browser:
-    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal')
+    if: (github.head_ref == 'feat/danuzio4-entrada-consulta' || github.ref == 'refs/heads/feat/danuzio4-entrada-consulta' || github.head_ref == 'fix/danuzio4-integracao-chatgpt' || github.ref == 'refs/heads/fix/danuzio4-integracao-chatgpt' || github.head_ref == 'fix/d4-acesso-permanente' || github.ref == 'refs/heads/fix/d4-acesso-permanente' || github.head_ref == 'fix/d4-piloto-pre-cadastro' || github.ref == 'refs/heads/fix/d4-piloto-pre-cadastro' || github.head_ref == 'feat/danuzio5-conciliacao-entrada-fiscal' || github.ref == 'refs/heads/feat/danuzio5-conciliacao-entrada-fiscal' || github.head_ref == 'feat/danuzio5-cadastro-real' || github.ref == 'refs/heads/feat/danuzio5-cadastro-real')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
