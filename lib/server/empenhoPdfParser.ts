@@ -580,7 +580,11 @@ function parseItems(pages: TextStream[]) {
       if (declaredTotal === null) continue;
 
       const itemLine = fields[index + 2] || '';
-      const itemMatch = /^Item compra:\s*([^\s]+)\s*-\s*(.*)$/i.exec(itemLine);
+      const legacyItem = /^Item compra:\s*([^\s]+)\s*-\s*(.*)$/i.exec(itemLine);
+      // In this SIAFI layout the purchase item is printed as "51 - Descrição",
+      // without the "Item compra:" prefix. Its operation table must follow.
+      const compactItem = legacyItem ? null : /^(\d{1,6})\s*-\s*(.+)$/.exec(itemLine);
+      const itemMatch = legacyItem ?? compactItem;
       if (!itemMatch) continue;
 
       itemRowsDetected += 1;
@@ -606,12 +610,22 @@ function parseItems(pages: TextStream[]) {
         cursor += 1;
       }
 
-      const dateIndex = findNextDate(fields, cursor);
-      if (dateIndex < 0 || dateIndex > cursor + 8) continue;
+      if (compactItem && !['data', 'operacao', 'quantidade', 'valor unitario', 'valor total']
+        .every((label, offset) => lookupText(fields[cursor + offset] || '') === label)) {
+        throw new Error('A tabela de quantidade e valores do item da NE não foi reconhecida.');
+      }
 
-      let valuesIndex = dateIndex + 1;
+      const dateIndex = compactItem ? cursor + 5 : findNextDate(fields, cursor);
+      if (dateIndex < 0 || dateIndex > cursor + 8) continue;
+      if (compactItem && (!DATE_PATTERN.test(fields[dateIndex] || '')
+        || lookupText(fields[dateIndex + 1] || '') !== 'inclusao'
+        || DATE_PATTERN.test(fields[dateIndex + 5] || ''))) {
+        throw new Error('A lista de itens contém movimentação ou operação não reconhecida. Confira a impressão da NE.');
+      }
+
+      let valuesIndex = dateIndex + (compactItem ? 2 : 1);
       while (
-        valuesIndex < fields.length
+        !compactItem && valuesIndex < fields.length
         && !BRAZILIAN_NUMBER_PATTERN.test(fields[valuesIndex])
       ) {
         valuesIndex += 1;
@@ -628,7 +642,11 @@ function parseItems(pages: TextStream[]) {
         || quantity <= 0
         || unitPrice < 0
       ) {
+        if (compactItem) throw new Error('Quantidade ou valor inválido na lista de itens da NE.');
         continue;
+      }
+      if (compactItem && Math.abs(rowTotal - declaredTotal) > 0.005) {
+        throw new Error('O total da operação diverge do valor declarado para o item da NE.');
       }
 
       const dedupeKey = [
