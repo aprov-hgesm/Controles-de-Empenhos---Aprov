@@ -6,13 +6,12 @@ import {automaticIntakePolicy,verifyAutomaticManifest,verifyPrivateDriveManifest
 import {cursorBatch} from './d4Contracts.mjs';
 import {randomUUID} from 'node:crypto';
 
-// No confirmation can come from a supplier message, unsigned Drive file, or browser.
-// The trusted institutional producer signs normalized evidence and the private final PDF ID.
+// Admission is either signed or bound to the verified private institutional Drive.
+// This function is invoked only by the authorized scheduler runtime.
 export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTransport,driveToken:string,rawPolicy:unknown) {
  const policy=automaticIntakePolicy(rawPolicy);
  if(!policy)return {state:'disabled',processed:0};
  const pending=await transport.list('Entrada');
- if(!pending.length)return {state:'success',processed:0};
  gateData((await db.get(db.path('settings','fiscalReceiptV2')))?.data,db.scope.ug);
  const start=Date.now(),lease=randomUUID(),path=db.path('integrationRequests','d4-automatic-cycle');
  const cursor=await db.transaction(async tx=>{
@@ -52,7 +51,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
      // Never log the document, token or full upstream response.
      if(!(e instanceof FiscalError)||!['Saldo insuficiente.','PDF original divergente da ficha.','NF existente com outra evidência ou empenho. Confira o cadastro anterior.','O empenho da nota já cadastrada diverge da referência recebida.','Vínculo do empenho exige revisão.','Itens, unidades, preços ou saldo exigem revisão.'].includes(e.message)&&
        e.status!==422&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
-     response={...common,estado:'pendente',motivo:e.message.slice(0,240),dados:{numero:raw.parametros.notaPreparada?.numero,referenciasNe:raw.parametros.referenciasNe,...provenance}};
+     response={...common,estado:'pendente',motivo:e.message.slice(0,240),dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:'',referenciasNe:raw.parametros.referenciasNe,...provenance}};
     }
     await transport.writeResult(packageId,response);
     await transport.move(packageId,'Entrada',response.estado==='concluida'?'Concluídas':'Pendentes');

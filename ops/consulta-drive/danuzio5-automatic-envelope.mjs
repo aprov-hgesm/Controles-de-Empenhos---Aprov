@@ -14,10 +14,12 @@ export async function publishAutomaticFiscalEnvelope(input,writer,privatePolicy)
  const prepared=prepareFiscalEnvelope({...input,dryRun:false});
  const privateDrive=policy.admission==='private-drive';
  const source={id:input.sourceId,receivedAt:input.receivedAt};
+ const note=JSON.parse(JSON.stringify(input.note)),references=[...new Set(input.neRefs||[])];
+ const base={workspace:input.workspace,ug:input.ug,origem:input.origin};
  const envelope=(fileId,definitiveFileId)=>({
-  version:privateDrive?2:1,id:prepared.jobId,workspace:input.workspace,ug:input.ug,origem:input.origin,operacao:'cadastrar-nf-automaticamente',
+  version:privateDrive?2:1,id:prepared.jobId,...base,operacao:'cadastrar-nf-automaticamente',
   ...(privateDrive?{source}:{}),
-  parametros:{fileId,sha256:prepared.sha256,definitiveFileId,referenciasNe:[...new Set(input.neRefs||[])],notaPreparada:JSON.parse(JSON.stringify(input.note))}
+  parametros:{fileId,sha256:prepared.sha256,definitiveFileId,referenciasNe:references,notaPreparada:note}
  });
  if(privateDrive&&!verifyPrivateDriveManifest(envelope('original','definitive'),policy,prepared.packageId,input))
   return {state:'outside-scope',reason:'Origem inválida ou anterior ao corte operacional.'};

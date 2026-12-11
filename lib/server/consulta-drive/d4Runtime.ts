@@ -12,6 +12,7 @@ import {operationalInboxEnabled,previewInboxEnabled} from './fiscalIntake';
 import {gateData} from './fiscalReceipt';
 import {runAuthorizedLiveIntake} from './liveIntake';
 import {runAutomaticIntake} from './automaticIntake';
+import {automaticIntakePolicy} from './automaticIntakeContract.mjs';
 import {runInboxCycle,reconcileInboxPending,type InboxTransport} from './inboxProcessor';
 import {verifyFounderFirebaseRequest} from '../firebaseFounderAuth';
 import {verifyFounderSession} from '../sectorProvisioningAdmin';
@@ -112,8 +113,8 @@ export async function d4Status(req:Request){
  const connected=cfg.serviceMode&&state?.uid===c.s.uid&&state.authorized===true&&state.version===serviceVersion(cfg);
  if(!cfg.serviceMode)connectionIssue='setup';
  else if(connected){try{await checkService(c,cfg);verified=true;}catch{connectionIssue='folders';}}
- const cycle=(await c.db.get(c.db.path('integrationRequests','d4-cycle')))?.data;
- return {available:true,serviceMode:cfg.serviceMode,connected,connectionIssue,authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true,operationalAllowed:operationalInboxEnabled(),previewAllowed:previewInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
+ const cycle=(await c.db.get(c.db.path('integrationRequests',cfg.automaticIntake?'d4-automatic-cycle':'d4-cycle')))?.data;
+ return {available:true,serviceMode:cfg.serviceMode,connected,connectionIssue,authorized:verified,enabled:verified&&operationalInboxEnabled()&&state?.runEnabled===true&&(!cfg.automaticIntake||!!automaticIntakePolicy(cfg.automaticIntake)),operationalAllowed:operationalInboxEnabled(),previewAllowed:previewInboxEnabled(),pilotVerified:verified&&state?.pilotVersion===state?.version,lastAt:cycle?.lastAt??null,lastState:cycle?.lastState??null};
 }
 export async function d4Authorize(req:Request){
  requireFiscal(req.headers.get('origin')===origin&&req.headers.get('x-requested-with')==='XMLHttpRequest',403,'Origem não autorizada.');
@@ -178,7 +179,8 @@ export async function d4Schedule(req:Request){
  const state=(await c.db.get(statePath(c)))?.data;
  if(!cfg.serviceMode||state?.authorized!==true||state.version!==serviceVersion(cfg))return {state:'disabled'};
  const {transport,token}=await session(c,cfg);
- if(state.uid===c.s.uid&&state.pilotVersion===state.version&&cfg.automaticIntake){
+ if(cfg.automaticIntake!==undefined){
+  if(state.uid!==c.s.uid||state.pilotVersion!==state.version||state.runEnabled!==true||!operationalInboxEnabled())return {state:'disabled'};
   return runAutomaticIntake(c.db,transport,token,cfg.automaticIntake);
  }
  // A single exact, time-bounded server permit does not enable the general queue.
