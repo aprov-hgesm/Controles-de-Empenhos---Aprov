@@ -11,6 +11,7 @@ import {FiscalFirestore,requireFiscal} from './fiscalFirestore';
 import {operationalInboxEnabled,previewInboxEnabled} from './fiscalIntake';
 import {gateData} from './fiscalReceipt';
 import {runAuthorizedLiveIntake} from './liveIntake';
+import {runAutomaticIntake} from './automaticIntake';
 import {runInboxCycle,reconcileInboxPending,type InboxTransport} from './inboxProcessor';
 import {verifyFounderFirebaseRequest} from '../firebaseFounderAuth';
 import {verifyFounderSession} from '../sectorProvisioningAdmin';
@@ -24,7 +25,7 @@ const origin='https://emprovex.com.br';
 const prefix='projects/'+project+'/databases/'+firebase.firestoreDatabaseId+'/documents';
 const secrets='https://secretmanager.googleapis.com/v1/projects/'+project+'/secrets/';
 const configName='emprovex-entrada-config';
-type Config=OfflineConfig&{serviceMode:boolean;schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};pilot:{packageId:string;fileId:string;sha256:string};liveIntakePermit?:unknown;};
+type Config=OfflineConfig&{serviceMode:boolean;schedulerSubject:string;rootId:string;folders:Record<'Entrada'|'Pendentes'|'Concluídas',string>;probe:{id:string;sha256:string};pilot:{packageId:string;fileId:string;sha256:string};liveIntakePermit?:unknown;automaticIntake?:unknown;};
 function scope(){
  const uid=process.env.PRISMA_D4_FOUNDER_UID||'';
  requireFiscal(d4PilotEnabled(process.env)&&/^[A-Za-z0-9_-]{6,128}$/.test(uid),409,'Integração desativada.');
@@ -51,7 +52,7 @@ async function secret(c:Cloud,name:string,version:string){
 async function config(c:Cloud):Promise<Config>{
  const v=await secret(c,configName,'latest');
  requireFiscal(validateD4Config(v),503,'Configuração de Entrada pendente.');
- return {...validateConfig({clientId:v.clientId,clientSecret:v.clientSecret,origin,oauthMode:v.oauthMode,...c.s}),serviceMode:validServiceMode(v),schedulerSubject:v.schedulerSubject,rootId:v.rootId,folders:v.folders,probe:v.probe,pilot:v.pilot,liveIntakePermit:v.liveIntakePermit};
+ return {...validateConfig({clientId:v.clientId,clientSecret:v.clientSecret,origin,oauthMode:v.oauthMode,...c.s}),serviceMode:validServiceMode(v),schedulerSubject:v.schedulerSubject,rootId:v.rootId,folders:v.folders,probe:v.probe,pilot:v.pilot,liveIntakePermit:v.liveIntakePermit,automaticIntake:v.automaticIntake};
 }
 const statePath=(c:Cloud)=>c.db.path('integrationRequests','d4-authorization');
 async function connect(cfg:Config,token:string){
@@ -177,6 +178,9 @@ export async function d4Schedule(req:Request){
  const state=(await c.db.get(statePath(c)))?.data;
  if(!cfg.serviceMode||state?.authorized!==true||state.version!==serviceVersion(cfg))return {state:'disabled'};
  const {transport,token}=await session(c,cfg);
+ if(state.uid===c.s.uid&&state.pilotVersion===state.version&&cfg.automaticIntake){
+  return runAutomaticIntake(c.db,transport,token,cfg.automaticIntake);
+ }
  // A single exact, time-bounded server permit does not enable the general queue.
  if(state.uid===c.s.uid&&state.pilotVersion===state.version&&cfg.liveIntakePermit){
   const live=await runAuthorizedLiveIntake(c.db,transport,token,cfg.liveIntakePermit);
