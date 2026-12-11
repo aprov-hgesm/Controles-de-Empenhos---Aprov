@@ -263,7 +263,7 @@ test('Danuzio 5: abrir Notas Fiscais mostra NF pronta, origem discreta e PDF ori
   const card=page.getByTestId('invoice-record-'+source.key);
   await expect(card).toBeVisible();
   await expect(card.getByTestId('nf-origem-integracao')).toContainText(/Origem: Gmail · Cadastrada em/);
-  await expect(card.getByText('R$ 10,00',{exact:true})).toBeVisible();
+  await expect(card.getByRole('paragraph').filter({hasText:/^R\$\s*10,00$/})).toBeVisible();
   await expect(card.getByTitle('Editar Nota Fiscal')).toBeVisible();
   await expect(card.getByRole('button',{name:'Confirmar cadastro',exact:true})).toHaveCount(0);
   const download=page.waitForEvent('download');

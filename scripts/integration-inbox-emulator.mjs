@@ -237,13 +237,17 @@ await check('D5 Gmail PDF + JSON: private pilot, ordinary NF record, balance, sa
  assert.equal(result(replay).recordKey,s.key);
  assert.deepEqual(await readDoc('empenhos',s.empenho),received);
 });
-await check('D5 bad ficha and insufficient saldo are visible, not posted',async()=>{
+await check('D5 bad ficha, insufficient saldo and a return are visible, not posted',async()=>{
  const s=await scenario(scope,'980021','D5LOW',{queue:false,staging:false,available:1,price:'7',total:'14.00'});
  const base={versao:1,emitente:s.meta.emitente,destinatario:s.meta.destinatario,serie:'1',numero:'980021',data:s.meta.data,total:s.meta.total,
   itens:s.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:s.meta.total}))};
  // Bad ficha has a separate PDF digest and must never fall through to OCR.
  const bad=await scenario(scope,'980022','D5BAD',{queue:false,staging:false,available:10,price:'9',total:'18.00'});
- for(const [id,fixture,data] of [['d5-low',s,base],['d5-bad',bad,{...base,numero:'980022',total:'99.00'}]]){
+ const ret=await scenario(scope,'980023','D5RETURN',{queue:false,staging:false,available:10,price:'11',total:'22.00'});
+ const retorno={...base,versao:2,numero:'980023',total:ret.meta.total,
+  itens:ret.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:ret.meta.total})),
+  operacao:{tipo:'0',finalidade:'4',natureza:'DEVOL VENDAS COMBUSTIVEL',cfops:['1662']}};
+ for(const [id,fixture,data] of [['d5-low',s,base],['d5-bad',bad,{...base,numero:'980022',total:'99.00'}],['d5-return',ret,retorno]]){
   const fileId=id+'-pdf';
   pack(id,job(id+'-req','pre-cadastrar-nf',{fileId,sha256:sha(fixture.bytes),notaPreparada:data},'gmail'),{id:fileId,bytes:fixture.bytes});
  }
@@ -252,7 +256,12 @@ await check('D5 bad ficha and insufficient saldo are visible, not posted',async(
  const rows=await panel.list(scope);
  assert.match(rows.find(p=>p.chave===result('d5-low').queueId).conflitos.join(' '),/saldo/i);
  assert.match(rows.find(p=>p.chave===result('d5-bad').queueId).conflitos.join(' '),/soma/i);
- for(const fixture of [s,bad]){
+ const devolucao=rows.find(p=>p.chave===result('d5-return').queueId);
+ assert.equal(devolucao.numero,'980023');
+ assert.equal(devolucao.resultado,'revisao');
+ assert.equal(devolucao.candidatos.length,0);
+ assert.match(devolucao.conflitos.join(' '),/devolução/i);
+ for(const fixture of [s,bad,ret]){
   assert.equal(await readDoc('invoices',fixture.key),undefined);
   assert.equal((await readDoc('empenhos',fixture.empenho)).items[0].received,0);
  }
