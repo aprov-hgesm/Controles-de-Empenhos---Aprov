@@ -1,11 +1,12 @@
 import {
+  getDoc,
   getDocs,
   setDoc,
   deleteDoc,
   runTransaction,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { getInvoiceRecordKey } from './invoiceIdentity';
 import { invalidateInvoiceDisplayHistoryCache } from './historicalInvoiceQueries';
 import { Empenho, Alert, Invoice, Comissao, CronogramaEmpenho, CronogramaEmailEnvio, SupplierContact } from './types';
@@ -200,11 +201,25 @@ interface CommitInvoiceReceiptChangesInput {
   previousInvoiceRecordKey?: string;
 }
 
+async function fiscalManualLifecycle<T>(userId:string,action:string,data:object):Promise<T|null>{
+  const scope=getCurrentOperationalScope(userId);
+  if(scope.workspaceId!=='hgesm-aprov')return null;
+  const gate=await getDoc(operationalSettingsDocRef(scope,'fiscalReceiptV2'));
+  if(!gate.exists())return null;
+  if(gate.data().enabled!==true)throw Error('Confirmação fiscal bloqueada nesta UG.');
+  const user=auth.currentUser;if(!user||user.uid!==userId)throw Error('Sessão alterada.');
+  const token=await user.getIdToken();
+  if(auth.currentUser!==user)throw Error('Sessão alterada.');
+  const response=await fetch('/api/notas-fiscais/manual',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({action,data})});
+  const result=await response.json();if(!response.ok)throw Error(result.erro||'Não foi possível concluir a operação fiscal.');
+  return result as T;
+}
+
 export async function commitInvoiceReceiptChanges(
   userId: string,
   changes: CommitInvoiceReceiptChangesInput
 ): Promise<CommitInvoiceReceiptLifecycleResult> {
-  const result = await commitInvoiceReceiptLifecycle(userId, changes);
+  const result = await fiscalManualLifecycle<CommitInvoiceReceiptLifecycleResult>(userId,'receipt',changes) ?? await commitInvoiceReceiptLifecycle(userId, changes);
   invalidateInvoiceDisplayHistoryCache();
   return result;
 }
@@ -214,7 +229,7 @@ export async function commitInvoiceDeletion(
   updatedEmpenho: Empenho,
   invoiceRecordKey: string
 ): Promise<CommitInvoiceDeletionLifecycleResult> {
-  const result = await commitInvoiceDeletionLifecycle(userId, {
+  const result = await fiscalManualLifecycle<CommitInvoiceDeletionLifecycleResult>(userId,'delete',{updatedEmpenho,invoiceRecordKey}) ?? await commitInvoiceDeletionLifecycle(userId, {
     updatedEmpenho,
     invoiceRecordKey,
   });
@@ -227,7 +242,7 @@ export async function commitAllInvoicesDeletion(
   updatedEmpenhos: Empenho[],
   invoiceRecordKeys: string[]
 ): Promise<CommitAllInvoicesDeletionLifecycleResult> {
-  const result = await commitAllInvoicesDeletionLifecycle(userId, {
+  const result = await fiscalManualLifecycle<CommitAllInvoicesDeletionLifecycleResult>(userId,'bulk-delete',{updatedEmpenhos,invoiceRecordKeys}) ?? await commitAllInvoicesDeletionLifecycle(userId, {
     updatedEmpenhos,
     invoiceRecordKeys,
   });

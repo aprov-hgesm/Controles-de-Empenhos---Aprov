@@ -1145,7 +1145,7 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
 
                     {fiscalMode&&!editingInvoice&&<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {([['emitente','CNPJ do emitente'],['serie','Série da NF-e'],['destinatario','CNPJ do destinatário'],['total','Total do DANFE (R$)']] as const).map(([key,label])=><label key={key} className="text-xs font-bold text-gray-600">{label}<input value={fiscal[key]} onChange={e=>setFiscal(old=>({...old,[key]:e.target.value,reviewed:false}))} className="mt-1 w-full rounded-xl border p-3 text-sm" inputMode={key==='serie'?'numeric':key==='total'?'decimal':'text'}/></label>)}
-                      <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={fiscal.reviewed} onChange={e=>setFiscal(old=>({...old,reviewed:e.target.checked}))}/> Conferi a série, o destinatário, os itens e os valores no PDF.</label>
+                      <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={fiscal.reviewed} onChange={e=>setFiscal(old=>({...old,reviewed:e.target.checked}))}/> Cadastro com série verificada (opcional): conferi os dados no PDF.</label>
                     </div>}
                     <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
                       <input ref={nfPdfInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={handleNfPdfSelection} />
@@ -1157,7 +1157,7 @@ export function NotasFiscaisView({ context }: NotasFiscaisViewProps) {
                           ) : editingInvoice?.notaFiscalPdf ? (
                             <p className="text-xs font-semibold text-gray-600 truncate mt-1">Atual: {editingInvoice.notaFiscalPdf.originalName}. Selecione outro PDF somente para substituir.</p>
                           ) : (
-                            <p className="text-xs text-gray-500 font-medium mt-1">{fiscalMode?'Obrigatório para o cadastro fiscal: DANFE em PDF, inclusive PDF de foto.':'Opcional. Anexe o PDF digitalizado da NF; o arquivo ficará em armazenamento privado.'}</p>
+                            <p className="text-xs text-gray-500 font-medium mt-1">{fiscalMode&&fiscal.reviewed?'Obrigatório quando a série fiscal foi conferida.':'Opcional. Anexe o PDF digitalizado da NF; o arquivo ficará em armazenamento privado.'}</p>
                           )}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">

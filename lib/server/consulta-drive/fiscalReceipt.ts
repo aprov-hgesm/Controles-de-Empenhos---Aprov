@@ -94,6 +94,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       for(const q of matching)closePending(q);
       return {state:'existente',invoice:existing.data as Invoice};
     }
+    requireFiscal(!intakeSource||!Array.isArray(lock?.data.manualExclusions)||!lock.data.manualExclusions.some((s:unknown)=>s==='*'||s===meta.serie),409,'NF excluída ou corrigida manualmente; não recadastrar automaticamente.');
     requireFiscal(!deleted,409,'Empenho em exclusão.');
     requireFiscal(!pdfOwner||pdfOwner.data.recordKey===key,409,'PDF já vinculado a outra identidade fiscal.');
     // Bounded transactional legacy scan: historical numbers/record keys may be padded and missing supplier/series.
@@ -140,7 +141,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     tx.put(empPath,{...next,userId:db.scope.uid});
     tx.put(invoicePath,{...invoice,userId:db.scope.uid});
     tx.put(pdfLock,{ug:db.scope.ug,recordKey:key,hash:pdf.storage!.sha256});
-    tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
+    tx.put(lockPath,{...lock?.data,ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
     if(queued)closePending(queued);
     for(const q of matching)closePending(q);
     if(beforeCommit)beforeCommit(); // injection only by direct test; never a request parameter
@@ -183,12 +184,12 @@ export async function enqueueReviewedFiscal(db:FiscalFirestore,input:{metadata:u
       // A confirmed/rejected row is never reopened silently. New disagreement requires explicit review.
       requireFiscal(!['confirmada','rejeitada'].includes(peer.data.state),409,'Pendência tratada; divergência exige revisão.');
       tx.put(peer.path,{...peer.data,state,revision:peer.data.revision+1,evidence:duplicate?old:[...old,evidence]});
-      tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
+      tx.put(lockPath,{...lock?.data,ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
       return {state,id:peer.path.split('/').at(-1),duplicate};
     }
     const state=review?'revisão manual':'recebida';
     tx.put(queuePath,{ug:db.scope.ug,state,revision:1,origin:input.origin,metadata:meta,pdf,evidence:[evidence],createdAt:now});
-    tx.put(lockPath,{ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
+    tx.put(lockPath,{...lock?.data,ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
     return {state,id,duplicate:false};
   });
 }
