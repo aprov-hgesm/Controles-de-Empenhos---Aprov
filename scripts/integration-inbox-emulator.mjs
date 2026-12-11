@@ -276,6 +276,36 @@ await check('D5 bad ficha, insufficient saldo and a return are visible, not post
   assert.equal((await readDoc('empenhos',fixture.empenho)).items[0].received,0);
  }
 });
+await check('D5 shadow pilot writes only a transport receipt, never a fiscal draft, NF or balance',async()=>{
+ const s=await scenario(scope,'980024','D5SHADOW',{queue:false,staging:false,available:10,price:'13',total:'26.00'});
+ const id='d5-shadow',attachment='d5-shadow-pdf';
+ const nf={versao:2,emitente:s.meta.emitente,destinatario:s.meta.destinatario,serie:s.meta.serie,numero:s.meta.numero,data:s.meta.data,total:s.meta.total,
+  itens:s.meta.itens.map(({description,unit,quantity,price})=>({description,unit,quantity,price,subtotal:s.meta.total})),
+  operacao:{tipo:'1',finalidade:'1',natureza:'Venda de mercadorias',cfops:['5102']}};
+ const pkg=prepareFiscalEnvelope({...scope,packageId:id,origin:'gmail',sourceId:'d5-shadow-msg',note:nf,pdf:s.bytes,dryRun:true},scope);
+ pack(id,JSON.parse(pkg.manifest(attachment)),{id:attachment,bytes:s.bytes});
+ const initial=await readDoc('empenhos',s.empenho);
+ const draftCount=()=>db.transaction(tx=>tx.list('fiscalQueue')).then(rows=>rows.length);
+ const count=await draftCount();
+ await runInboxCycle(db,request,transport,{previewOnly:true});
+ const simulated=result(id);
+ assert.equal(simulated.operacao,'simular-entrada-fiscal');
+ assert.equal(simulated.dados.empenho,s.empenho);
+ assert.equal(simulated.dados.mapeamento[0].itemId,'A');
+ assert.equal(simulated.dados.baixa,false);
+ assert.equal(parent(id),folders['Concluídas']);
+ assert.equal(await draftCount(),count);
+ assert.equal(await readDoc('invoices',s.key),undefined);
+ assert.deepEqual(await readDoc('empenhos',s.empenho),initial);
+ // Same operation is forbidden outside preview even in test.
+ const nonpilot='d5-shadow-denied',outPdf='d5-shadow-denied-pdf';
+ pack(nonpilot,job('d5-shadow-denied-job','simular-entrada-fiscal',{fileId:outPdf,sha256:sha(s.bytes),notaPreparada:nf},'gmail'),{id:outPdf,bytes:s.bytes});
+ await run();
+ assert.equal(parent(nonpilot),folders.Pendentes);
+ assert.match(result(nonpilot).motivo,/apenas no piloto/);
+ assert.equal(await draftCount(),count);
+ assert.deepEqual(await readDoc('empenhos',s.empenho),initial);
+});
 await check('bounded rotating window reaches later packages',async()=>{
  const ids=Array.from({length:95},(_,n)=>'pkg-'+String(n).padStart(3,'0')),seen=new Set();
  for(let n=0;n<4;n++){const window=inboxWindow(ids,n*120000);assert.equal(window.length,30);window.forEach(id=>seen.add(id));}

@@ -29,3 +29,9 @@ test('falha na entrega do PDF ou na reserva não publica ficha incompleta',async
   assert.throws(()=>prepareFiscalEnvelope({...args,...x}));
  }
 });
+
+test('a simulação usa operação isolada e não confunde seu identificador com o pré-cadastro',()=>{
+ const shadow=prepareFiscalEnvelope({...args,dryRun:true});
+ assert.equal(JSON.parse(shadow.manifest('file-test')).operacao,'simular-entrada-fiscal');
+ assert.notEqual(shadow.jobId,prepareFiscalEnvelope(args).jobId);
+});

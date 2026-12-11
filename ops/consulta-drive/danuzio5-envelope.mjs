@@ -7,19 +7,20 @@ const id=/^[A-Za-z0-9_-]{1,100}$/;
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const pdfLimit=10*1024*1024;
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
-export function prepareFiscalEnvelope({workspace,ug,packageId,origin,sourceId,gmailThreadId,neRefs=[],note,pdf}, scope={workspace:'hgesm-aprov',ug:'160416'}){
+export function prepareFiscalEnvelope({workspace,ug,packageId,origin,sourceId,gmailThreadId,neRefs=[],note,pdf,dryRun=false}, scope={workspace:'hgesm-aprov',ug:'160416'}){
  assert(workspace===scope.workspace&&ug===scope.ug,'Conta fundadora não corresponde ao escopo.');
  assert(typeof packageId==='string'&&id.test(packageId)&&typeof sourceId==='string'&&id.test(sourceId),'Identidade da origem inválida.');
+ assert(typeof dryRun==='boolean','Modo de envio inválido.');
  assert(origin==='gmail'||origin==='chat','Origem fiscal inválida.');
  assert(gmailThreadId===undefined||origin==='gmail'&&typeof gmailThreadId==='string'&&/^[a-f0-9]{16,32}$/i.test(gmailThreadId),'Conversa do Gmail inválida.');
  assert(Array.isArray(neRefs)&&neRefs.length<=8&&neRefs.every(v=>typeof v==='string'&&/^20\d{2}NE\d{1,6}$/i.test(v)),'Referência de NE inválida.');
  assert(Buffer.isBuffer(pdf)&&pdf.length>5&&pdf.length<=pdfLimit&&pdf.subarray(0,5).toString()==='%PDF-','Arquivo original não é um PDF válido.');
  assert(validarNotaPreparada(note).ok,'Ficha não passou na validação; não preparar para cadastro.');
  const original=Buffer.from(pdf), rawNote=JSON.stringify(note); // freeze input values before the first upload
- const sha256=digest(original), jobId=origin+'-'+digest(Buffer.from([workspace,ug,sourceId,sha256].join(':')));
+ const sha256=digest(original), jobId=origin+'-'+digest(Buffer.from([workspace,ug,dryRun?'simulacao':'entrada',sourceId,sha256].join(':')));
  const manifest=fileId=>{
   assert(typeof fileId==='string'&&id.test(fileId),'ID do PDF não confirmado pelo Drive.');
-  const value=Buffer.from(JSON.stringify({version:1,id:jobId,workspace,ug,origem:origin,operacao:'pre-cadastrar-nf',
+  const value=Buffer.from(JSON.stringify({version:1,id:jobId,workspace,ug,origem:origin,operacao:dryRun?'simular-entrada-fiscal':'pre-cadastrar-nf',
    parametros:{fileId,sha256,documentoOrigem:'pdf',...(neRefsSnapshot.length?{referenciasNe:neRefsSnapshot}:{}),...(gmailThreadId?{gmailThreadId}:{}),notaPreparada:JSON.parse(rawNote)}}));
   assert(value.length<=64000,'Pacote acima do limite de leitura.');
   return value;

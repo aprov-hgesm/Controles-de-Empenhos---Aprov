@@ -59,3 +59,7 @@ A ficha de versão 2 também pode trazer `operacao` com `tipo`, `finalidade`, `n
 ### Remetente: usar a Entrada que já existe
 
 O preparador `ops/consulta-drive/danuzio5-envelope.mjs` reaproveita o contrato de reserva da integração D4. Ele valida a ficha, gera identidade reproduzível pela origem + resumo criptográfico, exige ID do PDF confirmado e ordena os três arquivos: PDF original, reserva privada e `solicitacao.json` por último. A falha em qualquer uma das duas primeiras gravações não disponibiliza a solicitação ao servidor. O adaptador que grava e confere bytes deve ser o Drive autorizado do Aprov; o teste usa esse preparador com transporte simulado e o Firestore local. Não retira permissões, não liga agendamento e não habilita baixa real.
+
+### Piloto institucional sem registro fiscal
+
+Para o primeiro ensaio na conta fundadora, montar o pacote com `dryRun: true` (operação `simular-entrada-fiscal`). O executor existente, exclusivamente em modo de prévia, confere PDF e ficha, consulta os empenhos atuais e devolve um recibo privado com o vínculo sugerido ou o motivo da exceção. Nunca cria pendência fiscal confirmável, não cadastra NF, não reserva PDF oficial e não altera saldo. A operação não é aceita na rota operacional. A finalidade é confirmar com segurança o caminho institucional e a permanência do servidor sem o navegador, sem ter de excluir ou estornar uma NF. Essa operação não constitui autorização para ativar ou promover uma revisão.
