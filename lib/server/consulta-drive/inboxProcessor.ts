@@ -27,7 +27,7 @@ const sha=(v:string|Uint8Array)=>createHash('sha256').update(v).digest('hex');
 const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const hashPattern=/^[a-f0-9]{64}$/;
 const now=()=>new Date().toISOString();
-type CycleOptions={operational?:boolean;previewOnly?:boolean;packageIds?:string[];deadline?:number};
+type CycleOptions={operational?:boolean;previewOnly?:boolean;documentOnly?:boolean;packageIds?:string[];deadline?:number};
 const operations=['simular-entrada-fiscal','pre-cadastrar-nf','obter-ne','obter-nf','buscar-nf','consultar-empenho','consultar-cronograma','preparar-cronograma'] as const;
 type Operation=typeof operations[number];
 type Job={version:1;id:string;workspace:string;ug:string;origem:'chat'|'gmail'|'eleonor'|'drive';operacao:Operation;parametros:Data};
@@ -141,12 +141,13 @@ function compact(r:Result){
   return {...rest,anexos:anexos?.map(({nome,sha256})=>({nome,sha256}))||[]};
 }
 function enabled(options?:CycleOptions){requireFiscal(fiscalEmulator()||options?.operational===true&&operationalInboxEnabled()||options?.previewOnly===true&&previewInboxEnabled(),409,'Processador não autorizado.');}
-async function processPackage(db:FiscalFirestore,request:Request,transport:InboxTransport,packageId:string,operational=false,previewOnly=false){
+async function processPackage(db:FiscalFirestore,request:Request,transport:InboxTransport,packageId:string,operational=false,previewOnly=false,documentOnly=false){
   let raw:unknown,j:Job;
   try{raw=await transport.read(packageId);}catch(e){
     // A transport failure is not an invalid request: leave the original in Entrada for recovery.
     return {packageId,state:'retomar',motivo:errorText(e)};
   }
+  if(documentOnly&&(!raw||typeof raw!=='object'||(raw as Data).version!==1||!['obter-ne','obter-nf','buscar-nf','consultar-empenho','consultar-cronograma'].includes((raw as Data).operacao)))return {packageId,state:'ignorado'};
   if(previewOnly&&(!raw||typeof raw!=='object'||!['pre-cadastrar-nf','simular-entrada-fiscal'].includes((raw as Data).operacao)))return {packageId,state:'ignorado'};
   try{j=validate(raw,db);}catch(e){
     if(previewOnly)return {packageId,state:'ignorado'};
@@ -217,7 +218,7 @@ export async function runInboxCycle(db:FiscalFirestore,request:Request,transport
   const results=[];
   for(const packageId of options?.packageIds??inboxWindow(packages)){
     if(options?.deadline&&Date.now()>=options.deadline)break;
-    try{requireFiscal(idPattern.test(packageId),422,'Pacote inválido.');results.push(await processPackage(db,request,transport,packageId,options?.operational,options?.previewOnly));}
+    try{requireFiscal(idPattern.test(packageId),422,'Pacote inválido.');results.push(await processPackage(db,request,transport,packageId,options?.operational,options?.previewOnly,options?.documentOnly));}
     catch(e){results.push({packageId,state:'retomar',motivo:errorText(e)});}
   }
   return {verificados:results.length,resultados:results};

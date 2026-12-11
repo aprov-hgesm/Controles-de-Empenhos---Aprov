@@ -52,7 +52,9 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
   const observed=queuePath?await db.get(queuePath):null;
   requireFiscal(!queuePath||observed&&observed.data.ug===db.scope.ug,404,'Pendência não localizada.');
   const meta=fiscalMeta(queuePath?observed?.data.metadata:input.metadata,gate);
-  const pdf=pdfValid(queuePath?observed?.data.pdf:input.pdf,meta,gate,db.scope.workspace,input.empenho);
+  const automaticDraft=!!(queuePath&&intakeSource&&observed?.data.automaticException===true&&observed.data.draft===true);
+  const pdf=pdfValid(automaticDraft?input.pdf:queuePath?observed?.data.pdf:input.pdf,meta,gate,db.scope.workspace,input.empenho);
+  requireFiscal(!automaticDraft||observed?.data.inputSha===pdf.storage!.sha256&&observed.data.definitiveFileId===pdf.storage!.objectKey,409,'Original da pendência divergente.');
   // All external storage checks precede the Firestore transaction. Inside it, bind the exact immutable digest/reference and revision.
   await verifyPdf(pdf,meta);
   const key=fiscalKey(meta),invoicePath=db.path('invoices',key),empPath=db.path('empenhos',input.empenho),lockPath=db.path('fiscalNumberLocks',fiscalNumberGroup(meta)),deletionLock=db.path('settings','empenhoDelete_'+input.empenho);
@@ -63,7 +65,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     requireFiscal(currentGate.recipientCnpj===gate.recipientCnpj&&currentGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração fiscal alterada.');
     requireFiscal(staged&&staged.data.recordKey===key&&staged.data.ug===db.scope.ug&&staged.data.objectKey===pdf.storage!.objectKey&&staged.data.empenho===input.empenho&&staged.data.size===pdf.size&&staged.data.folderKey===gate.invoicesFolderId,409,'PDF não possui reserva documental definitiva.');
     if(queued){
-      requireFiscal(queued.data.ug===db.scope.ug&&fingerprint(fiscalMeta(queued.data.metadata,currentGate))===hash&&samePdf(pdf,queued.data.pdf),409,'Evidência da pendência alterada.');
+      requireFiscal(queued.data.ug===db.scope.ug&&fingerprint(fiscalMeta(queued.data.metadata,currentGate))===hash&&(automaticDraft?queued.data.inputSha===pdf.storage!.sha256&&queued.data.definitiveFileId===pdf.storage!.objectKey:samePdf(pdf,queued.data.pdf)),409,'Evidência da pendência alterada.');
       if(queued.data.state==='confirmada'&&queued.data.recordKey===key&&existing?.data.fiscalFingerprint===hash)return {state:'existente',invoice:existing.data as Invoice};
       requireFiscal(queued.data.state==='recebida'&&queued.data.revision===input.revision&&queued.updateTime===observed?.updateTime,409,'Pendência vencida ou exige revisão.');
     }else requireFiscal(!queuePath,404,'Pendência não localizada.');
@@ -71,6 +73,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     const matching:typeof pending=[];
     for(const q of pending){
       if(q.path===queuePath||q.data.ug!==db.scope.ug||['confirmada','rejeitada'].includes(q.data.state))continue;
+      if(q.data.automaticException===true&&!q.data.draft&&!q.data.pdf)continue; // A notice without evidence is not a second fiscal record.
       const m=q.data.metadata||{};
       if(normalizeInvoiceNumber(m.numero)!==meta.numero)continue;
       const collision=classifyFiscalCollision(meta,{emitente:m.emitente,numero:m.numero,serie:m.serie,seriesVerified:m.seriesVerified},true);
@@ -82,7 +85,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       requireFiscal(collision==='same'&&q.data.state==='recebida'&&fingerprint(fiscalMeta(m,currentGate))===hash,409,'Outra pendência com identidade divergente ou ambígua exige revisão.');
       matching.push(q);
     }
-    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,state:'confirmada',recordKey:key,revision:q.data.revision+1});
+    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,...(automaticDraft&&q.path===queuePath?{draft:false,pdf,reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()}:{}),state:'confirmada',recordKey:key,revision:q.data.revision+1});
     if(existing){
       if(intakeSource)requireFiscal(existing.data.empenhoId===input.empenho&&existing.data.notaFiscalPdf&&samePdf(pdf,existing.data.notaFiscalPdf),409,'NF existente com outro vínculo ou documento.');
       requireFiscal(existing.data.fiscalFingerprint===hash&&existing.data.fiscalUg===db.scope.ug,409,'NF existente com divergência fiscal; revisar.');

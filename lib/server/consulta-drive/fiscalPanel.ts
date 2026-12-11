@@ -47,6 +47,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
       if(!preview)gateData((await db.get(gatePath))?.data,scope.ug);
       const q=await db.get(db.path('fiscalQueue',id));if(!q||q.data.ug!==scope.ug||preview&&q.data.previewOnly!==true)return null;
       if(q.data.draft===true)return draftBytes(db,q.data,await originalReader());
+      if(q.data.automaticException===true&&q.data.inputProvider==='drive-private-package')return draftBytes(db,q.data,await originalReader());
       if(!q.data.pdf)return null;
       const pdf=q.data.pdf as InvoicePdfDocument;
       await verifyDefinitivePdf(db,request,pdf);

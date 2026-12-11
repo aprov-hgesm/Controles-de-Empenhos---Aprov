@@ -31,4 +31,5 @@ export async function recordAutomaticException(db:FiscalFirestore,transport:Inbo
   }
   tx.put(path,{...original,ug:db.scope.ug,state:'revisão manual',revision:old?old.data.revision+1:1,origin:raw.origem+'-pdf',metadata:{...metadata,reviewed:false,seriesVerified:false,warnings:[...(metadata.warnings||[]),reason]},automaticException:true,automaticReason:reason,provenance,createdAt:old?.data.createdAt||new Date().toISOString()});
  });
+ return id;
 }

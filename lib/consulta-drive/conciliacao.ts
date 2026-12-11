@@ -116,7 +116,8 @@ function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'expli
         opcoes = opcoes.filter(item => nomesExatos.includes(item));
         if (!opcoes.length) { motivo('descrição aponta para outro item do empenho'); continue; }
       } else {
-        opcoes = opcoes.filter(item => descricaoProxima(linha.descricao,item.name));
+        const generico=modo==='explicita'&&/^(ROTULO|CODIGO|REFERENCIA|DESCRICAO)\b/.test(nome)&&!/\d/.test(nome);
+        opcoes = opcoes.filter(item => modo==='explicita'&&!!linha.itemCompraNumber||generico||descricaoProxima(linha.descricao,item.name));
         if (!opcoes.length) { motivo('descrição não corresponde com segurança'); continue; }
       }
     } else {

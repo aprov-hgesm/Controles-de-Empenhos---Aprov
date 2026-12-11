@@ -36,7 +36,7 @@ export async function confirmPreparedIntake(db:FiscalFirestore,transport:InboxTr
  requireFiscal(!prior||priorEmp&&priorMatches,409,'NF existente com outra evidência ou empenho. Confira o cadastro anterior.');
  const empenho=priorEmp?.id||candidate?.empenhoId;
  const revision=priorEmp?.revision??candidate?.revisao??0;
- requireFiscal(empenho&&(prior||selected.resultado==='unico')&&Number.isSafeInteger(revision),409,selected.motivos.join(' · ').slice(0,240)||'Não há empenho compatível e único com saldo.');
+ requireFiscal(empenho&&(prior||selected.resultado==='unico')&&Number.isSafeInteger(revision),422,selected.motivos.join(' · ').slice(0,240)||'Não há empenho compatível e único com saldo.');
  let pdf:InvoicePdfDocument;
  if(prior&&priorMatches&&priorPdf){
   const requested=options.references.flatMap(r=>extrairReferenciasNe(r));

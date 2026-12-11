@@ -181,7 +181,10 @@ export async function d4Schedule(req:Request){
  const {transport,token}=await session(c,cfg);
  if(cfg.automaticIntake!==undefined){
   if(state.uid!==c.s.uid||state.pilotVersion!==state.version||state.runEnabled!==true||!operationalInboxEnabled())return {state:'disabled'};
-  return runAutomaticIntake(c.db,transport,token,cfg.automaticIntake);
+  const result=await runAutomaticIntake(c.db,transport,token,cfg.automaticIntake,state.version);
+  // Keep the established read-only integration available; never run historical fiscal packages.
+  if(result.state==='success')await runInboxCycle(c.db,new Request('http://localhost/d4-documents',{method:'POST',headers:{'x-emprovex-drive-token':token}}),transport,{operational:true,documentOnly:true,deadline:Date.now()+10000});
+  return result;
  }
  // A single exact, time-bounded server permit does not enable the general queue.
  if(state.uid===c.s.uid&&state.pilotVersion===state.version&&cfg.liveIntakePermit){
