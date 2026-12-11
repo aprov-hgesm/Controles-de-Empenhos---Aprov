@@ -75,7 +75,8 @@ async function execute(db:FiscalFirestore,request:Request,j:Job,transport:InboxT
         /^[a-f0-9]{16,32}$/i.test(p.gmailThreadId),422,'Referência do Gmail inválida.');
       provenance.gmailThreadId = p.gmailThreadId;
     }
-    const r=previewOnly?await ingestPreviewPdf(db,packageId,p.fileId,{...input,origin},transport,provenance):operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
+    if(p.notaPreparada!==undefined)requireFiscal(previewOnly&&(j.origem==='chat'||j.origem==='gmail'),422,'Ficha estruturada disponível apenas no piloto do Gmail/chat.');
+    const r=previewOnly?await ingestPreviewPdf(db,packageId,p.fileId,{...input,origin},transport,provenance,p.notaPreparada):operational?await ingestOperationalPdf(db,packageId,p.fileId,{...input,origin},transport):await ingestDemoPdf(db,p.fileId,{...input,origin});
     if(r.state==='existente'||r.state==='confirmada')return reply(j.id,j.operacao,'concluida','NF já registrada; nenhuma nova baixa.',{recordKey:r.recordKey||undefined});
     return reply(j.id,j.operacao,'pendente',r.state==='revisão manual'?'Conferência documental necessária.':'Pré-cadastro realizado; aguarda confirmação humana.',{queueId:r.id});
   }

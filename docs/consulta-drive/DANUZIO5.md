@@ -22,3 +22,26 @@ Base: main após a publicação da revisão 68. Reaproveitados o transporte priv
 5. Homologar no emulador com valor igual em dois itens, NE incompatível, duas linhas concorrentes, reenvio Gmail/chat/manual, tentativa fora da conta fundadora, cancelamento, reprocessamento após falha de PDF e inconsistência de total. Em ambiente real, fazer prova de transporte sem baixa e confirmar o PDF definitivo e o backup às 22h intacto. Só depois liberar, em fase separada, a transação de servidor da entrada, com liga/desliga próprio e revisão de permissões; não habilitar o modo antigo indiscriminadamente. Reversão desliga a ingestão e preserva os lançamentos auditados; correções contábeis pelo fluxo próprio, nunca por exclusão em lote.
 
 Referência sobre leitura de anexos Gmail: https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get
+
+## Simplificação: PDF original + ficha JSON do ChatGPT
+
+Usar a Entrada privada já existente. Separar origem pela ficha, não por outro conjunto de pastas, rotinas ou duplicação de PDF. Uma subpasta por documento/pacote segue o transporte atual. O ChatGPT lê o PDF e o e-mail, propõe o vínculo com NE quando houver evidência e grava o PDF primeiro e a ficha por último. A presença da ficha completa é o sinal de que o pacote pode ser processado. A origem do Gmail/chat é registrada por ID, não por URL fornecida no texto de um documento. O arquivo não é interpretado como ferramenta ou ação comandada pelo fornecedor.
+
+Usar o envelope existente `pre-cadastrar-nf` em modo piloto, com `parametros.fileId` e `parametros.sha256` para o PDF, `referenciasNe` e `gmailThreadId` quando conhecidos, e `parametros.notaPreparada` para os dados. Essa ficha é JSON versionado, não Markdown; a explicação legível pode ser exibida na própria aba Avisos. Os campos monetários e quantidades usam strings decimais com ponto. A linha fiscal preserva o descritivo da NF; o descritivo oficial e o ID do item da NE são buscados no próprio Emprovex durante a conciliação. Não substituir a fonte original por uma descrição normalizada.
+
+```json
+{
+  "versao": 1,
+  "emitente": "00000000000000",
+  "destinatario": "11111111111111",
+  "serie": "1",
+  "numero": "4001",
+  "data": "2026-12-11",
+  "total": "30.00",
+  "itens": [
+    {"description":"Arroz parboilizado 5 kg","unit":"UN","quantity":"3","price":"10.00","subtotal":"30.00"}
+  ]
+}
+```
+
+Exemplo de estrutura com identificadores fictícios, não uma autorização nem uma NF válida. O piloto verifica PDF/escopo/hash, formato, data e aritmética da ficha, e usa o JSON em vez de executar OCR novamente. Se a ficha estiver presente mas inválida, entra como pendência; um PDF avulso sem ficha mantém o caminho anterior. PDF íntegro prova que o arquivo não mudou, não que a leitura do ChatGPT está correta. Nenhuma ficha pode declarar um ateste ou marcar série como verificada. Para habilitação futura, comprovar a procedência autenticada do produtor, reservar PDF definitivo e revalidar fornecedor, destinatário, duplicidade, vínculo e saldo atual em transação. Se o PDF já tiver pré-cadastro, preservar o registro existente até um fluxo específico de correção, em vez de substituí-lo automaticamente.

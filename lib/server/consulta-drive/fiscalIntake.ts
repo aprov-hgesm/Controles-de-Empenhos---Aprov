@@ -1,5 +1,6 @@
 // Isolated preview of the private-folder -> fiscal queue handoff. No financial write on ingest.
 import {createHash} from 'node:crypto';
+import {validarNotaPreparada} from './notaPreparada.mjs';
 import {extractDanfe} from '../../../ops/consulta-drive/danfe-extract.mjs';
 import {MAX_WORKSPACE_PDF_UPLOAD_BYTES,assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 import {fiscalIdentity,fiscalKey,classifyFiscalCollision} from '../../danfeIdentity';
@@ -48,19 +49,24 @@ export async function ingestOperationalPdf(db:FiscalFirestore,packageId:string,f
   return ingestPdf(db,fileId,input,packageId);
 }
 type InboxProvenance = { referenciasNe?: string[]; gmailThreadId?: string };
-export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader,provenance?:InboxProvenance){
+export async function ingestPreviewPdf(db:FiscalFirestore,packageId:string,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},originals:OriginalReader,provenance?:InboxProvenance,notaPreparada?:unknown){
   requireFiscal(previewInboxEnabled()&&!!originals&&/^[A-Za-z0-9_-]{1,200}$/.test(packageId)&&/^[A-Za-z0-9_-]{1,200}$/.test(fileId),403,'Pré-cadastro piloto não autorizado.');
-  return ingestPdf(db,fileId,input,packageId,true,provenance);
+  return ingestPdf(db,fileId,input,packageId,true,provenance,notaPreparada);
 }
-async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false,provenance?:InboxProvenance){
+async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;origin:Origin;name:string},packageId?:string,preview=false,provenance?:InboxProvenance,notaPreparada?:unknown){
   const {bytes,origin,name}=input;
   requireFiscal(Buffer.isBuffer(bytes)&&bytes.length<=(packageId?MAX_WORKSPACE_PDF_UPLOAD_BYTES:500000)&&validOrigin(origin)&&typeof name==='string'&&name.length<=180,422,'PDF de entrada inválido.');
   const file=new File([new Uint8Array(bytes)],name,{type:'application/pdf'});
   await assertWorkspacePdfIsSafeForStorage(file);
   const sha=hashOf(bytes),id=idOf(sha),path=db.path('fiscalQueue',id),rawPath=packageId?null:db.path('fiscalTestPdf','input-'+sha);
   const gatePath=db.path('settings','fiscalReceiptV2');
-  const parsed=extractDanfe(bytes);
-  const metadata={...parsed.metadata,reviewed:false,seriesVerified:false} as Data;
+  const prepared=preview&&notaPreparada!==undefined?validarNotaPreparada(notaPreparada):null;
+  // A private package can carry an upstream reading in pilot mode. An invalid
+  // reading goes to the queue as an exception, not to a silent second OCR.
+  const metadata:Data=prepared
+    ? {...(prepared.ok?prepared.metadata:{itens:[],warnings:[prepared.motivo]}),reviewed:false,seriesVerified:false}
+    : {...extractDanfe(bytes).metadata,reviewed:false,seriesVerified:false};
+  if(prepared)metadata.readingSource='chat-structured';
   return db.transaction(async tx=>{
     const [g,old,raw]=await tx.getMany([gatePath,path,...(rawPath?[rawPath]:[])]);
     const gate=preview?null:gateData(g?.data,db.scope.ug);
