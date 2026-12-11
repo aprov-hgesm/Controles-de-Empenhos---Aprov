@@ -1,5 +1,5 @@
 # Memorial de retomada · EMPROVEX
-**Integração Gmail → ChatGPT → Google Drive → EMPROVEX**  
+**Integração Gmail → ChatGPT → Google Drive → EMPROVEX**
 **Data de referência: 11/12/2026 · Fuso: Brasília**
 
 ## 1. O resultado que importa
@@ -42,3 +42,11 @@ A identidade fiscal deve obedecer à trava oficial do sistema, considerando CNPJ
 6. Relatar por marcos verificáveis: **código integrado**, **publicado com revisão ativa**, **captura e Entrada ativas**, **NFs e baixas reais verificadas**. Não usar porcentagens sem critério. `main`, PR aprovado, build verde, pasta preenchida e pré-cadastro não significam que o usuário já recebeu o resultado.
 
 **Diretriz PRISMA:** prioridade à velocidade, eficiência e simplicidade do trabalho real. Reaproveitar o que já resolve, remover etapas duplicadas e não reabrir decisões acima. As travas de saldo, duplicidade, privacidade e transação são parte indispensável do cadastro, não burocracia para o usuário.
+
+## 5. Publicação da compatibilidade manual/automática — 11/12/2026
+
+- PR #589 integrado na main pelo merge `3f297b6cdf307d2af30a0033314419d645503600`. Código: admissão geral pela Entrada privada, Avisos, transação fiscal de entrada e operações manuais de cadastro, edição e exclusão no servidor. O cadastro manual comum mantém PDF opcional e identidade conservadora quando a série não está comprovada; registro com série verificada continua disponível. O servidor recalcula saldos, usa revisão do empenho, verifica colisões na coleção fiscal, serializa por identidade, conserva NS e trilha de auditoria e registra exclusões manuais para impedir reentrada automática. Alteração de identidade/NE de NF com PDF fiscal verificado exige revisão documental; NFs integradas ao estoque devem ser corrigidas pelo fluxo de estoque.
+- Typecheck, build de aplicação, proteção do núcleo, Fast CI, W4 e pipeline de build/release aprovados. Workflow jurídico separado apontou apenas whitespace no memorial; retirado nesta atualização.
+- Stage #71: https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/actions/runs/48891086901 — concluído com sucesso. Promoção #59: https://github.com/aprov-hgesm/Controles-de-Empenhos---Aprov/actions/runs/48891760172 — concluída com sucesso. Logs do Cloud Run em 11/12/2026 19:44:56 Brasília confirmam 100% do tráfego em `emprovex-cloudrun-candidate-g3f297b6cdf30-71`; commit de autorização `f3e025e6486d2641ad8c5c90f66e10c9c898a752`. A revisão 69 ficou disponível como rollback.
+- Publicação da aplicação NÃO significa ativação fiscal. Ainda é necessário publicar as Rules do banco operacional correspondentes à versão integrada, configurar `fiscalReceiptV2` e a política privada de entrada, habilitar as flags operacionais e retomar o agendador existente. Não criar gate antes das Rules e da revisão correta com as flags. Não alterar os recursos do backup 22h. Captura ChatGPT horária configurada no chat anterior, ainda sem comprovação de entrega recorrente. O job de Entrada não foi reativado nesta etapa.
+- Aceite funcional somente com NFs reais após ativação. Não houve registro nem baixa financeira desta missão. A primeira NF do aceite continua sendo a indicada no chat privado, sem pacote concorrente.
