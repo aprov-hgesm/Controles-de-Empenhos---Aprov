@@ -1,0 +1,35 @@
+import {createHash} from 'node:crypto';
+import type {InboxTransport} from './inboxProcessor';
+import {FiscalFirestore,requireFiscal,type Data} from './fiscalFirestore';
+import {validarNotaPreparada} from './notaPreparada.mjs';
+import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
+const hash=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
+const uuid=(h:string)=>[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20,32)].join('-');
+// Persist before moving the package; replay never overwrites human corrections.
+export async function recordAutomaticException(db:FiscalFirestore,transport:InboxTransport,packageId:string,raw:Data,reason:string){
+ const p=raw.parametros,missing=raw.operacao==='registrar-pendencia-fiscal';
+ const parsed=missing?null:validarNotaPreparada(p.notaPreparada);
+ const metadata:Data=parsed?.ok?{...parsed.metadata}:{numero:missing?p.numero:(typeof p.notaPreparada?.numero==='string'&&/^\d{1,9}$/.test(p.notaPreparada.numero)?p.notaPreparada.numero:''),itens:[],warnings:[]};
+ let original:Data={};
+ if(!missing){
+  const file=await transport.readPdf(packageId,p.fileId),sha=hash(file.bytes);
+  if(sha===p.sha256){
+   try{await assertWorkspacePdfIsSafeForStorage(new File([new Uint8Array(file.bytes)],file.name,{type:'application/pdf'}));
+   original={inputSha:sha,inputName:file.name,inputFileId:p.fileId,inputPackageId:packageId,inputSize:file.bytes.length,inputProvider:'drive-private-package',draft:true,definitiveFileId:p.definitiveFileId};}catch{/* Invalid PDF remains a non-confirmable warning. */}
+  }
+ }
+ const id=uuid(original.inputSha||hash('d5:'+packageId)),path=db.path('fiscalQueue',id);
+ const provenance={referenciasNe:Array.isArray(p.referenciasNe)?p.referenciasNe:[],...(raw.source?{sourceId:raw.source.id,receivedAt:raw.source.receivedAt,...(raw.origem==='gmail'?{gmailThreadId:raw.source.id}:{})}:{})};
+ await db.transaction(async tx=>{
+  const [old]=await tx.getMany([path]);
+  if(old){
+   requireFiscal(old.data.ug===db.scope.ug&&(!original.inputSha||old.data.inputSha===original.inputSha||old.data.pdf?.storage?.sha256===original.inputSha),409,'Pendência documental divergente.');
+   if(old.data.automaticException===true||['confirmada','rejeitada'].includes(old.data.state))return;
+   if(old.data.previewOnly!==true||old.data.revision!==1){
+    tx.put(path,{...old.data,automaticException:true,automaticReason:reason,provenance:{...old.data.provenance,...provenance},revision:old.data.revision+1});return;
+   }
+  }
+  tx.put(path,{...original,ug:db.scope.ug,state:'revisão manual',revision:old?old.data.revision+1:1,origin:raw.origem+'-pdf',metadata:{...metadata,reviewed:false,seriesVerified:false,warnings:[...(metadata.warnings||[]),reason]},automaticException:true,automaticReason:reason,provenance,createdAt:old?.data.createdAt||new Date().toISOString()});
+ });
+ return id;
+}

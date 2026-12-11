@@ -51,7 +51,7 @@ export class FiscalFirestore {
     this.root=(emulator?'http://127.0.0.1:8080':'https://firestore.googleapis.com')+'/v1/'+this.prefix;
   }
   static async open(scope:FiscalScope){const emulator=fiscalEmulator();return new FiscalFirestore(scope,emulator?'owner':await getCloudRunAccessToken(),emulator);}
-  path(collection:'invoices'|'empenhos'|'cronogramas'|'fiscalQueue'|'fiscalNumberLocks'|'fiscalPdfLocks'|'fiscalPdfStaging'|'integrationRequests'|'settings'|'fiscalTestPdf',id:string){
+  path(collection:'invoices'|'empenhos'|'cronogramas'|'fiscalQueue'|'fiscalNumberLocks'|'fiscalPdfLocks'|'fiscalPdfStaging'|'integrationRequests'|'settings'|'fiscalTestPdf'|'auditEvents',id:string){
     requireFiscal(pathId.test(id)&&id!=='.'&&id!=='..',422,'Identificador inválido.');
     requireFiscal(collection!=='fiscalTestPdf'||fiscalEmulator(),403,'Armazenamento de teste não permitido.');
     return this.parent+'/'+collection+'/'+id;
@@ -126,9 +126,14 @@ export class FiscalTransaction {
       if(count<size)return result;
     }
   }
-  put(path:string,data:Data){
+  delete(path:string){
+    const current=this.read.get(path);
+    requireFiscal(current&&!this.writes.some(w=>w.update?.name===this.db.prefix+'/'+path||w.delete===this.db.prefix+'/'+path),503,'Exclusão sem leitura anterior.');
+    this.writes.push({delete:this.db.prefix+'/'+path,currentDocument:{updateTime:current.updateTime}});
+  }
+  put(path:string,data:Data,serverTime=false){
     requireFiscal(this.read.has(path)&&!this.writes.some(w=>w.update?.name===this.db.prefix+'/'+path),503,'Gravação sem leitura anterior.');
     const current=this.read.get(path);
-    this.writes.push({update:{name:this.db.prefix+'/'+path,fields:fields(data)},currentDocument:current?{updateTime:current.updateTime}:{exists:false}});
+    this.writes.push({update:{name:this.db.prefix+'/'+path,fields:fields(data)},...(serverTime?{updateTransforms:[{fieldPath:'createdAt',setToServerValue:'REQUEST_TIME'}]}:{}),currentDocument:current?{updateTime:current.updateTime}:{exists:false}});
   }
 }

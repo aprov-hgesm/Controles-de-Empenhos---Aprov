@@ -2,6 +2,7 @@ export type Scope = { uid: string; workspace: string; ug: string };
 export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number; linha?: number };
 export type FiscalDraft={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;itens:{description:string;unit:string;quantity:string;price:string}[]};
 export type Pending = {
+  automaticException?: boolean;
   correcao?:FiscalDraft;
   gmailThreadId?: string; neInformada?: string;
   emitente?: string; emissao?: string; total?: string;

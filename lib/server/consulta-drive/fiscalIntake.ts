@@ -8,7 +8,7 @@ import {FiscalFirestore,fiscalEmulator,requireFiscal,type Data} from './fiscalFi
 import {gateData,fiscalMeta,confirmFiscalReceipt} from './fiscalReceipt';
 import {stageFiscalPdf} from './fiscalStage';
 import {verifyDefinitivePdf} from './fiscalPdf';
-import {conciliar} from '../../consulta-drive/conciliacao';
+import {conciliar,conciliarEntradaFiscal} from '../../consulta-drive/conciliacao';
 import {d4OperationalEnabled,d4PreviewEnabled} from './d4Contracts.mjs';
 import type {Empenho} from '../../types';
 
@@ -138,12 +138,18 @@ export async function confirmDraft(db:FiscalFirestore,request:Request,id:string,
   requireFiscal(draftReady(row.data.metadata,gate)&&(fiscalEmulator()||row.data.metadata.reviewed===true&&row.data.metadata.seriesVerified===true),409,'Conferência documental necessária.');
   const meta=fiscalMeta({...row.data.metadata,reviewed:true,seriesVerified:true},gate);
   const eligible=await db.transaction(tx=>tx.list('empenhos'));
-  const comparison=conciliar({cnpj:meta.emitente,linhas:meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}))},eligible.map(e=>e.data as Empenho));
+  const note={cnpj:meta.emitente,linhas:meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}))};
+  const refs=row.data.automaticException===true?[empenho]:undefined;
+  const comparison=refs?conciliarEntradaFiscal(note,eligible.map(e=>e.data as Empenho),refs):conciliar(note,eligible.map(e=>e.data as Empenho));
   requireFiscal(comparison.resultado==='unico'&&comparison.candidatos.some(c=>c.empenhoId===empenho&&c.revisao===empenhoRevision&&c.situacao==='compativel'),409,'Empenho ou saldo mudou. Atualize a fila.');
   const bytes=await draftBytes(db,row.data,originals),form=new FormData();
   form.set('pdf',new File([new Uint8Array(bytes)],row.data.inputName,{type:'application/pdf'}));
   for(const [key,value] of Object.entries({emitente:meta.emitente,serie:meta.serie,numero:meta.numero,empenho}))form.set(key,value);
-  const pdf=await stageFiscalPdf(db,request,form);
+  const automatic=row.data.automaticException===true&&typeof row.data.definitiveFileId==='string';
+  const session=automatic?await (await import('./d4Runtime')).openD4Session():null;
+  const storageRequest=session?new Request('http://localhost/d4-review',{headers:{'x-emprovex-drive-token':session.token}}):request;
+  const pdf=await stageFiscalPdf(db,storageRequest,form,automatic?{existingPrivateFileId:row.data.definitiveFileId}:undefined);
+  if(automatic)return confirmFiscalReceipt(db,{channel:'import',queueId:id,revision,empenho,empenhoRevision,pdf},p=>verifyDefinitivePdf(db,storageRequest,p),undefined,{origin:row.data.origin==='gmail-pdf'?'gmail':'chat',references:[empenho]});
   const nextRevision=revision+1;
   await db.transaction(async tx=>{
     const [current,g]=await tx.getMany([path,gatePath]);
@@ -151,5 +157,5 @@ export async function confirmDraft(db:FiscalFirestore,request:Request,id:string,
     requireFiscal(current?.updateTime===row.updateTime&&current.data.draft===true&&currentGate.invoicesFolderId===gate.invoicesFolderId&&currentGate.recipientCnpj===gate.recipientCnpj,409,'Pré-cadastro ou configuração alterados.');
     tx.put(path,{...current.data,draft:false,metadata:meta,pdf,revision:nextRevision,reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()});
   });
-  return confirmFiscalReceipt(db,{channel:'import',queueId:id,revision:nextRevision,empenho,empenhoRevision},p=>verifyDefinitivePdf(db,request,p));
+  return confirmFiscalReceipt(db,{channel:'import',queueId:id,revision:nextRevision,empenho,empenhoRevision},p=>verifyDefinitivePdf(db,storageRequest,p));
 }

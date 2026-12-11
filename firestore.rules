@@ -2339,6 +2339,23 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Fiscal activation is IAM-only. Before it exists, the legacy flow is unchanged.
+    function fiscalServerRequired(workspaceId) {
+      return workspaceId == 'hgesm-aprov' && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/settings/fiscalReceiptV2);
+    }
+    function preservesFiscalReceipt() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'id','recordKey','supplier','supplierCnpj','empenhoId','issueDate','items','totalValue','registeredAt',
+        'fiscalSeries','fiscalSeriesVerified','fiscalUg','fiscalFingerprint','fiscalChannel','fiscalDriveService','fiscalOrigin'
+      ]) && (!('fiscalFingerprint' in resource.data) ||
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['notaFiscalPdf','notaFiscalPdfVersions']));
+    }
+    match /workspaces/{workspaceId}/integrationRequests/{id} { allow read, write: if false; }
+    match /workspaces/{workspaceId}/fiscalQueue/{id} { allow read, write: if false; }
+    match /workspaces/{workspaceId}/fiscalNumberLocks/{id} { allow read, write: if false; }
+    match /workspaces/{workspaceId}/fiscalPdfLocks/{id} { allow read, write: if false; }
+    match /workspaces/{workspaceId}/fiscalPdfStaging/{id} { allow read, write: if false; }
+
     match /workspaces/{workspaceId}/empenhos/{id} {
       allow read: if canAccessWorkspace(workspaceId);
       allow create: if canAccessWorkspace(workspaceId)
@@ -2417,10 +2434,13 @@ service cloud.firestore {
     match /workspaces/{workspaceId}/invoices/{id} {
       allow read: if canAccessWorkspace(workspaceId);
       allow create: if canAccessWorkspace(workspaceId)
+        && !fiscalServerRequired(workspaceId)
         && validInvoiceCreate(workspaceId, id);
       allow update: if canAccessWorkspace(workspaceId)
+        && (!fiscalServerRequired(workspaceId) || preservesFiscalReceipt())
         && validInvoiceUpdate(workspaceId, id);
       allow delete: if canAccessWorkspace(workspaceId)
+        && !fiscalServerRequired(workspaceId)
         && validInvoiceDelete(workspaceId, id);
     }
 
@@ -2481,7 +2501,7 @@ service cloud.firestore {
         && id != 'documentStorage'
         && id != 'homeSnapshot'
         && canAccessWorkspace(workspaceId);
-      allow create: if id != 'termoRecebimentoCounter'
+      allow create: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
         && id != 'documentStorage'
         && id != 'homeSnapshot'
         && canAccessWorkspace(workspaceId)
@@ -2498,7 +2518,7 @@ service cloud.firestore {
             )
           )
         );
-      allow update: if id != 'termoRecebimentoCounter'
+      allow update: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
         && id != 'documentStorage'
         && id != 'homeSnapshot'
         && canAccessWorkspace(workspaceId)
@@ -2507,7 +2527,7 @@ service cloud.firestore {
           !isSagNsLockId(id)
           || validSagNsLockUpdate(workspaceId, id)
         );
-      allow delete: if id != 'termoRecebimentoCounter'
+      allow delete: if id != 'fiscalReceiptV2' && id != 'termoRecebimentoCounter'
         && id != 'documentStorage'
         && id != 'homeSnapshot'
         && canAccessWorkspace(workspaceId)

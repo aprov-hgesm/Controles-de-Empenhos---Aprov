@@ -81,14 +81,16 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       const scope=getCurrentOperationalScope(user.uid);
       const gate=await getDoc(operationalSettingsDocRef(scope,'fiscalReceiptV2'));
       if(gate.exists()){
-        if(editingInvoice)throw Error('Edição de recebimento fiscal exige revisão pelo servidor.');
+        if(editingInvoice?.fiscalFingerprint&&invoicePdfFile)throw Error('O PDF fiscal original é preservado. Anexe documentos complementares em Acompanhar NFs.');
         if(gate.data().enabled!==true)throw Error('Confirmação fiscal bloqueada nesta UG.');
+        if(!editingInvoice&&fiscal?.reviewed){
         const emp=empenhos.find(e=>e.id===selectedNFCommitmentId);
         const result=await confirmManualFiscal(user,scope.workspaceId,emp,nfNumber,nfDate,nfQuantities,fiscal,invoicePdfFile);
         if(result.empenho){const updated=result.empenho;setEmpenhos(prev=>prev.map(e=>e.id===updated.id?updated:e));}
         setInvoices(prev=>[result.invoice,...prev.filter(inv=>getInvoiceRecordKey(inv)!==getInvoiceRecordKey(result.invoice))]);
         setNfNumber('');setNfQuantities({});setEditingInvoice(null);setNfSubTab('acompanhar');
         showToast(result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Recebimento registrado com PDF.','success');return true;
+        }
       }
     }catch(error){showToast(error instanceof Error?error.message:'Não foi possível validar a confirmação fiscal.','error');return false;}
 
@@ -133,7 +135,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
     const invoiceSource = await loadCompleteInvoiceSource('O cadastro da Nota Fiscal');
     if (!invoiceSource) return false;
     const identityConflict = findInvoiceIdentityConflict(
-      invoiceSource,
+      editingInvoice?.fiscalSeriesVerified ? invoiceSource.filter(inv=>!inv.fiscalSeriesVerified||inv.fiscalSeries===editingInvoice.fiscalSeries) : invoiceSource,
       supplierCnpj,
       cleanNfNum,
       previousRecordKey
@@ -150,7 +152,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
     }
 
     const generatedRecordKey = buildInvoiceRecordKey(supplierCnpj, cleanNfNum);
-    const nextRecordKey = generatedRecordKey || previousRecordKey || cleanNfNum;
+    const nextRecordKey = editingInvoice?.fiscalFingerprint&&previousRecordKey ? previousRecordKey : generatedRecordKey || previousRecordKey || cleanNfNum;
      // Validate quantities entered
     const enteredItems: InvoiceItem[] = [];
     let isAnyQtyEntered = false;
