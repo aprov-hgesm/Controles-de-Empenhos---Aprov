@@ -143,6 +143,9 @@ jobs:
         if: always()
         with:
           name: prisma-fiscal-browser-evidence
-          path: test-results/**/fiscal-*.png
+          path: |
+            test-results/**/fiscal-*.png
+            test-results/**/error-context.md
+            test-results/**/trace.zip
           if-no-files-found: ignore
           retention-days: 7

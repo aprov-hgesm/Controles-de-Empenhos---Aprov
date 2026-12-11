@@ -7,7 +7,7 @@ Conta fundadora do Aprov, e somente ela: uma NF válida enviada ao e-mail instit
 ## Incremento entregue nesta branch — piloto sem baixa
 
 Base: main após a publicação da revisão 68. Reaproveitados o transporte privado e a superfície de pré-cadastro do D4. A entrada privada de teste aceita referências canônicas de NE e ID de conversa Gmail, sem comandos, URLs externas arbitrárias nem conteúdo de e-mail armazenado. O painel piloto restringe a conciliação à NE indicada, mostra a origem e, quando houver ID recebido pelo transporte, abre a conversa institucional. Nenhuma flag operacional foi ligada. A porta manual continua inalterada.
- 
+
 - Referências 2026NE207 e 2026NE000207 representam a mesma identidade. Divergência entre referências, NE não localizada/encerrada e CNPJ incompatível entram em revisão; não trocar pela NE com saldo.
 - Para NE explícita, comparar preço decimal exato e unidade (só equivalências de grafia, sem conversão de embalagem ou medidas). Descrição genérica não elimina o único candidato na mesma NE. Descrição exata que aponta para outro item impede a associação. Havendo mais de um item, usar somente descrição inequívoca ou código de compra com a mesma origem semântica; saldo não desempata.
 - Agrupar quantidades de linhas vinculadas ao mesmo item antes de comparar saldo. Sem NE explícita, procurar só entre empenhos vigentes do CNPJ; exigir preço, unidade, descrição exata ou abreviação reconhecível e cobertura integral das linhas e do saldo. Mais de um candidato, legado incompleto ou descrição incompatível vira aviso; sem divisão automática entre NEs. O fluxo manual permanece com a regra anterior.
