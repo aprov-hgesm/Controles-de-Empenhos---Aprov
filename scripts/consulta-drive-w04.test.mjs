@@ -151,3 +151,18 @@ test('Entrada sem NE harmoniza grafia de capacidade, não converte medidas físi
     assert.notEqual(conciliarEntradaFiscal(x,[{...ne207,items:[p]}]).resultado,'unico');
   }
 });
+
+
+test('NE explícita: UN genérica da DANFE não veta produto inequívoco do empenho',()=>{
+ const uva={...item,id:'uva',name:'FRUTA, TIPO UVA NIAGARA ROSADA, APRESENTACAO NATURAL',unit:'kg',quantity:250,received:0,unitPrice:9.48};
+ const manjerona={...item,id:'manjerona',name:'CONDIMENTO, TIPO MANJERONA, APRESENTACAO NATURAL',unit:'kg',quantity:250,received:0,unitPrice:3.9};
+ const compromisso={...ne207,items:[uva,manjerona]};
+ const nf={cnpj,linhas:[{descricao:'uva',unidade:'KG',quantidade:'40',precoUnitario:'9.48'},{descricao:'MANJERONA',unidade:'UN',quantidade:'91',precoUnitario:'3.90'}]};
+ const r=conciliarEntradaFiscal(nf,[compromisso],['2026NE207']);
+ assert.equal(r.resultado,'unico');assert.deepEqual(r.candidatos[0].mapeamento.map(x=>x.itemId),['uva','manjerona']);
+ assert.notEqual(conciliarEntradaFiscal(nf,[compromisso]).resultado,'unico');
+ assert.notEqual(conciliarEntradaFiscal({...nf,linhas:[nf.linhas[0],{...nf.linhas[1],descricao:'PRODUTO'}]},[compromisso],['2026NE207']).resultado,'unico');
+ assert.notEqual(conciliarEntradaFiscal(nf,[{...compromisso,items:[uva,manjerona,{...manjerona,id:'outra'}]}],['2026NE207']).resultado,'unico');
+ assert.notEqual(conciliarEntradaFiscal(nf,[{...compromisso,items:[uva,{...manjerona,received:200}]}],['2026NE207']).resultado,'unico');
+ assert.notEqual(conciliarEntradaFiscal({...nf,linhas:[nf.linhas[0],{...nf.linhas[1],unidade:'G'}]},[compromisso],['2026NE207']).resultado,'unico');
+});
