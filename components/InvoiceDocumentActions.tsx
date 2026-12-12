@@ -41,7 +41,7 @@ export function InvoiceDocumentActions({
     setBusyAction(action);
     try {
       if (action === 'download') await downloadRegisteredInvoicePdf(user, getInvoiceRecordKey(invoice), currentDocument);
-      else await runInvoicePdfAction(user, currentDocument, action, 'Nota Fiscal', getInvoiceRecordKey(invoice));
+      else await runInvoicePdfAction(user, currentDocument, action, 'Nota Fiscal', invoice.fiscalDriveService === true ? getInvoiceRecordKey(invoice) : undefined);
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Falha ao abrir o documento.', 'error');
     } finally {

@@ -544,7 +544,9 @@ export function useDocumentActions(context:DocumentActionsContext){
       await appendPdf(await empenhoBlob.arrayBuffer());
 
       if (inv.notaFiscalPdf) {
-        const invoiceBlob = await fetchRegisteredInvoicePdfBlob(user, getInvoiceRecordKey(inv), inv.notaFiscalPdf);
+        const invoiceBlob = inv.fiscalDriveService === true
+          ? await fetchRegisteredInvoicePdfBlob(user, getInvoiceRecordKey(inv), inv.notaFiscalPdf)
+          : await fetchInvoicePdfBlob(user, inv.notaFiscalPdf);
         await appendPdf(await invoiceBlob.arrayBuffer());
       }
 
