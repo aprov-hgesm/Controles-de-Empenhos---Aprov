@@ -10,7 +10,6 @@ import {draftReady,draftBytes,confirmDraft,correctDraft,operationalInboxEnabled,
 import {normalizeSupplierCnpj} from '../../invoiceIdentity';
 const scale=BigInt(10)**BigInt(10);
 function exact(v:unknown){const s=String(v);requireFiscal(/^\d{1,15}(?:\.\d{1,10})?$/.test(s),422,'Quantidade ou preço inválido.');const [a,b='']=s.split('.');return BigInt(a+b.padEnd(10,'0'));}
-const unit=(v:unknown)=>{const s=String(v).trim().toUpperCase();return ['UN','UND','UNID','UNIDADE','UNIDADES'].includes(s)?'UN':['KG','QUILO','QUILOGRAMA','QUILOGRAMAS'].includes(s)?'KG':['L','LT','LITRO','LITROS'].includes(s)?'L':s;};
 export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOriginals?:()=>Promise<OriginalReader>,preview=false):PanelSource{
   const check=(scope:Scope)=>requireFiscal(scope.uid===db.scope.uid&&scope.workspace===db.scope.workspace&&scope.ug===db.scope.ug,403,'Acesso fora da UG.');
   const originalReader=async()=>fiscalEmulator()?undefined:openOriginals?await openOriginals():undefined;
@@ -83,13 +82,13 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
       requireFiscal(Array.isArray(quantities)&&quantities.length>0&&quantities.length<=100,422,'Informe as quantidades.');
       const ids=new Set<string>();
       const lines=quantities.map((q:any)=>{requireFiscal(q&&typeof q.itemId==='string'&&typeof q.quantity==='string'&&!ids.has(q.itemId),422,'Item inválido ou repetido.');ids.add(q.itemId);const item=ne.items.find(i=>i.id===q.itemId);requireFiscal(item,422,'Item não pertence ao empenho.');const amount=exact(q.quantity);requireFiscal(amount>BigInt(0)&&amount+exact(item.received)<=exact(item.quantity),409,'Quantidade superior ao saldo do item.');return {itemId:item.id,description:item.name,unit:item.unit,quantity:q.quantity,price:str(item.unitPrice)};});
-      const groups=(ls:{unit:string;price:string;quantity:string}[])=>{const result=new Map<string,bigint>();for(const l of ls){const k=unit(l.unit)+':'+exact(l.price);result.set(k,(result.get(k)||BigInt(0))+exact(l.quantity));}return result;};
-      const original=groups(meta.itens),chosen=groups(lines);
-      requireFiscal(original.size===chosen.size&&[...original].every(([key,qty])=>chosen.get(key)===qty),422,'As quantidades por unidade e preço precisam conferir com a NF.');
+      // The authenticated operator allocates quantities against the canonical NE.
+      // Supplier units and labels remain in extractedMetadata for audit, not as
+      // a veto over manual allocation. Exact NF total and NE balance remain mandatory.
       const total=lines.reduce((sum,l)=>sum+exact(l.quantity)*exact(l.price),BigInt(0));
       requireFiscal(total===exact(meta.total)*scale,422,'O total dos itens deve conferir com o valor da NF.');
       const originals=await originalReader();
-      await correctDraft(db,id,revision,{...meta,itens:lines,reviewed:true,seriesVerified:true},'Itens vinculados pelo usuário no cadastro assistido.',originals,true);
+      await correctDraft(db,id,revision,{...meta,itens:lines,reviewed:true,seriesVerified:true},'Itens e quantidades vinculados pelo usuário conforme o empenho.',originals,true);
       const result=await confirmDraft(db,request,id,revision+1,empenho,empenhoRevision,originals);
       return {state:result.state,recordKey:result.invoice.recordKey!};
     },

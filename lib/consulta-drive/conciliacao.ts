@@ -84,6 +84,13 @@ function nucleoDescricao(a:unknown,b:unknown){
   const A=tokens(a),B=tokens(b);
   return A.size>=2&&[...A].every(w=>B.has(w));
 }
+// A supplier's generic UN may be a label rather than the contractual unit.
+// Require a distinctive product match; do not infer physical conversions.
+function descricaoUnidadeDivergente(a:unknown,b:unknown){
+  if(nucleoDescricao(a,b)||descricaoProxima(a,b))return true;
+  const x=palavras(a),y=palavras(b);
+  return /^[A-Z]{5,}$/.test(x)&&!['PRODUTO','ALIMENTO','MATERIAL','DIVERSOS','UNIDADE','PACOTE','ROTULO','CODIGO','ITEM','FRUTA','CONDIMENTO','TEMPEROS','VERDURA','LEGUME'].includes(x)&&y.split(' ').includes(x);
+}
 function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'explicita' | 'inferida' = 'legado') {
   const motivos = new Set<string>();
   const mapeamento: { linha: number; itemId: string; saldoObservado: string; precoUnitario: string }[] = [];
@@ -112,10 +119,15 @@ function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'expli
     if (modo !== 'legado') {
       // Preço e unidade primeiro, dentro da NE explicitamente indicada.
       // Saldo nunca desempata: isso poderia alocar a linha a um item errado.
-      opcoes = itens.filter(item => item && unidade(item.unit) === unidade(linha.unidade));
-      if (!opcoes.length) { motivo('unidade divergente'); continue; }
-      opcoes = opcoes.filter(item => decimal(item.unitPrice) === decimal(linha.precoUnitario));
-      if (!opcoes.length) { motivo('preço unitário divergente'); continue; }
+      const porUnidade=itens.filter(item=>item&&unidade(item.unit)===unidade(linha.unidade));
+      opcoes=porUnidade.filter(item=>decimal(item.unitPrice)===decimal(linha.precoUnitario));
+      if(!opcoes.length&&modo==='explicita'&&!linha.itemId&&unidade(linha.unidade)==='UN'){
+        const porPreco=itens.filter(item=>item&&decimal(item.unitPrice)===decimal(linha.precoUnitario));
+        const descritas=porPreco.filter(item=>(!linha.itemCompraNumber||codigoCompra(item.itemCompraNumber)===codigoCompra(linha.itemCompraNumber))&&descricaoUnidadeDivergente(linha.descricao,item.name));
+        // Only a unique product in the explicit NE; never use a quantity conversion.
+        if(descritas.length===1&&unidade(descritas[0].unit)!=='UN')opcoes=descritas;
+      }
+      if(!opcoes.length){motivo(porUnidade.length?'preço unitário divergente':'unidade divergente');continue;}
       if (linha.itemCompraNumber) {
         opcoes = opcoes.filter(item => codigoCompra(item.itemCompraNumber) === codigoCompra(linha.itemCompraNumber));
         if (!opcoes.length) { motivo('código de compra divergente'); continue; }

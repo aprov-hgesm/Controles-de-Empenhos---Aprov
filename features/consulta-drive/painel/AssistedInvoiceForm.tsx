@@ -37,7 +37,7 @@ export function AssistedInvoiceForm({row,busy,onSave,onView,onDownload,onReject}
   </section>
   <section className={card}>
    <h3 className="text-sm font-black text-[#0b1c30]">Itens do empenho</h3>
-   <p className="mt-1 text-xs text-slate-600">Informe as quantidades desta nota.</p>
+   <p className="mt-1 text-xs text-slate-600">Informe as quantidades conforme o empenho. O total deve conferir com a NF.</p>
    {!ne&&<p className="mt-3 text-sm text-slate-500">Selecione um empenho vigente do fornecedor.</p>}
    {ne?.items.map(i=><div key={i.id} className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-sm font-bold text-[#0b1c30]">{i.name}</p><p className="mt-1 text-xs text-slate-600">Saldo: {decimal(i.balance)} {i.unit} · {decimal(i.price,true)}/{i.unit}</p><label className="mt-2 block text-xs font-bold text-slate-600">Quantidade da NF<input className={field+' mt-1'} aria-label={'Quantidade '+i.name} inputMode="decimal" disabled={busy} value={qty[i.id]||''} placeholder="0" onChange={e=>setQty(v=>({...v,[i.id]:e.target.value.replace(',','.')}))}/></label></div>)}
    <details className="mt-3 text-xs text-slate-600"><summary className="cursor-pointer font-bold text-[#00288e]">Itens identificados no PDF</summary>{row.itens.map((i,n)=><p key={n} className="mt-2">{i.descricao} · {decimal(i.quantidade)} {i.unidade} · {decimal(i.preco,true)}</p>)}</details>

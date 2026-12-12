@@ -25,6 +25,8 @@ export function decimal(value?: string, currency=false) {
 }
 export function dateLabel(value?: string, time=false) {
   if (!value || !Number.isFinite(Date.parse(value))) return 'Não informada';
+  // A civil fiscal date is not a UTC instant.
+  if(/^\d{4}-\d{2}-\d{2}$/.test(value))return value.split('-').reverse().join('/');
   return new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',...(time?{timeStyle:'short' as const}:{}),timeZone:'America/Sao_Paulo'}).format(new Date(value));
 }
 export type Drafts = Record<string,{revision:number;value:string}>;
