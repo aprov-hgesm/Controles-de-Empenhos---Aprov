@@ -65,7 +65,7 @@ interface EmpenhosViewContext {
   handleDownloadTermoRecebimento: (...args: any[]) => any;
   handleEmpenhoDocumentUploaded: (empenhoId: string, document: EmpenhoPdfDocument) => Promise<void>;
   handleUpdateEmpenhoClassification: (empenhoId: string, classification: string) => Promise<void>;
-  handleUpdateEmpenhoItemDetails: (empenhoId: string, itemId: string, updates: { itemCompraNumber: string; name: string }) => Promise<void>;
+  handleUpdateEmpenhoItemDetails: (empenhoId: string, itemId: string, updates: { itemCompraNumber: string; name: string; unit?: string }) => Promise<void>;
   handleUpdateEmpenhoPregao: (empenhoId: string, pregao: string) => Promise<void>;
   handleUpdateEmpenhoDescription: (empenhoId: string, description: string) => Promise<void>;
   handleUpdateEmpenhoNotaCredito: (empenhoId: string, notaCredito: string) => Promise<void>;
@@ -143,7 +143,7 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
   const [classTrRequirementDrafts, setClassTrRequirementDrafts] = React.useState<Record<string, boolean>>({});
   const [savingClassificationEmpenhoId, setSavingClassificationEmpenhoId] = React.useState<string | null>(null);
   const [editingItemId, setEditingItemId] = React.useState<string | null>(null);
-  const [itemDetailsDraft, setItemDetailsDraft] = React.useState({ itemCompraNumber: '', name: '' });
+  const [itemDetailsDraft, setItemDetailsDraft] = React.useState<{itemCompraNumber: string; name: string; unit?: string}>({ itemCompraNumber: '', name: '' });
   const [savingItemDetails, setSavingItemDetails] = React.useState(false);
   const [invoiceCountsByEmpenhoId, setInvoiceCountsByEmpenhoId] = React.useState<Map<string, number>>(
     () => new Map()
@@ -1541,9 +1541,20 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                       )}
                                     </td>
                                     <td className="p-3.5 text-center">
-                                      <span className="px-2 py-0.5 bg-gray-100 text-gray-700 font-bold rounded text-[10px] uppercase">
-                                        {item.unit}
-                                      </span>
+                                      {editingItemId === item.id && item.received === 0 ? (
+                                        <input
+                                          value={itemDetailsDraft.unit ?? item.unit}
+                                          onChange={(event) => setItemDetailsDraft((current) => ({ ...current, unit: event.target.value }))}
+                                          maxLength={48}
+                                          className="h-9 w-24 rounded-lg border border-blue-200 bg-white px-2 text-xs font-bold text-gray-700"
+                                          aria-label={`Unidade oficial do item ${item.itemCompraNumber || item.id}`}
+                                          title="Use a unidade do empenho ou da contratação, sem converter quantidades."
+                                        />
+                                      ) : (
+                                        <span className="px-2 py-0.5 bg-gray-100 text-gray-700 font-bold rounded text-[10px] uppercase">
+                                          {item.unit}
+                                        </span>
+                                      )}
                                     </td>
                                     <td className="p-3.5 text-right font-bold text-gray-700">
                                       {item.quantity.toLocaleString('pt-BR')}
@@ -1599,7 +1610,7 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                               }
                                             }}
                                             className="inline-flex items-center gap-1 rounded-lg bg-[#00288e] px-2.5 py-1.5 text-[10px] font-extrabold text-white transition hover:bg-[#1e40af] disabled:opacity-60"
-                                            title="Salvar NR item e descritivo"
+                                            title="Salvar dados do item"
                                           >
                                             {savingItemDetails ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                                             Salvar
@@ -1623,10 +1634,11 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                               setItemDetailsDraft({
                                                 itemCompraNumber: item.itemCompraNumber || (/^\d+$/.test(item.id) ? item.id.padStart(5, '0') : ''),
                                                 name: item.name,
+                                                ...(item.received === 0 ? {unit: item.unit} : {}),
                                               });
                                             }}
                                             className="p-1.5 text-gray-400 hover:text-[#00288e] hover:bg-blue-50 rounded-lg transition-all cursor-pointer"
-                                            title="Editar NR item e descritivo"
+                                            title="Editar dados do item"
                                           >
                                             <Edit className="w-3.5 h-3.5" />
                                           </button>
