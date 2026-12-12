@@ -5,7 +5,7 @@ import {fiscalIdentity,fiscalKey} from '../../danfeIdentity';
 import {normalizeSupplierCnpj} from '../../invoiceIdentity';
 import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
-import {privatePdfAcl} from './privateFiscalPdf';
+import {privatePdfAcl,proveFiscalParent} from './privateFiscalPdf';
 import {extrairReferenciasNe} from '../../consulta-drive/conciliacao';
 import {gateData} from './fiscalReceipt';
 import {verifyDefinitivePdf} from './fiscalPdf';
@@ -25,11 +25,11 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
   const pinned=serverReservation?.existingPrivateFileId;
   if(pinned){
     requireFiscal(!emulator&&/^[A-Za-z0-9_-]{1,100}$/.test(pinned),422,'Reserva do PDF real inválida.');
-    const check=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?fields=id,sha256Checksum,mimeType,size,trashed,parents,permissions(type,emailAddress,role,deleted),appProperties');
+    const check=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?fields=id,name,sha256Checksum,mimeType,size,trashed,parents,permissions(type,emailAddress,role,deleted),appProperties');
     requireFiscal(check.ok,503,'Reserva privada do PDF não está disponível.');
     const m=await check.json();
     requireFiscal(m.id===pinned&&m.mimeType==='application/pdf'&&Number(m.size)===bytes.length&&m.trashed===false,409,'PDF definitivo: identidade, tipo, tamanho ou estado divergente.');
-    requireFiscal(m.parents?.length===1&&m.parents[0]===gate.invoicesFolderId,409,'PDF definitivo: pasta fiscal divergente.');
+    await proveFiscalParent(drive,pinned,gate.invoicesFolderId,m);
     await privatePdfAcl(drive,pinned,m.permissions);
     // Drive may omit SHA-256. Verify the actual bytes before any metadata write,
     // rather than treating a missing optional projection as a different file.
