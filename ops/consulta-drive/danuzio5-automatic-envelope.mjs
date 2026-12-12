@@ -22,7 +22,7 @@ export async function publishAutomaticFiscalEnvelope(input,writer,privatePolicy)
   parametros:{fileId,sha256:prepared.sha256,definitiveFileId,referenciasNe:references,notaPreparada:note}
  });
  if(privateDrive&&!verifyPrivateDriveManifest(envelope('original','definitive'),policy,prepared.packageId,input))
-  return {state:'outside-scope',reason:'Origem inválida ou anterior ao corte operacional.'};
+  return {state:'outside-scope',reason:'Origem ou metadados de procedência inválidos.'};
  const write=(name,mime,bytes)=>writer.putVerified({packageId:prepared.packageId,name,mime,bytes,sha256:digest(bytes)});
  const original=Buffer.from(prepared.original);
  const fileId=await write('danfe.pdf','application/pdf',original);
