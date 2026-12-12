@@ -55,7 +55,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
      // Keep infrastructure, gate and concurrency failures in Entrada for retry.
      // Never log the document, token or full upstream response.
      if(!(e instanceof FiscalError)||!['Saldo insuficiente.','PDF original divergente da ficha.','NF existente com outra evidência ou empenho. Confira o cadastro anterior.','O empenho da nota já cadastrada diverge da referência recebida.','Vínculo do empenho exige revisão.','Itens, unidades, preços ou saldo exigem revisão.'].includes(e.message)&&
-       e.status!==422&&!['Numeração existente ou série histórica não comprovada. Revisar.','NF excluída ou corrigida manualmente; não recadastrar automaticamente.','NF rejeitada manualmente; não recadastrar automaticamente.','Outra pendência com identidade divergente ou ambígua exige revisão.','NF existente com divergência fiscal; revisar.','PDF já vinculado a outra identidade fiscal.','Empenho ou fornecedor divergente.','Empenho não elegível.','Total da NF diverge da soma dos itens.','PDF já reservado para outra identidade ou vínculo. Revisar.','Arquivo reservado não é uma cópia privada do PDF autorizado.'].includes(e.message)&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
+       e.status!==422&&!(e.status===409&&e.message.startsWith('PDF definitivo:'))&&!['Numeração existente ou série histórica não comprovada. Revisar.','NF excluída ou corrigida manualmente; não recadastrar automaticamente.','NF rejeitada manualmente; não recadastrar automaticamente.','Outra pendência com identidade divergente ou ambígua exige revisão.','NF existente com divergência fiscal; revisar.','PDF já vinculado a outra identidade fiscal.','Empenho ou fornecedor divergente.','Empenho não elegível.','Total da NF diverge da soma dos itens.','PDF já reservado para outra identidade ou vínculo. Revisar.','Arquivo reservado não é uma cópia privada do PDF autorizado.'].includes(e.message)&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
      const reason=e.message.slice(0,240);
      const queueId=await recordAutomaticException(db,transport,packageId,raw,reason);
      response={...common,queueId,estado:'pendente',motivo:reason,dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:(raw.parametros.numero||''),referenciasNe:raw.parametros.referenciasNe||[],...provenance}};
@@ -83,7 +83,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
      if(q?.data.ug!==db.scope.ug||q.data.state!=='confirmada'||q.data.inputPackageId!==packageId||typeof q.data.recordKey!=='string')continue;
      const invoice=await db.get(db.path('invoices',q.data.recordKey));
      if(invoice?.data.fiscalUg!==db.scope.ug||invoice.data.notaFiscalPdf?.storage?.sha256!==sha)continue;
-     await verifyDefinitivePdf(db,request,invoice.data.notaFiscalPdf);
+     await verifyDefinitivePdf(db,request,invoice.data.notaFiscalPdf,true);
      await transport.writeResult(packageId,{id:valid.id,operacao:valid.operacao,estado:'concluida',data:new Date().toISOString(),motivo:'NF confirmada no fluxo oficial após resolução do aviso.',queueId:id,recordKey:q.data.recordKey,dados:{empenho:invoice.data.empenhoId}});
      await transport.move(packageId,'Pendentes','Concluídas');
     }catch{lastState='retry';}

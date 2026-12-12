@@ -5,7 +5,8 @@ import {fiscalIdentity,fiscalKey} from '../../danfeIdentity';
 import {normalizeSupplierCnpj} from '../../invoiceIdentity';
 import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
-import {D4_DRIVE_ACCOUNT,D4_OWNER} from './d4ServiceIdentity.mjs';
+import {privatePdfAcl} from './privateFiscalPdf';
+import {extrairReferenciasNe} from '../../consulta-drive/conciliacao';
 import {gateData} from './fiscalReceipt';
 import {verifyDefinitivePdf} from './fiscalPdf';
 export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:FormData,serverReservation?:{existingPrivateFileId:string}):Promise<InvoicePdfDocument>{
@@ -24,16 +25,33 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
   const pinned=serverReservation?.existingPrivateFileId;
   if(pinned){
     requireFiscal(!emulator&&/^[A-Za-z0-9_-]{1,100}$/.test(pinned),422,'Reserva do PDF real inválida.');
-    const check=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?fields=id,sha256Checksum,mimeType,size,trashed,parents,permissions(type,emailAddress,role),appProperties');
+    const check=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?fields=id,sha256Checksum,mimeType,size,trashed,parents,permissions(type,emailAddress,role,deleted),appProperties');
     requireFiscal(check.ok,503,'Reserva privada do PDF não está disponível.');
     const m=await check.json();
-    requireFiscal(m.id===pinned&&m.sha256Checksum===hash&&m.mimeType==='application/pdf'&&Number(m.size)===bytes.length&&
-      m.trashed===false&&m.parents?.length===1&&m.parents[0]===gate.invoicesFolderId&&Array.isArray(m.permissions)&&
-      m.permissions.length===2&&m.permissions.every((permission:{type?:string;emailAddress?:string;role?:string})=>
-        permission.type==='user'&&((permission.emailAddress===D4_OWNER&&permission.role==='owner')||(permission.emailAddress===D4_DRIVE_ACCOUNT&&permission.role==='writer'))) &&
-      new Set(m.permissions.map((permission:{emailAddress:string})=>permission.emailAddress)).size===2&&
-      (!m.appProperties?.ownerApp||(m.appProperties.ownerApp==='EMPROVEX'&&m.appProperties.emprovexWorkspaceId===db.scope.workspace&&
-        m.appProperties.emprovexDocumentType==='invoice'&&m.appProperties.emprovexInvoiceId===identity.numero&&m.appProperties.emprovexEmpenhoId===empenho.toUpperCase())),409,'Arquivo reservado não é uma cópia privada do PDF autorizado.');
+    requireFiscal(m.id===pinned&&m.mimeType==='application/pdf'&&Number(m.size)===bytes.length&&m.trashed===false,409,'PDF definitivo: identidade, tipo, tamanho ou estado divergente.');
+    requireFiscal(m.parents?.length===1&&m.parents[0]===gate.invoicesFolderId,409,'PDF definitivo: pasta fiscal divergente.');
+    await privatePdfAcl(drive,pinned,m.permissions);
+    // Drive may omit SHA-256. Verify the actual bytes before any metadata write,
+    // rather than treating a missing optional projection as a different file.
+    if(m.sha256Checksum!==undefined&&m.sha256Checksum!==null&&m.sha256Checksum!==''){
+      requireFiscal(typeof m.sha256Checksum==='string'&&m.sha256Checksum.toLowerCase()===hash,409,'PDF definitivo: hash divergente.');
+    }else{
+      const media=await drive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(pinned)+'?alt=media');
+      requireFiscal(media.ok&&media.body,503,'PDF definitivo: leitura indisponível.');
+      const digest=createHash('sha256');let length=0;const reader=media.body.getReader();
+      try{for(;;){const {done,value}=await reader.read();if(done)break;
+        length+=value.length;requireFiscal(length<=bytes.length,409,'PDF definitivo: tamanho divergente.');digest.update(value);
+      }}finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+      requireFiscal(length===bytes.length&&digest.digest('hex')===hash,409,'PDF definitivo: hash divergente.');
+    }
+    const props=m.appProperties||{};
+    const canonical=extrairReferenciasNe(empenho);
+    const priorNe=extrairReferenciasNe(props.emprovexEmpenhoId);
+    const sameNe=props.emprovexEmpenhoId===empenho.toUpperCase()||
+      canonical.length===1&&priorNe.length===1&&canonical[0]===priorNe[0]&&
+      /^20\d{2}\s*NE\s*\d{1,6}$/i.test(String(props.emprovexEmpenhoId).trim());
+    requireFiscal(!props.ownerApp||(props.ownerApp==='EMPROVEX'&&props.emprovexWorkspaceId===db.scope.workspace&&
+      props.emprovexDocumentType==='invoice'&&props.emprovexInvoiceId===identity.numero&&sameNe),409,'PDF definitivo: vínculo documental anterior divergente.');
   }
   const existing=await db.get(path);
   let proposed=pinned||existing?.data.objectKey||'';
@@ -84,6 +102,6 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
       requireFiscal(upload.ok||upload.status===409,503,'Não foi possível gravar o PDF privado.');
     }else requireFiscal(current.ok,503,'PDF reservado indisponível.');
   }
-  await verifyDefinitivePdf(db,request,pdf);
+  await verifyDefinitivePdf(db,request,pdf,!!pinned);
   return pdf;
 }
