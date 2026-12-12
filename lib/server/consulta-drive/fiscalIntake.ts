@@ -104,14 +104,14 @@ export async function draftBytes(db:FiscalFirestore,row:Data,originals?:Original
   return bytes;
 }
 // Correction is a queue-only CAS; no document staging, invoice or balance mutation.
-export async function correctDraft(db:FiscalFirestore,id:string,revision:number,submitted:unknown,reason:string,originals?:OriginalReader){
+export async function correctDraft(db:FiscalFirestore,id:string,revision:number,submitted:unknown,reason:string,originals?:OriginalReader,manualAllocation=false){
   enabled(originals);
-  requireFiscal(typeof reason==='string'&&reason.trim().length>0&&reason.length<=500,422,'Informe o motivo da correção.');
+  requireFiscal(typeof reason==='string'&&reason.length<=500,422,'Correção inválida.');
   const v=submitted as Data;
   requireFiscal(v&&typeof v==='object'&&v.reviewed===true&&v.seriesVerified===true&&Array.isArray(v.itens)&&v.itens.length>=1&&v.itens.length<=100,422,'Confira o PDF original e a série.');
   const field=(value:unknown,max:number)=>{requireFiscal(typeof value==='string'&&value.trim().length>0&&value.length<=max,422,'Campo fiscal inválido.');return value.trim();};
   const metadata={emitente:field(v.emitente,24),destinatario:field(v.destinatario,24),serie:field(v.serie,3),numero:field(v.numero,9),data:field(v.data,10),total:field(v.total,26),reviewed:true,seriesVerified:true,
-    itens:v.itens.map((i:Data)=>{requireFiscal(i&&typeof i==='object',422,'Item fiscal inválido.');return {description:field(i.description,500),unit:field(i.unit,24),quantity:field(i.quantity,26),price:field(i.price,26)};})};
+    itens:v.itens.map((i:Data)=>{requireFiscal(i&&typeof i==='object',422,'Item fiscal inválido.');return {description:field(i.description,500),unit:field(i.unit,24),quantity:field(i.quantity,26),price:field(i.price,26),...(manualAllocation?{itemId:field(i.itemId,200)}:{})};})};
   const path=db.path('fiscalQueue',id),gatePath=db.path('settings','fiscalReceiptV2');
   const observed=await db.get(path);
   requireFiscal(observed?.data.ug===db.scope.ug&&observed.data.draft===true&&observed.data.revision===revision&&!['confirmada','rejeitada'].includes(observed.data.state),409,'Pré-cadastro alterado ou encerrado.');
@@ -124,7 +124,7 @@ export async function correctDraft(db:FiscalFirestore,id:string,revision:number,
     const peers=await tx.list('fiscalQueue');
     const conflict=!!invoice||peers.some(q=>q.path!==path&&q.data.ug===db.scope.ug&&!['confirmada','rejeitada'].includes(q.data.state)&&classifyFiscalCollision(meta,q.data.metadata||{},true)!=='distinct');
     const warnings=conflict?['Outra nota ou pendência com identidade fiscal conflitante: revisar antes de confirmar.']:[];
-    tx.put(path,{...current.data,extractedMetadata:current.data.extractedMetadata||current.data.metadata,metadata:{...meta,warnings},state:conflict?'revisão manual':'recebida',revision:revision+1,reason:reason.trim(),lastCorrection:{uid:db.scope.uid,at:new Date().toISOString(),previousRevision:revision,inputSha:current.data.inputSha}});
+    tx.put(path,{...current.data,extractedMetadata:current.data.extractedMetadata||current.data.metadata,metadata:{...meta,warnings},state:conflict?'revisão manual':'recebida',revision:revision+1,reason:reason.trim()||'Dados conferidos pelo usuário.',lastCorrection:{uid:db.scope.uid,at:new Date().toISOString(),previousRevision:revision,inputSha:current.data.inputSha}});
     return true;
   });
 }
@@ -138,7 +138,7 @@ export async function confirmDraft(db:FiscalFirestore,request:Request,id:string,
   requireFiscal(draftReady(row.data.metadata,gate)&&(fiscalEmulator()||row.data.metadata.reviewed===true&&row.data.metadata.seriesVerified===true),409,'Conferência documental necessária.');
   const meta=fiscalMeta({...row.data.metadata,reviewed:true,seriesVerified:true},gate);
   const eligible=await db.transaction(tx=>tx.list('empenhos'));
-  const note={cnpj:meta.emitente,linhas:meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}))};
+  const note={cnpj:meta.emitente,linhas:meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price,...(row.data.automaticException===true&&row.data.lastCorrection&&i.itemId?{itemId:i.itemId}:{})}))};
   const refs=row.data.automaticException===true?[empenho]:undefined;
   const comparison=refs?conciliarEntradaFiscal(note,eligible.map(e=>e.data as Empenho),refs):conciliar(note,eligible.map(e=>e.data as Empenho));
   requireFiscal(comparison.resultado==='unico'&&comparison.candidatos.some(c=>c.empenhoId===empenho&&c.revisao===empenhoRevision&&c.situacao==='compativel'),409,'Empenho ou saldo mudou. Atualize a fila.');

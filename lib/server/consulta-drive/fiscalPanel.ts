@@ -4,9 +4,13 @@ import {previewSuggestions} from '../../consulta-drive/previewSuggestions';
 import {conciliar,conciliarEntradaFiscal} from '../../consulta-drive/conciliacao';
 import {fiscalIdentity} from '../../danfeIdentity';
 import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
-import {confirmFiscalReceipt,gateData} from './fiscalReceipt';
+import {confirmFiscalReceipt,gateData,fiscalMeta} from './fiscalReceipt';
 import {verifyDefinitivePdf,fiscalStorage} from './fiscalPdf';
 import {draftReady,draftBytes,confirmDraft,correctDraft,operationalInboxEnabled,type OriginalReader} from './fiscalIntake';
+import {normalizeSupplierCnpj} from '../../invoiceIdentity';
+const scale=BigInt(10)**BigInt(10);
+function exact(v:unknown){const s=String(v);requireFiscal(/^\d{1,15}(?:\.\d{1,10})?$/.test(s),422,'Quantidade ou preço inválido.');const [a,b='']=s.split('.');return BigInt(a+b.padEnd(10,'0'));}
+const unit=(v:unknown)=>{const s=String(v).trim().toUpperCase();return ['UN','UND','UNID','UNIDADE','UNIDADES'].includes(s)?'UN':['KG','QUILO','QUILOGRAMA','QUILOGRAMAS'].includes(s)?'KG':['L','LT','LITRO','LITROS'].includes(s)?'L':s;};
 export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOriginals?:()=>Promise<OriginalReader>,preview=false):PanelSource{
   const check=(scope:Scope)=>requireFiscal(scope.uid===db.scope.uid&&scope.workspace===db.scope.workspace&&scope.ug===db.scope.ug,403,'Acesso fora da UG.');
   const originalReader=async()=>fiscalEmulator()?undefined:openOriginals?await openOriginals():undefined;
@@ -21,7 +25,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
         const queue=await tx.list('fiscalQueue'),empenhos=(await tx.list('empenhos')).map(d=>d.data as Empenho);
         return queue.filter(q=>q.data.ug===scope.ug&&(!preview||q.data.previewOnly===true)).map(q=>{
           const m=q.data.metadata||{},itens:Pending['itens']=(Array.isArray(m.itens)?m.itens:[]).map((i:any)=>({descricao:str(i.description),unidade:str(i.unit),quantidade:str(i.quantity),preco:str(i.price)}));
-          const nota={cnpj:str(m.emitente),linhas:itens.map(i=>({descricao:i.descricao,unidade:i.unidade,quantidade:i.quantidade,precoUnitario:i.preco}))};
+          const nota={cnpj:str(m.emitente),linhas:itens.map((i,n)=>({descricao:i.descricao,unidade:i.unidade,quantidade:i.quantidade,precoUnitario:i.preco,...(q.data.automaticException===true&&q.data.lastCorrection&&m.itens[n]?.itemId?{itemId:str(m.itens[n].itemId)}:{})}))};
           const referencias=(preview||q.data.automaticException===true)&&Array.isArray(q.data.provenance?.referenciasNe)?q.data.provenance.referenciasNe as string[]:[];
           const result=(preview||q.data.automaticException===true)&&m.operacaoLeitura==='revisar'
             ? {resultado:'revisao' as const,motivos:[],candidatos:[]}
@@ -33,7 +37,8 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
           const confirmavel=q.data.state==='recebida'&&ready&&(result.resultado==='unico'||q.data.automaticException===true&&result.candidatos.some(c=>c.situacao==='compativel'));
           if(q.data.draft===true&&!q.data.automaticException)conflitos.push('Pré-cadastro: confira o PDF original e a série antes da confirmação.');
           if(!confirmavel&&q.data.state!=='confirmada'&&q.data.state!=='rejeitada')conflitos.push('Conferir identidade, evidência e saldo antes de cadastrar.');
-          return {automaticException:q.data.automaticException===true,chave:q.path.split('/').at(-1)!,numero:str(m.numero)||'Não identificado',serie:str(m.serie),emitente:str(m.emitente),emissao:str(m.data),total:str(m.total),
+          const empenhosRevisao=!preview&&readyMode&&q.data.automaticException===true&&q.data.draft===true&&!['confirmada','rejeitada'].includes(q.data.state)?empenhos.filter(e=>!!m.emitente&&normalizeSupplierCnpj(e.supplierCnpj)===normalizeSupplierCnpj(m.emitente)&&['Ativo','Urgente','Sem Movimentação'].includes(e.status)&&Number.isSafeInteger(e.revision)&&Array.isArray(e.items)).map(e=>({id:e.id,supplier:e.supplier,revision:e.revision!,items:e.items.map(i=>({id:i.id,name:i.name,unit:i.unit,price:str(i.unitPrice),balance:str(Math.max(0,Number(i.quantity)-Number(i.received)))}))})):undefined;
+          return {empenhosRevisao,automaticException:q.data.automaticException===true,chave:q.path.split('/').at(-1)!,numero:str(m.numero)||'Não identificado',serie:str(m.serie),emitente:str(m.emitente),emissao:str(m.data),total:str(m.total),
             correcao:q.data.draft===true&&readyMode&&!['confirmada','rejeitada'].includes(q.data.state)?{emitente:str(m.emitente),destinatario:str(m.destinatario),serie:str(m.serie),numero:str(m.numero),data:str(m.data),total:str(m.total),itens:itens.map(i=>({description:i.descricao,unit:i.unidade,quantity:i.quantidade,price:i.preco}))}:undefined,
             origem:str(q.data.origin),gmailThreadId,neInformada:referencias.join(', ')||undefined,digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:preview?result.resultado:confirmavel?result.resultado:'revisao',
             estado:q.data.state,revisao:q.data.revision,conflitos,danfe:!!q.data.pdf||q.data.draft===true,xml:false,confirmavel,justificativa:q.data.reason,
@@ -67,6 +72,27 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
       });
     },
     async correct(scope,id,revision,metadata,reason){check(scope);requireFiscal(!preview,409,'Correções bloqueadas durante o piloto.');return correctDraft(db,id,revision,metadata,reason,await originalReader());},
+    async resolve(scope,id,revision,empenho,empenhoRevision,quantities){
+      check(scope);requireFiscal(!preview&&readyMode,409,'Cadastro assistido indisponível.');
+      const [row,emp,g]=await Promise.all([db.get(db.path('fiscalQueue',id)),db.get(db.path('empenhos',empenho)),db.get(gatePath)]);
+      const gate=gateData(g?.data,scope.ug);
+      requireFiscal(row?.data.ug===scope.ug&&row.data.automaticException===true&&row.data.draft===true&&row.data.revision===revision&&!['confirmada','rejeitada'].includes(row.data.state),409,'Pendência alterada ou encerrada. Atualize a fila.');
+      const meta=fiscalMeta({...row.data.metadata,reviewed:true,seriesVerified:true},gate);
+      const ne=emp?.data as Empenho|undefined;
+      requireFiscal(ne&&ne.id===empenho&&ne.revision===empenhoRevision&&['Ativo','Urgente','Sem Movimentação'].includes(ne.status)&&normalizeSupplierCnpj(ne.supplierCnpj)===meta.emitente&&Array.isArray(ne.items),409,'Empenho ou fornecedor divergente.');
+      requireFiscal(Array.isArray(quantities)&&quantities.length>0&&quantities.length<=100,422,'Informe as quantidades.');
+      const ids=new Set<string>();
+      const lines=quantities.map((q:any)=>{requireFiscal(q&&typeof q.itemId==='string'&&typeof q.quantity==='string'&&!ids.has(q.itemId),422,'Item inválido ou repetido.');ids.add(q.itemId);const item=ne.items.find(i=>i.id===q.itemId);requireFiscal(item,422,'Item não pertence ao empenho.');const amount=exact(q.quantity);requireFiscal(amount>BigInt(0)&&amount+exact(item.received)<=exact(item.quantity),409,'Quantidade superior ao saldo do item.');return {itemId:item.id,description:item.name,unit:item.unit,quantity:q.quantity,price:str(item.unitPrice)};});
+      const groups=(ls:{unit:string;price:string;quantity:string}[])=>{const result=new Map<string,bigint>();for(const l of ls){const k=unit(l.unit)+':'+exact(l.price);result.set(k,(result.get(k)||BigInt(0))+exact(l.quantity));}return result;};
+      const original=groups(meta.itens),chosen=groups(lines);
+      requireFiscal(original.size===chosen.size&&[...original].every(([key,qty])=>chosen.get(key)===qty),422,'As quantidades por unidade e preço precisam conferir com a NF.');
+      const total=lines.reduce((sum,l)=>sum+exact(l.quantity)*exact(l.price),BigInt(0));
+      requireFiscal(total===exact(meta.total)*scale,422,'O total dos itens deve conferir com o valor da NF.');
+      const originals=await originalReader();
+      await correctDraft(db,id,revision,{...meta,itens:lines,reviewed:true,seriesVerified:true},'Itens vinculados pelo usuário no cadastro assistido.',originals,true);
+      const result=await confirmDraft(db,request,id,revision+1,empenho,empenhoRevision,originals);
+      return {state:result.state,recordKey:result.invoice.recordKey!};
+    },
     async confirm(scope,id,revision,empenho,empenhoRevision){
       check(scope);requireFiscal(!preview,409,'Confirmação fiscal bloqueada durante o piloto.');
       const row=await db.get(db.path('fiscalQueue',id));

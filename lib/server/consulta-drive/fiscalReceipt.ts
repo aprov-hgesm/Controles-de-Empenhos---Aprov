@@ -130,7 +130,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     const current=emp.data as Empenho;
     try{assertEmpenhoRevision(current,input.empenhoRevision);}catch{throw new FiscalError(409,'Revisão do empenho vencida. Atualize a conferência.');}
     requireFiscal(['Ativo','Urgente','Sem Movimentação'].includes(current.status)&&Array.isArray(current.items),409,'Empenho não elegível.');
-    const source=meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price}));
+    const source=meta.itens.map(i=>({descricao:i.description,unidade:i.unit,quantidade:i.quantity,precoUnitario:i.price,...(automaticDraft&&queued?.data.lastCorrection&&i.itemId?{itemId:i.itemId}:{})}));
     const eligible=input.channel==='import'||intakeSource?(await tx.list('empenhos')).map(d=>d.data as Empenho):[current];
     const result=intakeSource?conciliarEntradaFiscal({cnpj:meta.emitente,linhas:source},eligible,intakeSource.references):conciliar({cnpj:meta.emitente,linhas:source},eligible);
     requireFiscal(result.candidatos.some(c=>c.empenhoId===current.id&&c.situacao==='compativel'),409,'Vínculo do empenho exige revisão.');
