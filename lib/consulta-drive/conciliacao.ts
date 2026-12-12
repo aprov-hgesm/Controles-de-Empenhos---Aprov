@@ -7,6 +7,8 @@ export interface LinhaFiscal {
   precoUnitario: string;
   /** Somente código no domínio Item compra, nunca cProd do fornecedor por inferência. */
   itemCompraNumber?: string;
+  /** Vínculo escolhido na revisão autenticada. */
+  itemId?: string;
 }
 
 export interface NotaParaConciliacao {
@@ -73,6 +75,15 @@ function descricaoProxima(a: unknown, b: unknown) {
     [...menor].every(w => maior.has(w)) && [...menor].some(w => /^[A-Z]{4,}$/.test(w));
 }
 
+// A descrição curta pode ser o núcleo do CATMAT, mesmo quando este traz muitos detalhes.
+function nucleoDescricao(a:unknown,b:unknown){
+  const medidas=(v:unknown)=>texto(v).replace(/,/g,'.').match(/\b\d+(?:\.\d+)?\s*(?:KG|G|ML|L)\b/g)?.map(m=>m.replace(/\s+/g,'').replace(/(\.\d*?[1-9])0+(?=[A-Z])|\.0+(?=[A-Z])/g,'$1')).sort().join('|')||'';
+  const mx=medidas(a),my=medidas(b);if(mx&&my&&mx!==my)return false;
+  const ignorar=new Set(['DE','DA','DO','DAS','DOS','E','COM','TIPO','CLASSE','PRODUTO','PACOTE','EMBALAGEM','UN','UND','UNID','UNIDADE','UNIDADES','KG','G','L','ML','LT']);
+  const tokens=(v:unknown)=>new Set(palavras(texto(v).replace(/\b\d+(?:[.,]\d+)?\s*(?:KG|G|ML|L)\b/g,' ')).split(' ').filter(w=>/^[A-Z]{3,}$/.test(w)&&!ignorar.has(w)));
+  const A=tokens(a),B=tokens(b);
+  return A.size>=2&&[...A].every(w=>B.has(w));
+}
 function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'explicita' | 'inferida' = 'legado') {
   const motivos = new Set<string>();
   const mapeamento: { linha: number; itemId: string; saldoObservado: string; precoUnitario: string }[] = [];
@@ -109,6 +120,10 @@ function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'expli
         opcoes = opcoes.filter(item => codigoCompra(item.itemCompraNumber) === codigoCompra(linha.itemCompraNumber));
         if (!opcoes.length) { motivo('código de compra divergente'); continue; }
       }
+      if(linha.itemId){
+        opcoes=opcoes.filter(item=>item.id===linha.itemId);
+        if(!opcoes.length){motivo('item selecionado, unidade ou preço divergente');continue;}
+      } else {
       const nome = palavras(linha.descricao);
       const nomesExatos = itens.filter(item => item && nome && palavras(item.name) === nome);
       if (nomesExatos.length) {
@@ -122,10 +137,16 @@ function avaliar(ne: Empenho, nota: NotaParaConciliacao, modo: 'legado' | 'expli
         // Sem NE indicada, manter a inferência descritiva conservadora.
         if (modo!=='explicita'||opcoes.length!==1) {
           const generico=modo==='explicita'&&/^(ROTULO|CODIGO|REFERENCIA|DESCRICAO)\b/.test(nome)&&!/\d/.test(nome);
-          const proximas=opcoes.filter(item => modo==='explicita'&&!!linha.itemCompraNumber||generico||descricaoProxima(linha.descricao,item.name));
+          const proximas=opcoes.filter(item => modo==='explicita'&&!!linha.itemCompraNumber||generico||descricaoProxima(linha.descricao,item.name)||(modo==='explicita'&&nucleoDescricao(linha.descricao,item.name)));
           if (!proximas.length) { motivo('descrição não corresponde com segurança'); continue; }
           opcoes=proximas;
+          // Capacidade só restringe opções com descrição compatível, nunca uma identificação exata.
+          if(modo==='explicita'&&opcoes.length>1&&!generico&&!linha.itemCompraNumber){
+            const possiveis=opcoes.filter(item=>{const q=decimal(item.quantity),r=decimal(item.received);return q!==undefined&&r!==undefined&&q>=r&&q-r-(solicitado.get(item.id)??zero)>=decimal(linha.quantidade)!;});
+            if(possiveis.length===1)opcoes=possiveis;
+          }
         }
+      }
       }
     } else {
       opcoes = itens.filter(item => item && texto(item.name) === texto(linha.descricao));
