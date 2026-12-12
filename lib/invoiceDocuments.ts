@@ -184,7 +184,8 @@ export async function runInvoicePdfAction(
   user: User,
   document: InvoicePdfDocument,
   action: DocumentAction,
-  documentLabel = 'Nota Fiscal'
+  documentLabel = 'Nota Fiscal',
+  recordKey?: string
 ): Promise<void> {
   let targetWindow: Window | null = null;
   if (action !== 'download') {
@@ -195,7 +196,9 @@ export async function runInvoicePdfAction(
   }
 
   try {
-    const pdf = await fetchInvoicePdfBlob(user, document);
+    const pdf = recordKey
+      ? await fetchRegisteredInvoicePdfBlob(user, recordKey, document)
+      : await fetchInvoicePdfBlob(user, document);
     const objectUrl = URL.createObjectURL(pdf);
     if (action === 'download') {
       const link = window.document.createElement('a');
@@ -231,8 +234,8 @@ export async function runInvoicePdfAction(
   }
 }
 
-/** Download da NF registrada: servidor relê a nota pelas Rules da sessão e valida o PDF privado. */
-export async function downloadRegisteredInvoicePdf(user: User, recordKey: string, document: InvoicePdfDocument): Promise<void> {
+/** PDF principal registrado: fonte comum para download, visualização, impressão e consolidação. */
+export async function fetchRegisteredInvoicePdfBlob(user: User, recordKey: string, document: InvoicePdfDocument): Promise<Blob> {
   const storage=resolveDocumentStorageRef(document);
   const runtime=getWorkspaceDriveRuntime();
   if(runtime&&runtime.session.workspaceId!==storage.workspaceId)throw Error('Drive pertence a outra UG.');
@@ -243,8 +246,9 @@ export async function downloadRegisteredInvoicePdf(user: User, recordKey: string
   if(!response.ok){const body=await response.json().catch(()=>null);throw Error(body?.erro||'PDF indisponível.');}
   const pdf=await response.blob();
   await assertWorkspacePdfIsSafeForStorage(pdf);
-  const url=URL.createObjectURL(pdf);
-  const link=window.document.createElement('a');link.href=url;link.download=document.originalName;
-  window.document.body.appendChild(link);link.click();link.remove();
-  window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+  return pdf;
+}
+
+export async function downloadRegisteredInvoicePdf(user: User, recordKey: string, document: InvoicePdfDocument): Promise<void> {
+  return runInvoicePdfAction(user, document, 'download', 'Nota Fiscal', recordKey);
 }
