@@ -199,7 +199,7 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
   const handleUpdateEmpenhoItemDetails = async (
     empenhoId: string,
     itemId: string,
-    updates: { itemCompraNumber: string; name: string }
+    updates: { itemCompraNumber: string; name: string; unit?: string }
   ): Promise<void> => {
     const currentEmpenho = empenhos.find((emp) => emp.id === empenhoId);
     const currentItem = currentEmpenho?.items.find((item) => item.id === itemId);
@@ -213,6 +213,18 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
     const normalizedName = updates.name.trim();
     if (!normalizedName) {
       const error = new Error('O descritivo do item não pode ficar vazio.');
+      showToast(error.message, 'error');
+      throw error;
+    }
+
+    const normalizedUnit = updates.unit?.trim();
+    if (updates.unit !== undefined && (!normalizedUnit || normalizedUnit.length > 48)) {
+      const error = new Error('Informe a unidade oficial do item conforme o empenho ou a contratação.');
+      showToast(error.message, 'error');
+      throw error;
+    }
+    if (normalizedUnit !== undefined && normalizedUnit !== currentItem.unit && currentItem.received !== 0) {
+      const error = new Error('Item já movimentado: confira o histórico antes de corrigir a unidade.');
       showToast(error.message, 'error');
       throw error;
     }
@@ -237,6 +249,7 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
           ? {
               ...item,
               name: normalizedName,
+              ...(normalizedUnit === undefined ? {} : { unit: normalizedUnit }),
               itemCompraNumber: normalizedItemCompraNumber,
             }
           : item
@@ -680,6 +693,11 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
       showToast('Revise a Nota de Crédito. Use o formato AAAANC000000, por exemplo 2026NC412370.', 'error');
       return;
     }
+    const unresolvedUnits = reviewEmpenho.items.filter((item: Item) => !String(item.unit || '').trim());
+    if (unresolvedUnits.length) {
+      showToast('Informe a unidade oficial dos itens ' + unresolvedUnits.map((item: Item) => item.id).join(', ') + ' conforme a contratação, antes de salvar.', 'error');
+      return;
+    }
     if (empenhos.some(emp => emp.id.toUpperCase() === reviewEmpenho.id.toUpperCase())) {
       showToast('Já existe uma Nota de Empenho com este número.', 'error');
       return;
@@ -694,7 +712,7 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
       items: reviewEmpenho.items.map((item: Item) => ({
         id: item.id,
         name: item.name,
-        unit: item.unit,
+        unit: String(item.unit).trim(),
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         received: item.received || 0,

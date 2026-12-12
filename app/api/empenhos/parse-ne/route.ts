@@ -5,6 +5,7 @@ import {
   verifyFirebaseRequest,
 } from '../../../../lib/server/firebaseFounderAuth';
 import { parseEmpenhoPdfBytes } from '../../../../lib/server/empenhoPdfParser';
+import { resolveEmpenhoSupplyUnits } from '../../../../lib/server/empenhoSupplyUnits';
 import { HGESM_SECTOR_EMAIL } from '../../../../lib/hgesmWorkspace';
 import { resolveBillingPortalSession } from '../../../../lib/server/billingPortalIdentity';
 import { readSectorBillingAccess } from '../../../../lib/server/platformBillingAdminStore';
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const result = parseEmpenhoPdfBytes(bytes);
+    const result = await resolveEmpenhoSupplyUnits(parseEmpenhoPdfBytes(bytes));
 
     return NextResponse.json(
       { result },

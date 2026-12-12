@@ -35,6 +35,7 @@ export interface ParsedEmpenhoPdfResult {
   notaCredito: string | null;
   modalidadeContratacao: EmpenhoContractingModality;
   numeroContratacao: string | null;
+  codigoCompraPublica: string | null;
   pregao: string;
   contrato: string | null;
   classification: string;
@@ -505,6 +506,7 @@ function parseGeneralData(page: TextStream) {
   const notaCredito = fullText.match(/\b(20\d{2}NC\d{5,})\b/i)?.[1]?.toUpperCase() || null;
   const dispensa = fullText.match(/\bDISP(?:ENSA)?\s+ELETR(?:ONICA)?\.?\s+(\d{5}\/\d{4})\b/i);
   const pregao = extractPregaoNumberFromText(fullText);
+  const codigoCompraPublica = fullText.match(/\b(\d{17})\s*[-–—]\s*UASG\s+Minuta\s*:/i)?.[1] || null;
   const contrato = fullText.match(/\bCONTRATO\s+([0-9]{1,6}\/\d{4})\b/i)?.[1] || null;
 
   const hasDispensa = Boolean(dispensa)
@@ -552,6 +554,7 @@ function parseGeneralData(page: TextStream) {
     notaCredito,
     modalidadeContratacao,
     numeroContratacao,
+    codigoCompraPublica,
     pregao: modalidadeContratacao === 'PREGAO' ? numeroContratacao || '' : '',
     contrato,
     classification,
@@ -663,12 +666,15 @@ function parseItems(pages: TextStream[]) {
       }
       keys.add(dedupeKey);
 
+      // Só reconhece unidade rotulada; nunca confunde conteúdo da embalagem com unidade de fornecimento.
+      const itemDescription = normalizeText(descriptionParts.join(' '));
+      const unitMatch = /\bUnidade de fornecimento\s*:\s*([\p{L}][\p{L}\p{N} .,/()-]{0,47})$/iu.exec(itemDescription);
       items.push({
         id: itemCompraNumber,
         itemCompraNumber,
         sequence,
-        name: normalizeText(descriptionParts.join(' ')),
-        unit: 'UN',
+        name: unitMatch ? normalizeText(itemDescription.slice(0, unitMatch.index)) || itemDescription : itemDescription,
+        unit: unitMatch?.[1]?.trim() || '',
         quantity,
         unitPrice,
         declaredTotal: rowTotal,
@@ -744,10 +750,6 @@ export function parseEmpenhoPdfBytes(input: Uint8Array): ParsedEmpenhoPdfResult 
       'Um ou mais itens apresentam divergência entre quantidade × valor unitário e o valor do item.'
     );
   }
-
-  warnings.push(
-    'A Nota de Empenho SIAFI não informa a unidade de fornecimento na Lista de Itens. O EMPROVEX preenche UN para revisão manual.'
-  );
 
   if (!general.notaCredito) {
     warnings.push('Nota de Crédito (NC) não identificada automaticamente.');
