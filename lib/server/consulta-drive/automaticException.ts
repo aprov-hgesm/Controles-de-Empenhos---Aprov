@@ -24,7 +24,16 @@ export async function recordAutomaticException(db:FiscalFirestore,transport:Inbo
   const [old]=await tx.getMany([path]);
   if(old){
    requireFiscal(old.data.ug===db.scope.ug&&(!original.inputSha||old.data.inputSha===original.inputSha||old.data.pdf?.storage?.sha256===original.inputSha),409,'Pendência documental divergente.');
-   if(old.data.automaticException===true||['confirmada','rejeitada'].includes(old.data.state))return;
+   if(['confirmada','rejeitada'].includes(old.data.state))return;
+   if(old.data.automaticException===true){
+    if(old.data.state==='revisão manual'&&old.data.draft===true&&!old.data.reason&&!old.data.lastCorrection&&
+      old.data.inputPackageId===packageId&&old.data.inputSha===original.inputSha&&old.data.automaticReason!==reason){
+     const m=old.data.metadata||{};
+     const warnings=(Array.isArray(m.warnings)?m.warnings:[]).filter((w:unknown)=>w!==old.data.automaticReason);
+     tx.put(path,{...old.data,metadata:{...m,warnings:[...warnings,reason]},automaticReason:reason,revision:old.data.revision+1});
+    }
+    return;
+   }
    if(old.data.previewOnly!==true||old.data.revision!==1){
     tx.put(path,{...old.data,automaticException:true,automaticReason:reason,provenance:{...old.data.provenance,...provenance},revision:old.data.revision+1});return;
    }
