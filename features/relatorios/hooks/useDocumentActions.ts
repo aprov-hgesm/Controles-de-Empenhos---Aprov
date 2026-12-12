@@ -7,7 +7,7 @@ import { classRequiresTermoRecebimento, type EmpenhoClassDefinition } from '../.
 import { ensureTermoRecebimentoAssignment } from '../../../lib/firebaseSync';
 import { getInvoiceRecordKey } from '../../../lib/invoiceIdentity';
 import { fetchEmpenhoPdfBlob } from '../../../lib/empenhoDocuments';
-import { fetchInvoicePdfBlob } from '../../../lib/invoiceDocuments';
+import { fetchInvoicePdfBlob, fetchRegisteredInvoicePdfBlob } from '../../../lib/invoiceDocuments';
 import { loadJsPdfWithAutoTable } from '../../../lib/pdfToolkit';
 import { resolveInstitutionalDocumentIdentity } from '../../../lib/institutionalDocumentProfile';
 import type { WorkspaceInstitutionalProfile } from '../../../lib/platformIdentity';
@@ -544,7 +544,7 @@ export function useDocumentActions(context:DocumentActionsContext){
       await appendPdf(await empenhoBlob.arrayBuffer());
 
       if (inv.notaFiscalPdf) {
-        const invoiceBlob = await fetchInvoicePdfBlob(user, inv.notaFiscalPdf);
+        const invoiceBlob = await fetchRegisteredInvoicePdfBlob(user, getInvoiceRecordKey(inv), inv.notaFiscalPdf);
         await appendPdf(await invoiceBlob.arrayBuffer());
       }
 
