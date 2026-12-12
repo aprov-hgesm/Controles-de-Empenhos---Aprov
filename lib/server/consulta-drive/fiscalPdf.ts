@@ -1,8 +1,8 @@
 import type { Invoice,InvoicePdfDocument } from '../../types';
 import { invoicePdfDownload } from './invoicePdfDownload';
 import { FiscalFirestore,requireFiscal,fiscalEmulator } from './fiscalFirestore';
-import {privatePdfAcl} from './privateFiscalPdf';
-export function fiscalStorage(db:FiscalFirestore,request:Request,service=false){
+import {privatePdfAcl,proveFiscalParent} from './privateFiscalPdf';
+export function fiscalStorage(db:FiscalFirestore,request:Request,service=false,folder?:string){
   if(fiscalEmulator()){
     // Provider simulation only; document metadata/bytes reside in the local Firestore emulator.
     // This path is impossible in deployed production, even with a forged header.
@@ -17,16 +17,21 @@ export function fiscalStorage(db:FiscalFirestore,request:Request,service=false){
   const drive=(id:string,query:string)=>requestDrive('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?'+query);
   return {
     async metadata(id:string){
-      const r=await drive(id,'fields=id,mimeType,size,trashed,parents,appProperties,permissions(type,role,emailAddress,deleted)');requireFiscal(r.ok,503,'Metadados do PDF indisponíveis.');
+      const r=await drive(id,'fields=id,name,mimeType,size,trashed,parents,appProperties,permissions(type,role,emailAddress,deleted)');requireFiscal(r.ok,503,'Metadados do PDF indisponíveis.');
       const m=await r.json();
-      if(service){await privatePdfAcl(requestDrive,id,m.permissions);return {...m,permissions:[{type:'user'},{type:'user'}]};}
+      if(service){
+        requireFiscal(folder,409,'PDF definitivo: referência fiscal ausente.');
+        await privatePdfAcl(requestDrive,id,m.permissions);
+        const parents=await proveFiscalParent(requestDrive,id,folder,m);
+        return {...m,parents,permissions:[{type:'user'},{type:'user'}]};
+      }
       return m;
     },
     bytes:(id:string)=>drive(id,'alt=media')
   };
 }
 export async function registeredFiscalPdf(db:FiscalFirestore,request:Request,invoice?:Invoice){
-  const storage=fiscalStorage(db,request,invoice?.fiscalDriveService===true);
+  const storage=fiscalStorage(db,request,invoice?.fiscalDriveService===true,invoice?.notaFiscalPdf?.storage?.folderKey);
   return invoicePdfDownload(request,{
     authorize:async()=>db.scope,
     async readInvoice(scope,key){
