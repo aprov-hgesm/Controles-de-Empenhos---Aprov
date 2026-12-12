@@ -1,7 +1,9 @@
 export type Scope = { uid: string; workspace: string; ug: string };
 export type Candidate = { empenho: string; item: string; unidade: string; saldo: string; preco: string; motivo: string; situacao: string; revisao: number; linha?: number };
 export type FiscalDraft={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;itens:{description:string;unit:string;quantity:string;price:string}[]};
+export type ReviewCommitment={id:string;supplier:string;revision:number;items:{id:string;name:string;unit:string;price:string;balance:string}[]};
 export type Pending = {
+  empenhosRevisao?:ReviewCommitment[];
   automaticException?: boolean;
   correcao?:FiscalDraft;
   gmailThreadId?: string; neInformada?: string;
@@ -17,6 +19,7 @@ export interface PanelSource {
   list(scope: Scope): Promise<Pending[]>;
   evidence(scope: Scope, chave: string, format: 'xml' | 'danfe'): Promise<Uint8Array | null>;
   correct?(scope:Scope,id:string,revision:number,metadata:unknown,reason:string):Promise<boolean>;
+  resolve?(scope:Scope,id:string,revision:number,empenho:string,empenhoRevision:number,quantities:unknown):Promise<{state:string;recordKey:string}>;
   confirm?(scope:Scope,id:string,revision:number,empenho:string,empenhoRevision:number):Promise<{state:string;recordKey:string}>;
   // CAS da revisão da fila (inclui alterações de evidência/sugestão); jamais grava NF ou saldo.
   decide(scope: Scope, chave: string, revision: number, action: 'revisar' | 'rejeitar', reason: string): Promise<boolean>;
@@ -49,12 +52,18 @@ export async function panelRequest(req: Request, config: {
   }
   if (req.method !== 'POST') return json({ erro: 'Método inválido.' }, 405);
   const body = await req.json().catch(() => null);
+  if(body?.acao==='resolver'){
+    if(!source.resolve)return json({erro:'Cadastro assistido indisponível.'},409);
+    if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1||typeof body.empenho!=='string'||!Number.isSafeInteger(body.empenhoRevision)||body.empenhoRevision<1||!Array.isArray(body.quantities)||!body.quantities.length||body.quantities.length>100)return json({erro:'Confira o empenho e as quantidades.'},400);
+    const result=await source.resolve(who,body.chave,body.revisao,body.empenho,body.empenhoRevision,body.quantities);
+    return json({mensagem:result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Nota Fiscal cadastrada com PDF.',...result});
+  }
   if(body?.acao==='corrigir'){
     if(!source.correct)return json({erro:'Correção indisponível.'},409);
     if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1||
-      typeof body.motivo!=='string'||!body.motivo.trim()||body.motivo.length>500||!body.metadata||body.metadata.reviewed!==true||body.metadata.seriesVerified!==true)
-      return json({erro:'Confira o original, a série e informe o motivo.'},400);
-    const changed=await source.correct(who,body.chave,body.revisao,body.metadata,body.motivo.trim());
+      (body.motivo!==undefined&&(typeof body.motivo!=='string'||body.motivo.length>500))||!body.metadata||body.metadata.reviewed!==true||body.metadata.seriesVerified!==true)
+      return json({erro:'Confira os dados e a série no original.'},400);
+    const changed=await source.correct(who,body.chave,body.revisao,body.metadata,typeof body.motivo==='string'?body.motivo.trim():'Dados conferidos pelo usuário.');
     return changed?json({mensagem:'Dados corrigidos. Confira a conciliação antes de confirmar o cadastro.'}):json({erro:'Pendência alterada.'},409);
   }
   if (body?.acao === 'confirmar') {
@@ -65,8 +74,8 @@ export async function panelRequest(req: Request, config: {
     return json({mensagem:result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Nota Fiscal registrada com PDF.',...result});
   }
   if (!body || !['rejeitar','revisar'].includes(body.acao) || typeof body.chave !== 'string' || !pendingId.test(body.chave) || !Number.isSafeInteger(body.revisao) || body.revisao < 1
-    || typeof body.motivo !== 'string' || !body.motivo.trim() || body.motivo.length > 500)
-    return json({ erro: 'Informe a pendência, sua revisão e uma justificativa de até 500 caracteres.' }, 400);
-  const changed = await source.decide(who, body.chave, body.revisao, body.acao, body.motivo.trim());
+    || (body.motivo!==undefined&&(typeof body.motivo!=='string'||body.motivo.length>500)))
+    return json({ erro: 'Informe a pendência e sua revisão.' }, 400);
+  const changed = await source.decide(who, body.chave, body.revisao, body.acao, typeof body.motivo==='string'&&body.motivo.trim()?body.motivo.trim():body.acao==='rejeitar'?'Pendência rejeitada pelo usuário.':'Revisão solicitada pelo usuário.');
   return changed ? json({ mensagem: 'Decisão registrada na fila.' }) : json({ erro: 'Pendência alterada ou encerrada. Atualize a fila.' }, 409);
 }
