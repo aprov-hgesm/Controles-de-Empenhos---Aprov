@@ -2538,7 +2538,7 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                   const newItem = {
                                     id: `ITEM-${Math.floor(Math.random() * 10000)}`,
                                     name: '',
-                                    unit: 'UN',
+                                    unit: '',
                                     quantity: 1,
                                     unitPrice: 0,
                                     received: 0,
@@ -2601,6 +2601,7 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                           <input
                                             type="text"
                                             value={item.unit}
+                                            placeholder="Confirmar"
                                             onChange={(e) => {
                                               const updatedItems = [...reviewEmpenho.items];
                                               updatedItems[idx].unit = e.target.value;

@@ -680,6 +680,11 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
       showToast('Revise a Nota de Crédito. Use o formato AAAANC000000, por exemplo 2026NC412370.', 'error');
       return;
     }
+    const unresolvedUnits = reviewEmpenho.items.filter((item: Item) => !String(item.unit || '').trim());
+    if (unresolvedUnits.length) {
+      showToast('Informe a unidade oficial dos itens ' + unresolvedUnits.map((item: Item) => item.id).join(', ') + ' conforme a contratação, antes de salvar.', 'error');
+      return;
+    }
     if (empenhos.some(emp => emp.id.toUpperCase() === reviewEmpenho.id.toUpperCase())) {
       showToast('Já existe uma Nota de Empenho com este número.', 'error');
       return;
@@ -694,7 +699,7 @@ export function useEmpenhoActions(context: EmpenhoActionsContext) {
       items: reviewEmpenho.items.map((item: Item) => ({
         id: item.id,
         name: item.name,
-        unit: item.unit,
+        unit: String(item.unit).trim(),
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         received: item.received || 0,
