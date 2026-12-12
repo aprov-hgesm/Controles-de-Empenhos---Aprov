@@ -80,7 +80,7 @@ function nucleoDescricao(a:unknown,b:unknown){
   const medidas=(v:unknown)=>texto(v).replace(/,/g,'.').match(/\b\d+(?:\.\d+)?\s*(?:KG|G|ML|L)\b/g)?.map(m=>m.replace(/\s+/g,'').replace(/(\.\d*?[1-9])0+(?=[A-Z])|\.0+(?=[A-Z])/g,'$1')).sort().join('|')||'';
   const mx=medidas(a),my=medidas(b);if(mx&&my&&mx!==my)return false;
   const ignorar=new Set(['DE','DA','DO','DAS','DOS','E','COM','TIPO','CLASSE','PRODUTO','PACOTE','EMBALAGEM','UN','UND','UNID','UNIDADE','UNIDADES','KG','G','L','ML','LT']);
-  const tokens=(v:unknown)=>new Set(palavras(texto(v).replace(/\b\d+(?:[.,]\d+)?\s*(?:KG|G|ML|L)\b/g,' ')).split(' ').filter(w=>/^[A-Z]{3,}$/.test(w)&&!ignorar.has(w)));
+  const tokens=(v:unknown)=>new Set(palavras(texto(v).replace(/\b\d+(?:[.,]\d+)?\s*(?:KG|G|ML|L)\b/g,' ')).split(' ').filter(w=>/^(?:[A-Z]{3,}|\d+)$/.test(w)&&!ignorar.has(w)));
   const A=tokens(a),B=tokens(b);
   return A.size>=2&&[...A].every(w=>B.has(w));
 }

@@ -63,10 +63,10 @@ for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
     await expect(detail.getByText('R$ 8,00',{exact:true})).toBeVisible();
     await expect(detail.getByText('Cadastro e baixa de saldo bloqueados')).toBeVisible();
     await expect(detail.getByRole('button',{name:'Confirmar cadastro'})).toBeDisabled();
-    await expect(detail.getByRole('button',{name:'Registrar revisão manual'})).toBeDisabled();
+    await expect(detail.getByRole('button',{name:'Registrar revisão manual'})).toBeEnabled();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth+1)).toBe(true);
     await page.screenshot({path:testInfo.outputPath('painel-'+viewport.width+'.png'),fullPage:true});
-    await detail.getByLabel('Justificativa da decisão').fill('Revisão sintética W00 '+viewport.width);
+    await expect(detail.getByLabel('Justificativa da decisão')).toHaveCount(0);
     await detail.getByRole('button',{name:'Registrar revisão manual'}).click();
     await expect(page.getByText('Decisão registrada na fila.',{exact:true})).toBeVisible();
     await expect(detail.getByRole('button',{name:'Confirmar cadastro'})).toBeDisabled();
