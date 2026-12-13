@@ -2320,24 +2320,6 @@ service cloud.firestore {
 
     // Workspace-scoped operational data. There is deliberately no admin bypass:
     // a platform administrator cannot read another sector's operational records.
-    // Calendário operacional R1: somente setor fundador, sem acesso cruzado.
-    function canAccessCalendar(workspaceId) {
-      return workspaceId == 'hgesm-aprov'
-        && isHgesmFounder()
-        && canAccessWorkspace(workspaceId)
-        && workspaceData(workspaceId).ug == '160416';
-    }
-    // Toda gravação passa pelo endpoint autenticado, que valida a lista completa
-    // de providências e grava o histórico na mesma transação IAM.
-    match /workspaces/{workspaceId}/calendarEvents/{id} {
-      allow read: if canAccessCalendar(workspaceId);
-      allow write: if false;
-      match /history/{versionId} {
-        allow read: if canAccessCalendar(workspaceId);
-        allow write: if false;
-      }
-    }
-
     match /workspaces/{workspaceId}/auditEvents/{eventId} {
       allow read: if canAccessWorkspace(workspaceId);
       allow create: if canAccessWorkspace(workspaceId)
