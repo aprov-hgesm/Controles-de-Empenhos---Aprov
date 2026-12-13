@@ -19,6 +19,7 @@ const expected = {
   itens_empenho: ['empenhos'],
   cronogramas: ['empenhos', 'cronogramas'],
   avisos: ['empenhos', 'alerts'],
+  calendario_eventos: [],
 };
 
 for (const [tab, collections] of Object.entries(expected)) {
