@@ -103,16 +103,30 @@ test('servidor rejeita prazo inválido mesmo sem validação da interface',async
   await form.getByLabel('Providência / itens').fill('Retirar gêneros');
   await form.getByLabel('Prazo próprio').fill('2026-12-15T10:00');
   // Altera somente o corpo do POST de teste após a validação cliente.
+  let mutation='late';
   await page.route('**/api/calendario-eventos',async route=>{
     const body=route.request().postDataJSON();
-    body.payload.tasks[0].deadline='2026-12-16T08:01';
-    body.payload.tasks[0].review=true;
+    const task=body.payload.tasks[0];
+    if(mutation==='late'){task.deadline='2026-12-16T08:01';task.review=true;}
+    if(mutation==='invalid-date')task.deadline='2026-02-30T08:00';
+    if(mutation==='delivery'){task.section='Pedidos a fornecedores';task.status='A solicitar';task.delivery='2026-12-16T08:00';}
+    if(mutation==='request'){task.section='Pedidos a fornecedores';task.status='A solicitar';task.delivery=task.deadline;}
+    if(mutation==='duplicate')body.payload.tasks.push({...task});
+    if(mutation==='invalid-type')task.deadline=123;
+    if(mutation==='scope')body.ug='160417';
     await route.continue({postData:JSON.stringify(body)});
   });
   const rejected=page.waitForResponse(r=>r.url().endsWith('/api/calendario-eventos'));
   await form.getByRole('button',{name:'Salvar evento'}).click();
   expect((await rejected).status()).toBe(422);
   await expect(form.getByRole('alert')).toContainText('Prazo posterior');
+  for(const [kind,expected] of [['invalid-date','Confira'],['delivery','Reserve tempo'],['request','Solicite antes'],['duplicate','duplicada'],['invalid-type','Formato'],['scope','Solicitação inválida']]){
+    mutation=kind;
+    const rejected=page.waitForResponse(r=>r.url().endsWith('/api/calendario-eventos'));
+    await form.getByRole('button',{name:'Salvar evento'}).click();
+    expect((await rejected).status(),kind).toBe(422);
+    await expect(form.getByRole('alert')).toContainText(expected);
+  }
   await page.unroute('**/api/calendario-eventos');
   await form.getByRole('button',{name:'Salvar evento'}).click();
   await expect(form).toHaveCount(0);
