@@ -40,11 +40,13 @@ test('agenda desktop e celular, dois eventos, prazo próprio, recebimento e pers
   await ref.fill('2026-12-16');
   expect(calendarReads.filter(p=>p.get('mode')==='range')).toHaveLength(initialReads);
   await create.click();
+  const beforeSave=calendarReads.filter(p=>p.get('mode')==='range').length;
   await form.getByLabel('Título').fill(a);
   await form.getByLabel('Início (opcional)').fill('08:30');
   await form.getByRole('button',{name:'Salvar evento'}).click();
   await expect(form).toHaveCount(0);
   await expect(surface.getByRole('button',{name:new RegExp(a)}).first()).toBeVisible();
+  expect(calendarReads.filter(p=>p.get('mode')==='range')).toHaveLength(beforeSave);
   await create.click();
   await form.getByLabel('Título').fill(b);
   await form.getByLabel('Data',{exact:true}).fill('2026-12-16');
@@ -204,4 +206,49 @@ test('endpoint de gravação recusa contas externas da mesma UG e de outra UG',a
       for(const suffix of reads)expect((await request.get('/api/calendario-eventos'+suffix,{headers:{Authorization:'Bearer '+await credential.user.getIdToken()}})).status(),email+suffix).toBe(403);
     }finally{await deleteApp(app);}
   }
+});
+
+test('consulta IAM por período preserva pendências fora da janela e não carrega arquivo histórico inteiro',async({request})=>{
+  if(process.env.GOOGLE_CLOUD_PROJECT!=='demo-emprovex-security'||process.env.EMPROVEX_E2E_BASE_URL!=='http://127.0.0.1:3100')throw Error('TEST_ONLY_DEMO');
+  const {initializeApp,deleteApp}=await import('firebase/app');
+  const {getAuth,connectAuthEmulator,signInWithEmailAndPassword}=await import('firebase/auth');
+  const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-api-key'},'calendar-range-prisma');
+  try{
+    const auth=getAuth(app);connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});
+    const login=await signInWithEmailAndPassword(auth,'aprov1hgesm@gmail.com','Emprovex-Teste!2026');
+    const headers={Authorization:'Bearer '+await login.user.getIdToken()};
+    const endpoint='/api/calendario-eventos';
+    const suffix=Date.now().toString();
+    const base={title:'Fixture PRISMA',date:'2026-12-16',start:'',end:'',type:'',place:'',audience:'',coordinator:'',status:'Planejado',notes:'',tasks:[]};
+    const task={id:'overdue',section:'Gêneros e materiais',description:'Pendência anterior',responsible:'',deadline:'2026-11-01T07:00',quantity:'',unit:'',origin:'',supplier:'',ne:'',delivery:'',status:'Pendente',review:false};
+    const fixtures=[
+      {id:'range-'+suffix,payload:base},
+      {id:'old-active-'+suffix,payload:{...base,date:'2026-11-01',tasks:[task]}},
+      {id:'future-active-'+suffix,payload:{...base,date:'2027-04-01'}},
+      {id:'old-closed-'+suffix,payload:{...base,date:'2026-10-01',status:'Concluído'}},
+    ];
+    for(const fixture of fixtures){
+      const res=await request.post(endpoint,{headers,data:{...fixture,revision:0,closeConfirmed:false}});
+      expect(res.status(),await res.text()).toBe(200);
+      const result=await res.json();
+      expect(result.event).toMatchObject({id:fixture.id,revision:1,date:fixture.payload.date});
+    }
+    const load=async(active)=>{
+      const res=await request.get(endpoint+'?mode=range&from=2026-12-01&to=2026-12-31&active='+active,{headers});
+      expect(res.status(),await res.text()).toBe(200);
+      return (await res.json()).events.map(e=>e.id);
+    };
+    const dates=await load(0);
+    expect(dates).toContain(fixtures[0].id);
+    for(const fixture of fixtures.slice(1))expect(dates).not.toContain(fixture.id);
+    const dashboard=await load(1);
+    for(const fixture of fixtures.slice(0,3))expect(dashboard).toContain(fixture.id);
+    expect(dashboard).not.toContain(fixtures[3].id);
+    const history=await request.get(endpoint+'?mode=history&id='+fixtures[0].id,{headers});
+    expect(history.status()).toBe(200);
+    expect((await history.json()).history).toHaveLength(1);
+    for(const query of ['?mode=range&from=2026-01-01&to=2026-12-31','?mode=range&from=2026-02-30&to=2026-03-01','?mode=range&from=2026-12-01&to=2026-12-31&ug=160417','?mode=history&id=..']){
+      expect((await request.get(endpoint+query,{headers})).status()).toBe(422);
+    }
+  }finally{await deleteApp(app);}
 });
