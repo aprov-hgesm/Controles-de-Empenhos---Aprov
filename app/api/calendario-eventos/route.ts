@@ -73,7 +73,7 @@ async function openCalendar(req:Request){
     const token=demo?'owner':await getCloudRunAccessToken();
     async function call(op:string,body:object):Promise<Response>{
       const res=await fetch(root+op,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if(!res.ok){const err=await res.text();return fail(res.status===409||res.status===412||/ABORTED|FAILED_PRECONDITION|ALREADY_EXISTS/.test(err)?409:503,'Não foi possível gravar o evento. Atualize e tente novamente.');}
+      if(!res.ok){const err=await res.text();return fail(res.status===409||res.status===412||/ABORTED|FAILED_PRECONDITION|ALREADY_EXISTS/.test(err)?409:503,'Não foi possível acessar o calendário. Atualize e tente novamente.');}
       return res;
     }
     const workspace=prefix+'/workspaces/'+HGESM_WORKSPACE_ID;
@@ -114,7 +114,7 @@ async function query(store:CalendarStore,transaction:string,parent:string,collec
     if(!row.document)continue;
     const doc=row.document;const id=typeof doc.name==='string'&&doc.name.startsWith(expected)?doc.name.slice(expected.length):'';
     if(!validId(id)||seen.has(id)||!object(doc.fields))return fail(503,'Consulta incompleta.');
-    seen.add(id);result.push({id,...decoded(doc.fields)});
+    seen.add(id);result.push({...decoded(doc.fields),id});
     if(result.length>limit)return fail(409,'Limite seguro de consulta excedido. Reduza o período ou solicite revisão técnica.');
   }
   return result;
@@ -142,7 +142,10 @@ export async function GET(req:Request){
     if(mode==='range'){
       const range=await query(store,tx,workspace,'calendarEvents',{where:{compositeFilter:{op:'AND',filters:[filter('payload.date','GREATER_THAN_OR_EQUAL',{stringValue:from}),filter('payload.date','LESS_THAN_OR_EQUAL',{stringValue:to})]}},orderBy:[{field:{fieldPath:'payload.date'},direction:'ASCENDING'}]});
       const open=active==='1'?await query(store,tx,workspace,'calendarEvents',{where:filter('payload.status','IN',{arrayValue:{values:['Planejado','Em execução'].map(stringValue=>({stringValue}))}})}):[];
-      const events=[...new Map([...range,...open].map(d=>[d.id,eventRecord(d)])).values()];
+      const inRange=range.map(eventRecord);
+      const activeEvents=open.map(eventRecord);
+      if(inRange.some(d=>d.date<from||d.date>to)||activeEvents.some(d=>!['Planejado','Em execução'].includes(d.status)))return fail(503,'Consulta fora do escopo.');
+      const events=[...new Map([...inRange,...activeEvents].map(d=>[d.id,d])).values()];
       return response({ok:true,events});
     }
     if(mode==='history'){
