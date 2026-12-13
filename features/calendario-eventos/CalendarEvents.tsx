@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { collection, doc, getDocs, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDocs, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { HGESM_WORKSPACE_ID } from '@/lib/hgesmWorkspace';
 import { getSupplierContacts } from '@/lib/firebaseSync';
@@ -62,14 +62,12 @@ export function CalendarEvents({user}:{user:User}){
     if(next.status==='Concluído'&&prior?.status!=='Concluído'&&next.tasks.some(t=>!done(t))&&!closeConfirmed){setWarnClose(true);return;}
     setBusy(true);setError('');
     try{
-      const ref=prior?doc(db,base,prior.id):doc(collection(db,base));
-      const version=doc(collection(ref,'history'));
-      await runTransaction(db,async tx=>{
-        const snap=await tx.get(ref);
-        if(prior?(!snap.exists()||snap.data().revision!==prior.revision):snap.exists())throw new Error('Evento atualizado por outra sessão. Reabra o registro.');
-        const record={payload:next,revision:(prior?.revision||0)+1,versionId:version.id,updatedAt:serverTimestamp(),updatedBy:user.uid};
-        tx.set(ref,record);tx.set(version,record);
-      });
+      const id=prior?.id||doc(collection(db,base)).id;
+      const token=await user.getIdToken();
+      if(auth.currentUser?.uid!==user.uid)throw new Error('Sessão alterada.');
+      const result=await fetch('/api/calendario-eventos',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({id,revision:prior?.revision||0,payload:next,closeConfirmed})});
+      const data=await result.json();
+      if(!result.ok||data.ok!==true)throw new Error(data.erro||'Não foi possível salvar.');
       setDraft(null);setEditing(null);setWarnClose(false);
     }catch(e){setError(e instanceof Error?e.message:'Não foi possível salvar.');}finally{setBusy(false);}
   }
