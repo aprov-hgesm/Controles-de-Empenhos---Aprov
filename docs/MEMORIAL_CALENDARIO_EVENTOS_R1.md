@@ -23,3 +23,9 @@ npm run test:security:multitenant
 npm run test:e2e:browser -- tests/e2e/calendario-eventos.spec.mjs
 
 Usar exclusivamente o ambiente de emuladores conforme o harness e workflow existentes. Nunca importar os eventos reais em produção automaticamente.
+
+## Adendo de homologação — 13/12/2026
+
+A revisão 388917ce9e43afcd78940f7762396b13117773f7 passou no Browser E2E (5/5) e Application CI (179/179 cenários de segurança). A revisão 8933f303f636494c7b5e2276c8bf95fdf3ec8424 introduziu a API de gravação autenticada e bloqueou qualquer escrita SDK no calendário; passou nos 179 cenários de segurança, nos POSTs adulterados (422), na rejeição HTTP de contas externas e nas auditorias visuais, mas falhou no cadastro mobile por interceptação do botão pela navegação inferior, e no guard de auditoria imutável por incluir o bloco calendário no intervalo textual analisado.
+
+Correções: 041ae5feb965ac8f87155fcafca1a7a70b937649 usa dialog.showModal() na top layer, portal para document.body, rolagem interna e bloqueio da rolagem de fundo. 6b4bc701f2e5ad64c03df1d1e89b52f486b5a65f reposiciona o bloco de rules sem alterar nenhuma condição de autorização ou o guard histórico. df7523cbfe086990627d9ac873beb52f807b28ac acrescenta teste de top layer e hit-test real do botão mobile, sem force. O novo CI deve passar integralmente antes de merge ou produção. A evidência da execução anterior permanece nos runs 49133155718 e 49133155771; não representa aprovação da nova revisão.
