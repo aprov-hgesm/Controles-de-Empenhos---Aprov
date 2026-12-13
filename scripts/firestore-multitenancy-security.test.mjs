@@ -648,10 +648,13 @@ async function main() {
   const storedCalendar={...calendarRecord,updatedAt:Timestamp.now()};
   await ownerSet(calendarPath.join('/'),storedCalendar);
   await ownerSet([...calendarPath,'history',calendarVersion.id].join('/'),storedCalendar);
-  await allowed('Calendário fundador relê evento persistido',async()=>assert.equal((await getDoc(calendarRef)).data().payload.title,'Evento de teste'));
+  await denied('Calendário fundador não lê diretamente evento persistido',()=>getDoc(calendarRef));
+  await denied('Calendário fundador não lista diretamente eventos',()=>getDocs(collection(admin.db,...calendarPath.slice(0,-1))));
+  await denied('Calendário fundador não lê diretamente histórico',()=>getDoc(calendarVersion));
   await denied('Calendário outra UG não lê evento',()=>getDoc(doc(sessionB.db,...calendarPath)));
   await denied('Calendário outra conta da mesma UG não lê evento',()=>getDoc(doc(sessionA.db,...calendarPath)));
   await denied('Calendário outra UG não lista eventos',()=>getDocs(collection(sessionB.db,...calendarPath.slice(0,-1))));
+  await denied('Calendário outra conta da mesma UG não lista eventos',()=>getDocs(collection(sessionA.db,...calendarPath.slice(0,-1))));
   await denied('Calendário outra conta não grava evento',()=>setDoc(doc(sessionA.db,...calendarPath),{...calendarRecord,updatedBy:sessionA.user.uid}));
   await denied('Calendário outra UG não lê histórico',()=>getDoc(doc(sessionB.db,...calendarPath,'history',calendarVersion.id)));
   await denied('Calendário histórico imutável',()=>updateDoc(calendarVersion,{'payload.title':'Adulterado'}));
