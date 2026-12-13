@@ -33,7 +33,7 @@ const validTime=(s:string)=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const validDeadline=(s:string)=>!s||(validDay(s.slice(0,10))&&s[10]==='T'&&validTime(s.slice(11)));
 export function validate(e:EventData,old?:EventData):string {
   if(!e.title.trim()||!validDay(e.date))return 'Informe título e data válidos.';
-  if(e.title.length>180||e.notes.length>4000||e.tasks.length>60)return 'Limite de título, observações ou providências excedido.';
+  if(e.title.length>180||e.notes.length>4000||e.tasks.length>60||e.place.length>300||e.coordinator.length>300||e.type.length>100||e.audience.length>100)return 'Limite de título, observações ou providências excedido.';
   if((e.start&&!validTime(e.start))||(e.end&&(!e.start||!validTime(e.end)||e.end<=e.start)))return 'Confira os horários de início e fim.';
   if(!eventStates.includes(e.status))return 'Situação do evento inválida.';
   if(new Set(e.tasks.map(t=>t.id)).size!==e.tasks.length)return 'Providência duplicada.';
@@ -42,6 +42,7 @@ export function validate(e:EventData,old?:EventData):string {
     if([t.description,t.responsible,t.quantity,t.unit,t.origin,t.supplier,t.ne].some(v=>v.length>300))return 'Campo da providência muito longo.';
     if(isOrder(t)?!orderStates.some(s=>s===t.status):!['Pendente','Em andamento','Concluída'].includes(t.status))return 'Situação da providência inválida.';
     const prior=old?.tasks.find(p=>p.id===t.id);
+    if(done(t)&&prior&&done(prior)&&prior.deadline===t.deadline&&prior.delivery===t.delivery)continue;
     // A remarcação preserva compromissos; novos prazos incompatíveis são bloqueados.
     if(t.deadline>readiness(e)&&!(prior?.deadline===t.deadline&&t.review))return 'Prazo posterior à prontidão: '+t.description;
     if(t.delivery>readiness(e)&&!(prior?.delivery===t.delivery&&t.review))return 'Entrega posterior à prontidão: '+t.description;
@@ -55,7 +56,7 @@ export function pending(events:EventRecord[],now:string):Pending[]{
   const rows:Pending[]=[];
   for(const event of events.filter(e=>!closed(e)))for(const task of event.tasks.filter(t=>!done(t))){
     const order=isOrder(task); const request=order&&task.status==='A solicitar';
-    const explicit=order&&!request?task.delivery:task.deadline;
+    const explicit=order&&!request?(task.status==='Recebido'?'':task.delivery):task.deadline;
     const limit=readiness(event);
     const due=explicit&&explicit<limit?explicit:limit;
     const label=request?'Solicitar':order&&task.status==='Recebido'?'Conferir':order?'Receber e conferir':'Preparar';
