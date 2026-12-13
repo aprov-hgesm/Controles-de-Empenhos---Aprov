@@ -77,3 +77,44 @@ test('agenda desktop e celular, dois eventos, prazo próprio, recebimento e pers
   await expect(surface.getByRole('button',{name:new RegExp('^'+b)}).first()).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
+
+test('servidor rejeita prazo inválido mesmo sem validação da interface',async({page})=>{
+  test.setTimeout(120000);
+  await registerEmulatedLegalAcceptance(page.context(),{calendarFounder:true});
+  await page.goto('/central-empenhos?tab=calendario_eventos');
+  await page.getByTestId('sector-login-email').fill('aprov1hgesm@gmail.com');
+  await page.getByTestId('sector-login-password').fill('Emprovex-Teste!2026');
+  await page.getByTestId('sector-login-submit').click();
+  const surface=page.getByTestId('calendar-events');
+  const legal=page.getByRole('heading',{name:'Termos e Privacidade'});
+  await expect(surface.or(legal)).toBeVisible({timeout:30000});
+  if(await legal.isVisible()){
+    await page.getByRole('checkbox',{name:/Li e aceito/}).check();
+    await page.getByRole('button',{name:'Aceitar e continuar'}).click();
+  }
+  const create=surface.getByRole('button',{name:'Novo evento'});
+  await expect(create).toBeEnabled({timeout:20000});
+  const form=page.getByRole('dialog',{name:'Cadastro de evento'});
+  await surface.getByLabel('Data de referência').fill('2026-12-16');
+  await create.click();
+  await form.getByLabel('Título').fill('Validação servidor');
+  await form.getByText('Gêneros e materiais (0 pendentes)',{exact:true}).click();
+  await form.locator('details').filter({hasText:'Gêneros e materiais'}).getByRole('button',{name:'Adicionar providência'}).click();
+  await form.getByLabel('Providência / itens').fill('Retirar gêneros');
+  await form.getByLabel('Prazo próprio').fill('2026-12-15T10:00');
+  // Altera somente o corpo do POST de teste após a validação cliente.
+  await page.route('**/api/calendario-eventos',async route=>{
+    const body=route.request().postDataJSON();
+    body.payload.tasks[0].deadline='2026-12-16T08:01';
+    body.payload.tasks[0].review=true;
+    await route.continue({postData:JSON.stringify(body)});
+  });
+  const rejected=page.waitForResponse(r=>r.url().endsWith('/api/calendario-eventos'));
+  await form.getByRole('button',{name:'Salvar evento'}).click();
+  expect((await rejected).status()).toBe(422);
+  await expect(form.getByRole('alert')).toContainText('Prazo posterior');
+  await page.unroute('**/api/calendario-eventos');
+  await form.getByRole('button',{name:'Salvar evento'}).click();
+  await expect(form).toHaveCount(0);
+  await expect(surface.getByRole('button',{name:/^Validação servidor/}).first()).toBeVisible();
+});
