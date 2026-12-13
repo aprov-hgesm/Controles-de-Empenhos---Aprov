@@ -76,6 +76,15 @@ test('agenda desktop e celular, dois eventos, prazo próprio, recebimento e pers
   await surface.getByLabel('Data de referência').fill('2026-12-17');
   await expect(surface.getByRole('button',{name:new RegExp('^'+b)}).first()).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await surface.getByRole('button',{name:'Novo evento'}).click();
+  const mobileTitle='Evento mobile '+suffix;
+  await form.getByLabel('Título').fill(mobileTitle);
+  await form.getByRole('button',{name:'Salvar evento'}).click();
+  await expect(form).toHaveCount(0);
+  await expect(surface.getByRole('button',{name:new RegExp('^'+mobileTitle)}).first()).toBeVisible();
+  await page.reload();
+  await surface.getByLabel('Data de referência').fill('2026-12-17');
+  await expect(surface.getByRole('button',{name:new RegExp('^'+mobileTitle)}).first()).toBeVisible();
 });
 
 test('servidor rejeita prazo inválido mesmo sem validação da interface',async({page})=>{
@@ -131,4 +140,21 @@ test('servidor rejeita prazo inválido mesmo sem validação da interface',async
   await form.getByRole('button',{name:'Salvar evento'}).click();
   await expect(form).toHaveCount(0);
   await expect(surface.getByRole('button',{name:/^Validação servidor/}).first()).toBeVisible();
+});
+
+test('endpoint de gravação recusa contas externas da mesma UG e de outra UG',async({request})=>{
+  if(process.env.GOOGLE_CLOUD_PROJECT!=='demo-emprovex-security'||process.env.EMPROVEX_E2E_BASE_URL!=='http://127.0.0.1:3100')throw Error('TEST_ONLY_DEMO');
+  const {initializeApp,deleteApp}=await import('firebase/app');
+  const {getAuth,connectAuthEmulator,signInWithEmailAndPassword}=await import('firebase/auth');
+  const payload={id:'external-test',revision:0,closeConfirmed:false,payload:{title:'Teste',date:'2026-12-16',start:'',end:'',type:'',place:'',audience:'',coordinator:'',status:'Planejado',notes:'',tasks:[]}};
+  expect((await request.post('/api/calendario-eventos',{data:payload})).status()).toBe(401);
+  for(const email of ['sector-a@example.test','sector-b@example.test','sector-suspended@example.test']){
+    const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-api-key'},'calendar-'+email);
+    try{
+      const auth=getAuth(app);connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});
+      const credential=await signInWithEmailAndPassword(auth,email,'Emprovex-Teste!2026');
+      const result=await request.post('/api/calendario-eventos',{headers:{Authorization:'Bearer '+await credential.user.getIdToken()},data:payload});
+      expect(result.status(),email).toBe(403);
+    }finally{await deleteApp(app);}
+  }
 });
