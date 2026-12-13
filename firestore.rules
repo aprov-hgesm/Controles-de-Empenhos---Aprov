@@ -2363,47 +2363,14 @@ service cloud.firestore {
         && canAccessWorkspace(workspaceId)
         && workspaceData(workspaceId).ug == '160416';
     }
-    function validCalendarRecord(data) {
-      let p = data.payload;
-      return data.keys().hasOnly(['payload','revision','versionId','updatedAt','updatedBy'])
-        && data.revision is int && data.revision > 0
-        && data.versionId is string && data.versionId.matches('^[A-Za-z0-9]{20}$')
-        && data.updatedAt == request.time && data.updatedBy == request.auth.uid
-        && p is map && p.keys().hasOnly(['title','date','start','end','type','place','audience','coordinator','status','notes','tasks'])
-        && p.title is string && p.title.size() > 0 && p.title.size() <= 180
-        && p.date is string && p.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && p.start is string && (p.start == '' || p.start.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
-        && p.end is string && (p.end == '' || (p.start != '' && p.end.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') && p.end > p.start))
-        && p.type is string && p.type.size() <= 100
-        && p.place is string && p.place.size() <= 300
-        && p.audience is string && p.audience.size() <= 100
-        && p.coordinator is string && p.coordinator.size() <= 300
-        && p.status in ['Planejado','Em execução','Concluído','Cancelado']
-        && p.notes is string && p.notes.size() <= 4000
-        && p.tasks is list && p.tasks.size() <= 60;
-    }
-    function calendarRevisionWritten(workspaceId, id, data) {
-      let path = /databases/$(database)/documents/workspaces/$(workspaceId)/calendarEvents/$(id)/history/$(data.versionId);
-      return !exists(path) && getAfter(path).data == data;
-    }
+    // Toda gravação passa pelo endpoint autenticado, que valida a lista completa
+    // de providências e grava o histórico na mesma transação IAM.
     match /workspaces/{workspaceId}/calendarEvents/{id} {
       allow read: if canAccessCalendar(workspaceId);
-      allow create: if canAccessCalendar(workspaceId)
-        && validCalendarRecord(request.resource.data)
-        && request.resource.data.revision == 1
-        && calendarRevisionWritten(workspaceId, id, request.resource.data);
-      allow update: if canAccessCalendar(workspaceId)
-        && validCalendarRecord(request.resource.data)
-        && request.resource.data.revision == resource.data.revision + 1
-        && calendarRevisionWritten(workspaceId, id, request.resource.data);
-      allow delete: if false;
+      allow write: if false;
       match /history/{versionId} {
         allow read: if canAccessCalendar(workspaceId);
-        allow create: if canAccessCalendar(workspaceId)
-          && request.resource.data.versionId == versionId
-          && request.resource.data.updatedAt == request.time
-          && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/calendarEvents/$(id)).data == request.resource.data;
-        allow update, delete: if false;
+        allow write: if false;
       }
     }
 
