@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { collection, doc, getDocs, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { HGESM_WORKSPACE_ID } from '@/lib/hgesmWorkspace';
@@ -18,6 +19,24 @@ function Label({name,children}:{name:string;children:React.ReactNode}){return <l
 function Input({name,value,onChange,type='text',required=false}:{name:string;value:string;onChange:(s:string)=>void;type?:string;required?:boolean}){return <Label name={name}><input className={field} type={type} value={value} required={required} onChange={e=>onChange(e.target.value)}/></Label>;}
 function Select({name,value,onChange,options}:{name:string;value:string;onChange:(s:string)=>void;options:readonly string[]}){return <Label name={name}><select className={field} value={value} onChange={e=>onChange(e.target.value)}>{options.map(s=><option key={s} value={s}>{s||'Não informado'}</option>)}</select></Label>;}
 function unpack(e:EventRecord):EventData {const {id,revision,...data}=e;return data;}
+// The native modal occupies the browser top layer, outside the shell stacking
+// context. The quick navigation cannot intercept taps, and focus stays in the form.
+function CalendarDialog({children,busy,onClose}:{children:ReactNode;busy:boolean;onClose:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const dialog=ref.current;
+    if(!dialog)return;
+    const previousOverflow=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    if(!dialog.open)dialog.showModal();
+    return ()=>{if(dialog.open)dialog.close();document.body.style.overflow=previousOverflow;};
+  },[]);
+  return createPortal(<dialog ref={ref} aria-label="Cadastro de evento" aria-modal="true"
+    className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-y-auto overscroll-contain border-0 bg-transparent p-0 backdrop:bg-slate-950/60"
+    onCancel={e=>{e.preventDefault();if(!busy)onClose();}}>
+    <div className="flex min-h-full items-start justify-center p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">{children}</div>
+  </dialog>,document.body);
+}
 export function CalendarEvents({user}:{user:User}){
   const [now,setNow]=useState(()=>localClock());
   const [day,setDay]=useState(()=>localClock().slice(0,10));
@@ -85,7 +104,7 @@ export function CalendarEvents({user}:{user:User}){
     <div className="mb-4 grid gap-2 sm:grid-cols-2"><Input name="Filtrar responsável" value={responsible} onChange={setResponsible}/><Select name="Situação" value={status} onChange={setStatus} options={['',...eventStates]}/></div>
     <p className="mb-2 text-sm font-semibold">{dateText(start)} a {dateText(days[days.length-1])}</p>
     {view==='Lista'?<div className="space-y-2">{visible.map(e=><div key={e.id}><p className="text-xs font-bold text-slate-600">{dateText(e.date)}</p>{tile(e)}</div>)}{!visible.length&&<p>Nenhum evento neste período.</p>}</div>:<div className="grid gap-2 sm:grid-cols-7">{days.map(d=><div key={d} className={'min-w-0 rounded-xl border p-2 '+(d===now.slice(0,10)?'border-blue-500':'border-slate-200')}><div className="mb-2 flex flex-wrap items-center justify-between gap-1"><span className="text-xs font-bold">{new Date(d+'T12:00:00Z').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',timeZone:'UTC'})}</span><button className="rounded p-1 text-[#00288e]" aria-label={'Criar evento em '+dateText(d)} onClick={()=>create(d)}><Plus size={15}/></button></div><div className="space-y-1">{visible.filter(e=>e.date===d).map(tile)}</div></div>)}</div>}</section></>}
-    {draft&&<div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-8" role="dialog" aria-modal="true" aria-label="Cadastro de evento"><form className="w-full max-w-3xl space-y-4 rounded-2xl bg-white p-4 shadow-xl sm:p-6" onSubmit={e=>{e.preventDefault();void save(draft,editing,warnClose);}}>
+    {draft&&<CalendarDialog busy={busy} onClose={()=>{setDraft(null);setError('');}}><form className="w-full max-w-3xl space-y-4 rounded-2xl bg-white p-4 shadow-xl sm:p-6" onSubmit={e=>{e.preventDefault();void save(draft,editing,warnClose);}}>
       <div className="flex items-center justify-between"><h2 className="text-xl font-black">{editing?'Detalhe do evento':'Novo evento'}</h2><button type="button" className={button} disabled={busy} onClick={()=>{setDraft(null);setError('');}}>Fechar</button></div>
       {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{warnClose&&<p role="alert" className="rounded-lg bg-amber-50 p-2 text-sm">Há providências abertas. Salvar novamente confirma o encerramento sem concluí-las.</p>}
       <Input name="Título" required value={draft.title} onChange={s=>patch('title',s)}/><div className="grid gap-3 sm:grid-cols-3"><Input name="Data" type="date" required value={draft.date} onChange={s=>patch('date',s)}/><Input name="Início (opcional)" type="time" value={draft.start} onChange={s=>patch('start',s)}/><Input name="Fim (opcional)" type="time" value={draft.end} onChange={s=>patch('end',s)}/></div>
@@ -98,6 +117,6 @@ export function CalendarEvents({user}:{user:User}){
       {editing&&<div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={()=>{setDraft(duplicate(draft,draft.date));setEditing(null);setHistory(null);}}>Duplicar</button><button type="button" className={button} onClick={async()=>{try{const h=await getDocs(collection(db,base,editing.id,'history'));setHistory(h.docs.map(d=>d.data()).sort((a,b)=>b.revision-a.revision).map(d=>'Versão '+d.revision+' · '+d.payload.status+' · '+dateText(d.payload.date)+' · '+d.payload.title));}catch{setError('Não foi possível consultar o histórico.');}}}><History size={15}/> Histórico</button></div>}
       {history&&<div className="text-sm">{history.map((h,i)=><p key={i}>{h}</p>)}</div>}
       <button className={primary+' w-full'} disabled={busy||!ready} type="submit">{busy?'Salvando…':warnClose?'Confirmar encerramento':'Salvar evento'}</button>
-    </form></div>}
+    </form></CalendarDialog>}
   </section>;
 }
