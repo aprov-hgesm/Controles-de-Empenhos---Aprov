@@ -4,6 +4,11 @@ import {registerEmulatedLegalAcceptance} from './emulatedLegalAcceptance.mjs';
 test('agenda desktop e celular, dois eventos, prazo próprio, recebimento e persistência',async({page})=>{
   test.setTimeout(120000);
   await registerEmulatedLegalAcceptance(page.context(),{calendarFounder:true});
+  const calendarReads=[];
+  page.on('request',req=>{
+    const url=new URL(req.url());
+    if(req.method()==='GET'&&url.pathname==='/api/calendario-eventos')calendarReads.push(url.searchParams);
+  });
   await page.goto('/central-empenhos?tab=calendario_eventos');
   await page.getByTestId('sector-login-email').fill('aprov1hgesm@gmail.com');
   await page.getByTestId('sector-login-password').fill('Emprovex-Teste!2026');
@@ -23,6 +28,17 @@ test('agenda desktop e celular, dois eventos, prazo próprio, recebimento e pers
   const suffix=String(Date.now());
   const a='Evento com hora '+suffix,b='Evento sem hora '+suffix;
   await ref.fill('2026-12-16');
+  await expect(create).toBeEnabled();
+  const initialReads=calendarReads.filter(p=>p.get('mode')==='range').length;
+  expect(initialReads).toBeGreaterThanOrEqual(1);
+  expect(calendarReads.filter(p=>p.get('mode')==='range'&&p.get('active')==='1')).toHaveLength(1);
+  await surface.getByRole('button',{name:'Mês',exact:true}).click();
+  await surface.getByRole('button',{name:'Semana',exact:true}).click();
+  await surface.getByLabel('Filtrar responsável').fill('teste');
+  await surface.getByLabel('Filtrar responsável').fill('');
+  await ref.fill('2026-12-17');
+  await ref.fill('2026-12-16');
+  expect(calendarReads.filter(p=>p.get('mode')==='range')).toHaveLength(initialReads);
   await create.click();
   await form.getByLabel('Título').fill(a);
   await form.getByLabel('Início (opcional)').fill('08:30');
@@ -69,7 +85,25 @@ test('agenda desktop e celular, dois eventos, prazo próprio, recebimento e pers
   await expect(form.locator('details').filter({hasText:'Pedidos a fornecedores'}).getByLabel('Situação da providência')).toHaveValue('Recebido');
   await form.getByRole('button',{name:'Histórico'}).click();
   await expect(form.getByText(/Versão 1/)).toBeVisible();
+  const historyReads=calendarReads.filter(p=>p.get('mode')==='history').length;
+  await form.getByRole('button',{name:'Histórico'}).click();
+  await expect(form.getByText(/Versão 1/)).toBeVisible();
+  expect(calendarReads.filter(p=>p.get('mode')==='history')).toHaveLength(historyReads);
   await form.getByRole('button',{name:'Fechar'}).click();
+  const beforeNavigate=calendarReads.filter(p=>p.get('mode')==='range').length;
+  await ref.fill('2027-01-20');
+  await expect(create).toBeEnabled();
+  expect(calendarReads.filter(p=>p.get('mode')==='range')).toHaveLength(beforeNavigate+1);
+  const added=calendarReads.filter(p=>p.get('mode')==='range').at(-1);
+  expect(added.get('active')).toBe('0');
+  expect(added.get('from')).toBe('2027-01-11');
+  await ref.fill('2026-12-17');
+  await expect(create).toBeEnabled();
+  expect(calendarReads.filter(p=>p.get('mode')==='range')).toHaveLength(beforeNavigate+1);
+  await surface.getByRole('button',{name:'Atualizar agenda'}).click();
+  await expect(create).toBeEnabled();
+  expect(calendarReads.filter(p=>p.get('mode')==='range')).toHaveLength(beforeNavigate+2);
+  expect(calendarReads.filter(p=>p.get('mode')==='range').at(-1).get('active')).toBe('1');
   await page.setViewportSize({width:390,height:844});
   await page.reload();
   await expect(surface.getByRole('button',{name:'Lista',exact:true})).toHaveAttribute('aria-pressed','true',{timeout:30000});
@@ -157,7 +191,9 @@ test('endpoint de gravação recusa contas externas da mesma UG e de outra UG',a
   const {initializeApp,deleteApp}=await import('firebase/app');
   const {getAuth,connectAuthEmulator,signInWithEmailAndPassword}=await import('firebase/auth');
   const payload={id:'external-test',revision:0,closeConfirmed:false,payload:{title:'Teste',date:'2026-12-16',start:'',end:'',type:'',place:'',audience:'',coordinator:'',status:'Planejado',notes:'',tasks:[]}};
+  const reads=['?mode=range&from=2026-12-01&to=2026-12-31&active=1','?mode=history&id=fixture-security-event','?mode=suppliers'];
   expect((await request.post('/api/calendario-eventos',{data:payload})).status()).toBe(401);
+  for(const suffix of reads)expect((await request.get('/api/calendario-eventos'+suffix)).status()).toBe(401);
   for(const email of ['sector-a@example.test','sector-b@example.test','sector-suspended@example.test']){
     const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-api-key'},'calendar-'+email);
     try{
@@ -165,6 +201,7 @@ test('endpoint de gravação recusa contas externas da mesma UG e de outra UG',a
       const credential=await signInWithEmailAndPassword(auth,email,'Emprovex-Teste!2026');
       const result=await request.post('/api/calendario-eventos',{headers:{Authorization:'Bearer '+await credential.user.getIdToken()},data:payload});
       expect(result.status(),email).toBe(403);
+      for(const suffix of reads)expect((await request.get('/api/calendario-eventos'+suffix,{headers:{Authorization:'Bearer '+await credential.user.getIdToken()}})).status(),email+suffix).toBe(403);
     }finally{await deleteApp(app);}
   }
 });
