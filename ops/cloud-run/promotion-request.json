@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g8cc5ceb8a0d2-79",
-  "sourceSha": "8cc5ceb8a0d2e9c480606eb7aef7f31aa1923332"
+  "revision": "emprovex-cloudrun-candidate-gdc95893a7e0b-80",
+  "sourceSha": "dc95893a7e0bce7d793ea9e79309bf86b176874c"
 }
