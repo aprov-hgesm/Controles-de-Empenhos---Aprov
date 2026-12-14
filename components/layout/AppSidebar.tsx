@@ -138,7 +138,7 @@ export function AppSidebar({
               Áreas de trabalho
             </div>
 
-            <div className="emprovex-sidebar-nav-group" role="group" aria-label={founderIntegration ? "Integração documental" : "Assistente inteligente"} data-nav-group="assistant">
+            {!founderIntegration && <div className="emprovex-sidebar-nav-group" role="group" aria-label="Assistente inteligente" data-nav-group="assistant">
               <div className="emprovex-sidebar-nav-group__heading" aria-hidden="true">
                 <span>Inteligência operacional</span>
               </div>
@@ -148,10 +148,10 @@ export function AppSidebar({
                 data-active={activeTab === 'eleonor' ? 'true' : 'false'}
                 aria-current={activeTab === 'eleonor' ? 'page' : undefined}>
                 <span className={beamStyles.beam} data-emprovex-nav-beam="true" aria-hidden="true" />
-                {founderIntegration ? <FileText className="h-5 w-5" aria-hidden="true" /> : <Sparkles className="h-5 w-5" aria-hidden="true" />}
-                <span>{founderIntegration ? "Integração ChatGPT" : "Eleonor · Assistente AI"}</span>
+                <Sparkles className="h-5 w-5" aria-hidden="true" />
+                <span>Eleonor · Assistente AI</span>
               </button>
-            </div>
+            </div>}
 
             <div className="emprovex-sidebar-nav-group" role="group" aria-label="Visão geral" data-nav-group="overview">
               <div className="emprovex-sidebar-nav-group__heading" aria-hidden="true">

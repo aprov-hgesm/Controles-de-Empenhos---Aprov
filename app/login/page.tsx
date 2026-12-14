@@ -57,7 +57,6 @@ const EleonorExperience = lazy(() =>
 
 const CalendarEvents = lazy(() => import('../../features/calendario-eventos/CalendarEvents').then(module => ({default:module.CalendarEvents})));
 
-const ChatGptIntegration = lazy(() => import('../../features/consulta-drive/painel/IntegrationSurface').then(module => ({default:module.IntegrationSurface})));
 
 export default function Home() {
   const { mode, hydrated: visualModeReady, clear: clearVisualMode } = useVisualMode();
@@ -109,7 +108,8 @@ export default function Home() {
     if (tab === 'cronogramas') setActiveTab('cronogramas');
     if (tab === 'nova_nf') setActiveTab('nova_nf');
     if (tab === 'empenhos') setActiveTab('empenhos');
-    if (tab === 'eleonor' || tab === 'integracao-chatgpt') setActiveTab('eleonor');
+    if (tab === 'eleonor') setActiveTab('eleonor');
+    if (tab === 'integracao-chatgpt') setActiveTab('painel');
   }, []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -130,6 +130,9 @@ export default function Home() {
   } = operationalData;
 
   const founderIntegration = canAccessFounderIntegration(user, workspaceContext);
+  useEffect(() => {
+    if (founderIntegration && activeTab === 'eleonor') setActiveTab('painel');
+  }, [founderIntegration, activeTab, setActiveTab]);
   const calendarEnabled = founderIntegration && workspaceContext.status === 'sector' && workspaceContext.ug === '160416';
   const currentBillingIdentity = user && !loadingAuth
     ? user.uid + ':' + (workspaceContext.status === 'sector'
@@ -469,7 +472,6 @@ export default function Home() {
           {activeTab === 'calendario_eventos' && (calendarEnabled && user
             ? <Suspense fallback={<OperationalSurfaceLoading />}><CalendarEvents key={user.uid} user={user}/></Suspense>
             : <p role="alert" className="rounded-xl bg-white p-4">Calendário reservado ao Aprovisionamento HGeSM.</p>)}
-          {founderIntegration && user && activeTab === 'eleonor' && <Suspense fallback={<OperationalSurfaceLoading />}><ChatGptIntegration key={user.uid} user={user}/></Suspense>}
           {!founderIntegration && <Suspense fallback={null}>
             <EleonorExperience
               key={`${user?.uid || 'anonymous'}:${workspaceContext.status === 'sector' ? workspaceContext.workspaceId : 'platform'}`}
