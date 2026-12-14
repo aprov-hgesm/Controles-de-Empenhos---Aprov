@@ -2,7 +2,9 @@
 
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
-import {createStore,decodeBackupField} from '../lib/server/offlineWorkspaceBackup.mjs';
+import {createStore,decodeBackupField,verifyEnvelope} from '../lib/server/offlineWorkspaceBackup.mjs';
+import {encodeCalendarFields} from '../lib/server/calendarBackup.mjs';
+import {assembleBackupPayload,envelopeForPayload,gzipText,stableStringify} from '../lib/workspaceBackupCore.mjs';
 import {claimBackupCopyReservation} from '../lib/server/backupCopyReservation.mjs';
 import test from 'node:test';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -380,4 +382,58 @@ test('offline REST reader shares the real Firestore lease, preserves timestamp a
   await store.releaseLease(lease);
   assert.equal((await getDoc(doc(db,'workspaces',workspaceId,'settings','backupLease'))).exists(),false);
  }finally{await deleteApp(app);}
+});
+
+test('calendar full snapshot and missing-only recovery in isolated Firestore, preserving all revisions',async()=>{
+ assert.equal(PROJECT_ID,'demo-emprovex-backup');
+ const identity=await createVerifiedUser('calendar-recovery-fixture@example.test'), workspaceId='calendar-recovery-fixture';
+ const prefix='projects/'+PROJECT_ID+'/databases/(default)/documents';
+ await ownerSet('workspaces/'+workspaceId,workspace(workspaceId,identity.email));
+ await ownerSet('platformAccounts/'+identity.email,account(identity.email,workspaceId,identity.uid));
+ const base='workspaces/'+workspaceId+'/calendarEvents/';
+ const stamp={__emprovexType:'timestamp',seconds:1797254400,nanoseconds:123456000};
+ const task={id:'fixture-task',section:'Pedidos a fornecedores',description:'Pedido de teste',responsible:'Operador fictício',deadline:'2026-12-16T07:00',quantity:'2',unit:'un',origin:'Teste',supplier:'Fornecedor fictício',ne:'',delivery:'2026-12-16T07:30',status:'Recebido',review:false};
+ const payload={title:'Evento de teste',date:'2026-12-16',start:'',end:'',type:'Outro',place:'Espaço de teste',audience:'10',coordinator:'Equipe fictícia',status:'Planejado',notes:'Fixture',tasks:[task]};
+ const record=(revision,status,start='',end='')=>({payload:{...payload,status,start,end},revision,versionId:'v'+revision,updatedBy:identity.uid,updatedAt:stamp});
+ const a1=record(1,'Planejado'),a2=record(2,'Concluído'),b1=record(1,'Cancelado','09:00','10:00');
+ const put=async(path,data)=>{
+  const res=await fetch(FIRESTORE_BASE+'/'+path,{method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({fields:encodeCalendarFields(data)})});
+  assert.equal(res.ok,true);
+ };
+ await put(base+'a',a2);await put(base+'a/history/v1',a1);await put(base+'a/history/v2',a2);
+ await put(base+'b',b1);await put(base+'b/history/v1',b1);
+ await put('workspaces/other-calendar-fixture/calendarEvents/foreign',a2);
+ const calls=[];
+ const request=async(url,init)=>{calls.push({url,method:init.method});return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer owner'}});};
+ const scope={workspace:workspaceId,ug:'160416',email:identity.email,uid:identity.uid};
+ const store=createStore({root:FIRESTORE_BASE,documentPrefix:prefix,...scope,request});
+ const rows=await store.readCalendar();
+ assert.equal(rows.length,2);assert.deepEqual(rows.map(x=>x.id).sort(),['a','b']);
+ const a=rows.find(x=>x.id==='a'),b=rows.find(x=>x.id==='b');
+ assert.deepEqual(a.data,a2);assert.deepEqual(a.history,[{id:'v1',data:a1}]);
+ assert.deepEqual(a.readiness,{at:'2026-12-16T08:00',basis:'default-08:00'});
+ assert.deepEqual(b.data,b1);assert.deepEqual(b.readiness,{at:'2026-12-16T09:00',basis:'event-start'});
+ const names=['empenhos','alerts','invoices','comissoes','cronogramas','calendarEvents'];
+ const build=collectionNames=>assembleBackupPayload({user:{uid:scope.uid,email:scope.email},context:{workspaceId,ug:scope.ug,email:scope.email},collectionNames,readCollection:n=>n==='calendarEvents'?store.readCalendar():store.readCollection(n),readSettings:store.readSettings,format:'emprovex-workspace-backup',schemaVersion:1});
+ const blob=await gzipText(stableStringify(await envelopeForPayload(await build(names))));
+ const checked=await verifyEnvelope(await blob.arrayBuffer(),scope);
+ assert.deepEqual(checked.payload.collections.calendarEvents,rows);
+ const old=await gzipText(stableStringify(await envelopeForPayload(await build(names.slice(0,-1)))));
+ const legacy=await verifyEnvelope(await old.arrayBuffer(),scope);
+ assert.equal(Object.hasOwn(legacy.payload.collections,'calendarEvents'),false);
+ // Legacy restoration must not remove existing agenda; no calendar call is necessary.
+ assert.deepEqual(await store.readCalendar(),rows);
+ await assert.rejects(createStore({root:FIRESTORE_BASE,documentPrefix:prefix,...scope,ug:'999999',request}).readCalendar(),/SCOPE_DENIED/);
+ await assert.rejects(verifyEnvelope(await blob.arrayBuffer(),{...scope,workspace:'foreign'}),/BACKUP_INVALID/);
+ await ownerDelete(base+'a/history/v1');await ownerDelete(base+'a/history/v2');await ownerDelete(base+'a');
+ const currentB=record(2,'Em execução','09:00','10:00');
+ await put(base+'b',currentB);await put(base+'b/history/v2',currentB);
+ assert.deepEqual(await store.calendarPlan(rows),{backup:2,existing:1,missing:1});
+ assert.deepEqual(await store.restoreCalendar(rows),{restored:1,skipped:1});
+ assert.deepEqual(await store.restoreCalendar(rows),{restored:0,skipped:2});
+ const recovered=await store.readCalendar();
+ assert.deepEqual(recovered.find(x=>x.id==='a'),a);
+ assert.deepEqual(recovered.find(x=>x.id==='b').data,currentB);
+ assert.equal(recovered.find(x=>x.id==='b').history.length,1);
+ assert.equal(calls.some(x=>x.url.includes('/workspaces/other-calendar-fixture/')),false);
 });
