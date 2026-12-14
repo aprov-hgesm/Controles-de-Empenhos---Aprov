@@ -83,11 +83,12 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
         q.data.inputSha===pdf.storage!.sha256&&q.data.definitiveFileId===pdf.storage!.objectKey);
       if(samePackage){
         requireFiscal(q.data.state!=='rejeitada',409,'NF rejeitada manualmente; não recadastrar automaticamente.');
+        const oldServiceSheet=meta.serie==='NFSE'&&q.data.automaticReason==='Ficha ou operação fiscal exige conferência.'&&!q.data.metadata?.emitente&&normalizeInvoiceNumber(q.data.metadata?.numero)===meta.numero;
         if(q.data.state==='revisão manual'&&q.data.draft===true&&!q.data.reason&&!q.data.lastCorrection&&
-          q.data.origin===intakeSource!.origin+'-pdf'&&q.data.metadata?.operacaoLeitura==='venda-indicada'&&
+          q.data.origin===intakeSource!.origin+'-pdf'&&(['venda-indicada','servico-indicado'].includes(q.data.metadata?.operacaoLeitura)||oldServiceSheet)&&
           q.data.metadata?.reviewed===false&&q.data.metadata?.seriesVerified===false&&
           JSON.stringify(q.data.provenance?.referenciasNe)===JSON.stringify(intakeSource!.references)&&
-          fingerprint(fiscalMeta({...q.data.metadata,reviewed:true,seriesVerified:true},currentGate))===hash){
+          (oldServiceSheet||fingerprint(fiscalMeta({...q.data.metadata,reviewed:true,seriesVerified:true},currentGate))===hash)){
           matching.push(q);retried.add(q.path);continue;
         }
       }
@@ -113,7 +114,10 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       for(const q of matching)closePending(q);
       return {state:'existente',invoice:existing.data as Invoice};
     }
-    requireFiscal(!intakeSource||!Array.isArray(lock?.data.manualExclusions)||!lock.data.manualExclusions.some((s:unknown)=>s==='*'||s===meta.serie),409,'NF excluída ou corrigida manualmente; não recadastrar automaticamente.');
+    // Explicit authenticated reopening + correction of this exact service draft,
+    // never an automatic manifest flag, authorizes a new human confirmation.
+    const reopenedService=meta.serie==='NFSE'&&automaticDraft&&queued?.data.reopenedBy===db.scope.uid&&queued.data.lastCorrection?.uid===db.scope.uid&&queued.data.lastCorrection?.inputSha===pdf.storage!.sha256;
+    requireFiscal(!intakeSource||reopenedService||!Array.isArray(lock?.data.manualExclusions)||!lock.data.manualExclusions.some((s:unknown)=>s==='*'||s===meta.serie||meta.serie==='NFSE'&&typeof s==='string'),409,'NF excluída ou corrigida manualmente; não recadastrar automaticamente.');
     requireFiscal(!deleted,409,'Empenho em exclusão.');
     requireFiscal(!pdfOwner||pdfOwner.data.recordKey===key,409,'PDF já vinculado a outra identidade fiscal.');
     // Bounded transactional legacy scan: historical numbers/record keys may be padded and missing supplier/series.
