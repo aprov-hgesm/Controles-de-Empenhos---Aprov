@@ -55,6 +55,8 @@ const EleonorExperience = lazy(() =>
   }))
 );
 
+const CalendarEvents = lazy(() => import('../../features/calendario-eventos/CalendarEvents').then(module => ({default:module.CalendarEvents})));
+
 const ChatGptIntegration = lazy(() => import('../../features/consulta-drive/painel/IntegrationSurface').then(module => ({default:module.IntegrationSurface})));
 
 export default function Home() {
@@ -103,6 +105,7 @@ export default function Home() {
   // Navegação entre módulos: /central-empenhos?tab=cronogramas ativa a aba correta.
   useEffect(() => {
     const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab === 'calendario_eventos') setActiveTab('calendario_eventos');
     if (tab === 'cronogramas') setActiveTab('cronogramas');
     if (tab === 'nova_nf') setActiveTab('nova_nf');
     if (tab === 'empenhos') setActiveTab('empenhos');
@@ -127,6 +130,7 @@ export default function Home() {
   } = operationalData;
 
   const founderIntegration = canAccessFounderIntegration(user, workspaceContext);
+  const calendarEnabled = founderIntegration && workspaceContext.status === 'sector' && workspaceContext.ug === '160416';
   const currentBillingIdentity = user && !loadingAuth
     ? user.uid + ':' + (workspaceContext.status === 'sector'
         ? workspaceContext.workspaceId + ':' + (workspaceContext.ug ?? '')
@@ -377,6 +381,7 @@ export default function Home() {
         <AppSidebar
           activeTab={activeTab}
           founderIntegration={founderIntegration}
+          calendarEnabled={calendarEnabled}
           open={sidebarOpen}
           userDisplayName={user?.displayName || (workspaceContext.status === 'sector' ? workspaceContext.workspaceName : '') || 'Operador EMPROVEX'}
           noticeCount={pendingNoticeCount}
@@ -434,7 +439,7 @@ export default function Home() {
             </OperationalSurfaceTransition>
           )}
 
-          {activeTab !== 'eleonor' && (activeTab !== 'inicio' || hasOpenedOperationalSurface) && (
+          {activeTab !== 'eleonor' && activeTab !== 'calendario_eventos' && (activeTab !== 'inicio' || hasOpenedOperationalSurface) && (
             <Suspense
               key="operational-workspace"
               fallback={activeOperationalDataReady ? <OperationalSurfaceLoading /> : null}
@@ -461,6 +466,9 @@ export default function Home() {
               ) : null}
             </Suspense>
           )}
+          {activeTab === 'calendario_eventos' && (calendarEnabled && user
+            ? <Suspense fallback={<OperationalSurfaceLoading />}><CalendarEvents key={user.uid} user={user}/></Suspense>
+            : <p role="alert" className="rounded-xl bg-white p-4">Calendário reservado ao Aprovisionamento HGeSM.</p>)}
           {founderIntegration && user && activeTab === 'eleonor' && <Suspense fallback={<OperationalSurfaceLoading />}><ChatGptIntegration key={user.uid} user={user}/></Suspense>}
           {!founderIntegration && <Suspense fallback={null}>
             <EleonorExperience

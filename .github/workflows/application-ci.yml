@@ -133,6 +133,9 @@ jobs:
       - name: Sector lifecycle guard
         run: npm run verify:sector-lifecycle
 
+      - name: Calendário operacional — regras de domínio
+        run: node --experimental-strip-types --test scripts/calendario-eventos.test.mjs
+
       - name: Multi-tenant security suite guard
         run: npm run verify:multitenant-security
 

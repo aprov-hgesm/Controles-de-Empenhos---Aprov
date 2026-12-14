@@ -35,11 +35,13 @@ export type AppTab =
   | 'itens_empenho'
   | 'cronogramas'
   | 'avisos'
-  | 'eleonor';
+  | 'eleonor'
+  | 'calendario_eventos';
 
 interface AppSidebarProps {
   activeTab: AppTab;
   founderIntegration?: boolean;
+  calendarEnabled?: boolean;
   open: boolean;
   userDisplayName: string;
   noticeCount?: number | null;
@@ -54,6 +56,7 @@ interface AppSidebarProps {
 export function AppSidebar({
   activeTab,
   founderIntegration = false,
+  calendarEnabled = false,
   open,
   userDisplayName,
   noticeCount = 0,
@@ -241,6 +244,16 @@ export function AppSidebar({
                 <CalendarDays className="w-5 h-5" aria-hidden="true" />
                 <span>Cronogramas</span>
               </button>
+
+              {calendarEnabled && <button type="button" data-testid="nav-calendario-eventos"
+                onClick={() => onNavigate('calendario_eventos')}
+                className="emprovex-sidebar-nav-item"
+                data-active={activeTab === 'calendario_eventos' ? 'true' : 'false'}
+                aria-current={activeTab === 'calendario_eventos' ? 'page' : undefined}>
+                <span className={beamStyles.beam} data-emprovex-nav-beam="true" aria-hidden="true" />
+                <CalendarDays className="w-5 h-5" aria-hidden="true" />
+                <span>Calendário de Eventos</span>
+              </button>}
 
               <button
                 data-testid="nav-relatorios"

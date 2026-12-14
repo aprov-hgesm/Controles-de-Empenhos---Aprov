@@ -633,6 +633,35 @@ async function main() {
   const sessionTampered = await createSession('tampered', identities.tampered.email);
   const sessionLifecycle = await createSession('lifecycle', identities.lifecycle.email);
 
+  // Calendário: teste no mesmo Auth/Firestore Emulator, sem dados reais.
+  const calendarPath = ['workspaces','hgesm-aprov','calendarEvents','fixture-security-event'];
+  const calendarRef = doc(admin.db,...calendarPath);
+  const calendarVersion = doc(collection(calendarRef,'history'));
+  const calendarPayload = {title:'Evento de teste',date:'2026-12-16',start:'',end:'',type:'',place:'',audience:'',coordinator:'',status:'Planejado',notes:'',tasks:[]};
+  const calendarRecord = {payload:calendarPayload,revision:1,versionId:calendarVersion.id,updatedAt:serverTimestamp(),updatedBy:admin.user.uid};
+  await denied('Calendário rejeita escrita direta do fundador',()=>setDoc(calendarRef,calendarRecord));
+  await denied('Calendário rejeita até batch direto com histórico',async()=>{
+    const batch=writeBatch(admin.db);batch.set(calendarRef,calendarRecord);batch.set(calendarVersion,calendarRecord);await batch.commit();
+  });
+  // Fixture IAM apenas para verificar leitura e isolamento; gravação real
+  // pela API Next é testada no Browser E2E, não simulada neste teste.
+  const storedCalendar={...calendarRecord,updatedAt:Timestamp.now()};
+  await ownerSet(calendarPath.join('/'),storedCalendar);
+  await ownerSet([...calendarPath,'history',calendarVersion.id].join('/'),storedCalendar);
+  await denied('Calendário fundador não lê diretamente evento persistido',()=>getDoc(calendarRef));
+  await denied('Calendário fundador não lista diretamente eventos',()=>getDocs(collection(admin.db,...calendarPath.slice(0,-1))));
+  await denied('Calendário fundador não lê diretamente histórico',()=>getDoc(calendarVersion));
+  await denied('Calendário outra UG não lê evento',()=>getDoc(doc(sessionB.db,...calendarPath)));
+  await denied('Calendário outra conta da mesma UG não lê evento',()=>getDoc(doc(sessionA.db,...calendarPath)));
+  await denied('Calendário outra UG não lista eventos',()=>getDocs(collection(sessionB.db,...calendarPath.slice(0,-1))));
+  await denied('Calendário outra conta da mesma UG não lista eventos',()=>getDocs(collection(sessionA.db,...calendarPath.slice(0,-1))));
+  await denied('Calendário outra conta não grava evento',()=>setDoc(doc(sessionA.db,...calendarPath),{...calendarRecord,updatedBy:sessionA.user.uid}));
+  await denied('Calendário outra UG não lê histórico',()=>getDoc(doc(sessionB.db,...calendarPath,'history',calendarVersion.id)));
+  await denied('Calendário histórico imutável',()=>updateDoc(calendarVersion,{'payload.title':'Adulterado'}));
+  await denied('Calendário não permite apagar evento',()=>deleteDoc(calendarRef));
+  await denied('Calendário fundador não altera evento pelo SDK',()=>updateDoc(calendarRef,{'payload.date':'2026-12-17'}));
+  await denied('Calendário conta suspensa não grava',()=>setDoc(doc(sessionSuspended.db,...calendarPath),{...calendarRecord,updatedBy:sessionSuspended.user.uid}));
+
   console.log('\nBilling em modo de observação');
 
   const billingConfigSeed = {

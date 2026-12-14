@@ -9,7 +9,8 @@ export type OperationalActiveTab =
   | 'itens_empenho'
   | 'cronogramas'
   | 'avisos'
-  | 'eleonor';
+  | 'eleonor'
+  | 'calendario_eventos';
 
 export type RealtimeOperationalCollection =
   | 'empenhos'
@@ -96,6 +97,9 @@ const PLAN_BY_TAB: Record<OperationalActiveTab, OperationalSubscriptionPlan> = {
     invoices: false,
     comissoes: false,
     cronogramas: false,
+  },
+  calendario_eventos: {
+    empenhos: false, alerts: false, invoices: false, comissoes: false, cronogramas: false,
   },
   // Eleonor usa apenas a API autenticada, sem novas assinaturas Firestore.
   eleonor: {

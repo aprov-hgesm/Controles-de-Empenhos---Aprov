@@ -21,7 +21,7 @@ async function readAsUser(path, token) {
   return response.ok ? response.json() : null;
 }
 
-export async function registerEmulatedLegalAcceptance(context) {
+export async function registerEmulatedLegalAcceptance(context, { calendarFounder = false } = {}) {
   if (process.env.GOOGLE_CLOUD_PROJECT !== project
     || process.env.EMPROVEX_E2E_BASE_URL !== 'http://127.0.0.1:3100') {
     throw new Error('LEGAL_EMULATOR_INTERCEPT_FORBIDDEN_OUTSIDE_DEMO');
@@ -60,7 +60,8 @@ export async function registerEmulatedLegalAcceptance(context) {
         }
         workspaceId = body.workspaceId;
       } else return reply({ code: 'LEGAL_METHOD_DENIED' }, 405);
-      if (!/^workspace-(?:lifecycle|b)$/.test(workspaceId ?? '')) {
+      const founder = calendarFounder && workspaceId === 'hgesm-aprov' && email === 'aprov1hgesm@gmail.com';
+      if (!founder && !/^workspace-(?:lifecycle|b)$/.test(workspaceId ?? '')) {
         return reply({ code: 'LEGAL_WORKSPACE_INVALID' }, 403);
       }
       // Estes GETs usam o token real do usuário e as Rules do emulador.
@@ -72,7 +73,7 @@ export async function registerEmulatedLegalAcceptance(context) {
         || stringField(workspace, 'id') !== workspaceId
         || stringField(workspace, 'status') !== 'active'
         || stringField(workspace, 'authorizedEmail') !== email
-        || stringField(account, 'firebaseUid') !== user.localId
+        || (!founder && stringField(account, 'firebaseUid') !== user.localId)
         || stringField(account, 'workspaceId') !== workspaceId
         || stringField(account, 'accountType') !== 'sector'
         || stringField(account, 'status') !== 'active'
