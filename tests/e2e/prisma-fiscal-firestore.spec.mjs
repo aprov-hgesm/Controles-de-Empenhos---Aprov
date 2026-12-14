@@ -130,7 +130,7 @@ test('formulário manual oficial, PDF preparado uma vez e botão no registro',as
  await page.getByLabel('Total do DANFE (R$)',{exact:true}).fill('10.00');
  await page.getByPlaceholder('0',{exact:true}).fill('2');
  await page.getByTestId('invoices-surface').locator('input[type=file][accept="application/pdf,.pdf"]').first().setInputFiles({name:'danfe-701.pdf',mimeType:'application/pdf',buffer:bytes});
- await page.getByLabel('Conferi a série, o destinatário, os itens e os valores no PDF.').check();
+ await page.getByRole('checkbox',{name:'Cadastro com série verificada (opcional): conferi os dados no PDF.'}).check();
  await page.screenshot({path:testInfo.outputPath('fiscal-manual-form.png'),fullPage:true});
  await page.getByRole('button',{name:'Salvar Recebimento'}).click();
  await expect(page.getByText('Recebimento registrado com PDF.',{exact:true})).toBeVisible({timeout:30000});
