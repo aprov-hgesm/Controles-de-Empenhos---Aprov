@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {InboxTransport} from './inboxProcessor';
 import {FiscalFirestore,requireFiscal,type Data} from './fiscalFirestore';
-import {validarNotaPreparada} from './notaPreparada.mjs';
+import {validarNotaPreparada,recuperarDadosNota} from './notaPreparada.mjs';
 import {assertWorkspacePdfIsSafeForStorage} from '../../pdfSecurity';
 const hash=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
 const uuid=(h:string)=>[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20,32)].join('-');
@@ -9,7 +9,7 @@ const uuid=(h:string)=>[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20)
 export async function recordAutomaticException(db:FiscalFirestore,transport:InboxTransport,packageId:string,raw:Data,reason:string){
  const p=raw.parametros,missing=raw.operacao==='registrar-pendencia-fiscal';
  const parsed=missing?null:validarNotaPreparada(p.notaPreparada);
- const metadata:Data=parsed?.ok?{...parsed.metadata}:{numero:missing?p.numero:(typeof p.notaPreparada?.numero==='string'&&/^\d{1,9}$/.test(p.notaPreparada.numero)?p.notaPreparada.numero:''),itens:[],warnings:[]};
+ const metadata:Data=parsed?.ok?{...parsed.metadata}:missing?{numero:p.numero,itens:[],warnings:[]}:recuperarDadosNota(p.notaPreparada);
  let original:Data={};
  if(!missing){
   const file=await transport.readPdf(packageId,p.fileId),sha=hash(file.bytes);
@@ -27,10 +27,10 @@ export async function recordAutomaticException(db:FiscalFirestore,transport:Inbo
    if(['confirmada','rejeitada'].includes(old.data.state))return;
    if(old.data.automaticException===true){
     if(old.data.state==='revisão manual'&&old.data.draft===true&&!old.data.reason&&!old.data.lastCorrection&&
-      old.data.inputPackageId===packageId&&old.data.inputSha===original.inputSha&&old.data.automaticReason!==reason){
+      old.data.inputPackageId===packageId&&old.data.inputSha===original.inputSha&&(old.data.automaticReason!==reason||!old.data.metadata?.emitente&&!!metadata.emitente)){
      const m=old.data.metadata||{};
      const warnings=(Array.isArray(m.warnings)?m.warnings:[]).filter((w:unknown)=>w!==old.data.automaticReason);
-     tx.put(path,{...old.data,metadata:{...m,warnings:[...warnings,reason]},automaticReason:reason,revision:old.data.revision+1});
+     tx.put(path,{...old.data,metadata:{...metadata,...m,...(!m.emitente&&metadata.emitente?{emitente:metadata.emitente,destinatario:metadata.destinatario,data:metadata.data,total:metadata.total,itens:metadata.itens,serie:metadata.serie||m.serie||''}:{}),warnings:[...warnings,reason]},automaticReason:reason,revision:old.data.revision+1});
     }
     return;
    }
