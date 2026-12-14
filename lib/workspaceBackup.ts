@@ -14,7 +14,8 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 
-import { db } from './firebase';
+import { auth, db } from './firebase';
+import { HGESM_WORKSPACE_ID, HGESM_UG, HGESM_SECTOR_EMAIL } from './hgesmWorkspace';
 import {
   operationalCollectionRef,
   operationalDocRef,
@@ -84,6 +85,11 @@ export interface BackupDocument {
   data: BackupJsonValue;
 }
 
+export interface CalendarBackupDocument extends BackupDocument {
+  readiness: { at: string; basis: 'event-start' | 'default-08:00' };
+  history: BackupDocument[];
+}
+
 export interface WorkspaceBackupPayload {
   format: typeof WORKSPACE_BACKUP_FORMAT;
   schemaVersion: typeof WORKSPACE_BACKUP_SCHEMA_VERSION;
@@ -98,7 +104,7 @@ export interface WorkspaceBackupPayload {
     uid: string;
     email: string;
   };
-  collections: Record<(typeof WORKSPACE_BACKUP_COLLECTIONS)[number], BackupDocument[]>;
+  collections: Record<(typeof WORKSPACE_BACKUP_COLLECTIONS)[number], BackupDocument[]> & { calendarEvents?: CalendarBackupDocument[] };
   settings: BackupDocument[];
   statistics: {
     recordCount: number;
@@ -259,10 +265,45 @@ async function readSettingsBackup(
   return result;
 }
 
+function isCalendarBackupContext(context:SectorWorkspaceContext):boolean {
+  return context.workspaceId===HGESM_WORKSPACE_ID&&context.ug===HGESM_UG&&context.email.toLowerCase()===HGESM_SECTOR_EMAIL;
+}
+
+async function calendarBackupRequest(user:User,context:SectorWorkspaceContext,body:Record<string,unknown>){
+  if(!isCalendarBackupContext(context)||!user.emailVerified||user.email?.toLowerCase()!==HGESM_SECTOR_EMAIL||auth.currentUser?.uid!==user.uid)
+    throw new Error('Acesso ao backup da agenda não autorizado.');
+  const token=await user.getIdToken();
+  if(auth.currentUser?.uid!==user.uid)throw new Error('Sessão alterada.');
+  const response=await fetch('/api/admin/backup-offline',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(body),cache:'no-store'});
+  if(!response.ok)throw new Error('Não foi possível validar a agenda no backup privado. Confira a autorização do backup.');
+  const result=await response.json();
+  if(result.ok!==true||auth.currentUser?.uid!==user.uid)throw new Error('Backup da agenda não confirmado.');
+  return result;
+}
+
 async function buildPayload(user:User,context:SectorWorkspaceContext):Promise<WorkspaceBackupPayload>{
-  return assembleBackupPayload({user,context,collectionNames:WORKSPACE_BACKUP_COLLECTIONS,
-    readCollection:name=>readCollectionBackup(context,name),readSettings:()=>readSettingsBackup(context),
+  if(context.workspaceId===HGESM_WORKSPACE_ID&&!isCalendarBackupContext(context))throw new Error('Identidade do workspace da agenda inválida.');
+  const collectionNames=isCalendarBackupContext(context)?[...WORKSPACE_BACKUP_COLLECTIONS,'calendarEvents'] as const:WORKSPACE_BACKUP_COLLECTIONS;
+  const payload=await assembleBackupPayload({user,context,collectionNames,
+    readCollection:async name=>{
+      if(name!=='calendarEvents')return readCollectionBackup(context,name);
+      const result=await calendarBackupRequest(user,context,{action:'calendar-export'});
+      if(!Array.isArray(result.calendarEvents))throw new Error('Exportação da agenda não confirmada.');
+      return result.calendarEvents as CalendarBackupDocument[];
+    },readSettings:()=>readSettingsBackup(context),
     format:WORKSPACE_BACKUP_FORMAT,schemaVersion:WORKSPACE_BACKUP_SCHEMA_VERSION});
+  return payload as WorkspaceBackupPayload;
+}
+
+async function calendarRecoveryRequest(context:SectorWorkspaceContext,envelope:WorkspaceBackupEnvelope,fileId:string,restore=false){
+  const rows=envelope.payload.collections.calendarEvents;
+  if(rows===undefined)return null; // Legacy backup: never touch the existing agenda.
+  const user=auth.currentUser;
+  if(!user||!isCalendarBackupContext(context)||envelope.payload.workspace.accountEmail!==HGESM_SECTOR_EMAIL||
+    envelope.payload.createdBy.uid!==user.uid||envelope.payload.createdBy.email!==HGESM_SECTOR_EMAIL||!Array.isArray(rows))
+    throw new Error('Identidade do backup da agenda inválida.');
+  const result=await calendarBackupRequest(user,context,{action:restore?'calendar-restore':'calendar-plan',fileId,sha256:envelope.integrity.sha256,...(restore?{confirmMissingOnly:true}:{})});
+  return result.result as {backup:number;existing:number;missing:number;restored:number;skipped:number};
 }
 
 async function envelopeForPayload(payload:WorkspaceBackupPayload):Promise<WorkspaceBackupEnvelope>{
@@ -320,6 +361,7 @@ async function validateWorkspaceBackupBlob(context:SectorWorkspaceContext, blob:
   const envelope = parseEnvelope(parsed);
   await validateEnvelope(envelope);
   assertWorkspaceIdentity(context, envelope.payload);
+  if(Object.hasOwn(envelope.payload.collections,'calendarEvents')&&(!isCalendarBackupContext(context)||envelope.payload.workspace.accountEmail!==HGESM_SECTOR_EMAIL||!Array.isArray(envelope.payload.collections.calendarEvents)))throw new Error('Backup da agenda fora do escopo autorizado.');
   return envelope;
 }
 
@@ -604,6 +646,13 @@ export async function planWorkspaceRestore(input: {
     totalExisting += existing;
   }
 
+  const calendar=await calendarRecoveryRequest(input.context,envelope,input.fileId);
+  if(calendar){
+    collectionCounts.calendarEvents={backup:calendar.backup,missing:calendar.missing,existing:calendar.existing};
+    totalMissing+=calendar.missing;
+    totalExisting+=calendar.existing;
+  }
+
   const scope = operationalScopeFromContext(input.context);
   let missingSettings = 0;
   let existingSettings = 0;
@@ -798,6 +847,15 @@ export async function restoreWorkspaceBackupMissingOnly(input: {
   const envelope = await readWorkspaceBackupFromDrive(input.session, input.context, input.fileId);
   const restored: Record<string, number> = {};
   const skippedExisting: Record<string, number> = {};
+
+  // Validate calendar scope, integrity and missing-only recovery before touching any collection.
+  if(envelope.payload.collections.calendarEvents!==undefined){
+    if(auth.currentUser?.uid!==input.user.uid)throw new Error('Sessão alterada.');
+    const result=await calendarRecoveryRequest(input.context,envelope,input.fileId,true);
+    if(!result)throw new Error('Restauração da agenda não confirmada.');
+    restored.calendarEvents=result.restored;
+    skippedExisting.calendarEvents=result.skipped;
+  }
 
   const empenhos = await restoreEmpenhos(
     input.user,
