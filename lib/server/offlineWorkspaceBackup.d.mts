@@ -11,4 +11,4 @@ export function createStore(input:{request:(url:string,init:RequestInit)=>Promis
 export function verifyFolders(request:Requester,scope:Scope):Promise<string>;
 export function runOfflineBackup(input:{store:Store;request:Requester;scope:Scope;day:string;deadline?:number}):Promise<{state:'success';sourceId:string;copyId:string;replayed:boolean}>;
 
-export function readCalendarBackupSource(request:Requester,scope:Scope,fileId:string):Promise<CalendarArchiveRow[]|undefined>;
+export function readCalendarBackupSource(request:Requester,scope:Scope,fileId:string,expectedSha256:string):Promise<CalendarArchiveRow[]>;
