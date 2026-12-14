@@ -82,6 +82,6 @@ test('R2: mês completo, seleção de dia, detalhes e navegação sem integraç�
   await page.setViewportSize({width:320,height:568});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   await page.goto('/central-empenhos?tab=integracao-chatgpt');
-  await expect(page.getByTestId('nav-painel')).toHaveAttribute('data-active','true',{timeout:30000});
+  await expect(page.locator('[data-nav-group="overview"] button[data-active="true"]')).toContainText('Painel',{timeout:30000});
   await expect(page.getByTestId('chatgpt-integration-surface')).toHaveCount(0);
 });
