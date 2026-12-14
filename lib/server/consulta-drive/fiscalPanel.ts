@@ -78,7 +78,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
       return db.transaction(async tx=>{
         const [g,current]=await tx.getMany([gatePath,path]);gateData(g?.data,scope.ug);
         if(!current||current.updateTime!==observed.updateTime||current.data.revision!==revision||current.data.state!=='rejeitada')return false;
-        tx.put(path,{...current.data,state:'revisão manual',revision:revision+1,reopenedBy:scope.uid,reopenedAt:new Date().toISOString(),previousRejection:current.data.reason||'Pendência rejeitada.',reason:'Reaberta pelo usuário; conferir o PDF antes do cadastro.',metadata:{...current.data.metadata,reviewed:false,seriesVerified:false}});
+        tx.put(path,{...current.data,state:'revisão manual',revision:revision+1,reopenedBy:scope.uid,reopenedAt:new Date().toISOString(),reopenedRevision:revision+1,previousRejection:current.data.reason||'Pendência rejeitada.',reason:'Reaberta pelo usuário; conferir o PDF antes do cadastro.',metadata:{...current.data.metadata,reviewed:false,seriesVerified:false}});
         return true;
       });
     },
