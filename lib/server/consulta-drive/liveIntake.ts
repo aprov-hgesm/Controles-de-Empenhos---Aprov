@@ -17,7 +17,8 @@ export async function confirmPreparedIntake(db:FiscalFirestore,transport:InboxTr
 }){
  const {evidence:p}=options;
  const parsed=validarNotaPreparada(p.notaPreparada);
- requireFiscal(parsed.ok&&parsed.metadata?.operacaoLeitura==='venda-indicada',422,'Ficha ou operação fiscal exige conferência.');
+ requireFiscal(parsed.ok&&['venda-indicada','servico-indicado'].includes(parsed.metadata?.operacaoLeitura||''),422,'Ficha ou operação fiscal exige conferência.');
+ requireFiscal(parsed.metadata?.operacaoLeitura!=='servico-indicado'||options.references.length===1,422,'NFS-e exige um empenho conferido e indicado.');
  const gate=gateData((await db.get(db.path('settings','fiscalReceiptV2')))?.data,db.scope.ug);
  const metadata=fiscalMeta({...parsed.metadata,reviewed:true,seriesVerified:true},gate);
  const original=await transport.readPdf(options.packageId,p.fileId);

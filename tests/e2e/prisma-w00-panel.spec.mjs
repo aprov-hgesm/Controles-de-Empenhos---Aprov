@@ -41,15 +41,14 @@ for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
     await page.getByTestId('sector-login-submit').click();
     await expect(page.getByTestId('operational-active-content')).toBeVisible({timeout:45000});
     if(viewport.width<1024)await page.getByRole('button',{name:'Abrir menu principal'}).click();
-    const navigation=page.getByTestId('nav-eleonor');
-    await expect(navigation).toHaveText(/Integração ChatGPT/);
-    await expect(navigation).toBeVisible();
-    await navigation.click();
-    await expect(page.getByTestId('chatgpt-integration-surface')).toBeVisible({timeout:30000});
-    await expect(page.getByRole('heading',{name:'Integração ChatGPT',exact:true})).toBeVisible();
-    await expect(page.getByTestId('operational-active-content')).toBeVisible();
-    // Verify the canonical direct link too, without skipping the actual menu click above.
+    // PR #599 intentionally removed the founder's ChatGPT tab. Verify it stays
+    // removed and that the legacy URL returns to the dashboard, then exercise
+    // the same authenticated queue at its retained administrative route.
+    await expect(page.getByTestId('nav-eleonor')).toHaveCount(0);
     await page.goto('/central-empenhos?tab=integracao-chatgpt',{waitUntil:'domcontentloaded'});
+    await expect(page.locator('[data-nav-group="overview"] button[data-active="true"]')).toContainText('Painel',{timeout:30000});
+    await expect(page.getByTestId('chatgpt-integration-surface')).toHaveCount(0);
+    await page.goto('/admin/consulta-drive',{waitUntil:'domcontentloaded'});
     await expect(page.getByTestId('chatgpt-integration-surface')).toBeVisible({timeout:30000});
     const note = page.getByRole('button',{name:/NF 001/});
     await expect(note).toBeVisible({timeout:30000});

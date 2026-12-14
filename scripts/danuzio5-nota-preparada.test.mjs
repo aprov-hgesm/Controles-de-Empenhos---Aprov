@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validarNotaPreparada} from '../lib/server/consulta-drive/notaPreparada.mjs';
+import {validarNotaPreparada,recuperarDadosNota} from '../lib/server/consulta-drive/notaPreparada.mjs';
 const item={description:'Arroz parboilizado 5 kg',unit:'UN',quantity:'3',price:'10.005',subtotal:'30.02'};
 const nf={versao:1,emitente:'00000000000000',destinatario:'11111111111111',serie:'1',numero:'4001',data:'2026-12-11',total:'30.02',itens:[item]};
 test('ficha vem pronta, mas nunca atesta ou marca série como comprovada',()=>{
@@ -30,4 +30,15 @@ test('ficha não transforma devolução de entrada em compra, mesmo com valores 
    assert.equal(r.metadata.numero,nf.numero);
  }
  assert.equal(validarNotaPreparada(nf).metadata.operacaoLeitura,'nao-informada');
+});
+
+const servico={...nf,versao:2,serie:'',total:'250.45',itens:[{description:'Medição contratual',unit:'SV',quantity:'250.45',price:'1.00',subtotal:'250.45'}],operacao:{tipoDocumento:'NFSE',natureza:'Prestação de serviços',chaveAcesso:'1'.repeat(50)}};
+test('NFS-e: sem inventar série ou CFOP; quantidade financeira exata',()=>{
+ const r=validarNotaPreparada(servico);assert.ok(r.ok);assert.equal(r.metadata.serie,'NFSE');assert.equal(r.metadata.operacaoLeitura,'servico-indicado');assert.equal(r.metadata.itens[0].quantity,'250.45');assert.equal(r.metadata.reviewed,false);
+ for(const patch of [{serie:'1'},{operacao:{...servico.operacao,chaveAcesso:'1'.repeat(44)}},{operacao:{...servico.operacao,cfops:['5102']}},{total:'250.46'}]){const result=validarNotaPreparada({...servico,...patch});assert.ok(!result.ok||result.metadata.operacaoLeitura!=='servico-indicado');}
+ const incompatible=validarNotaPreparada({...servico,itens:[{...servico.itens[0],unit:'UN'}]});assert.equal(incompatible.metadata.operacaoLeitura,'revisar');
+ const anotherPrice=validarNotaPreparada({...servico,total:'500.90',itens:[{...servico.itens[0],price:'2.00',subtotal:'500.90'}]});assert.equal(anotherPrice.metadata.operacaoLeitura,'revisar');
+});
+test('rejeição de ficha não apaga campos válidos e não comprova série',()=>{
+ const partial=recuperarDadosNota({...servico,operacao:null,serie:'70001',itens:[...servico.itens,{...servico.itens[0],subtotal:'0.01'}]});assert.equal(partial.emitente,servico.emitente);assert.equal(partial.destinatario,servico.destinatario);assert.equal(partial.data,servico.data);assert.equal(partial.total,servico.total);assert.equal(partial.itens.length,1);assert.equal(partial.serie,undefined);assert.equal(partial.reviewed,undefined);
 });

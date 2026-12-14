@@ -26,12 +26,13 @@ export function AssistedInvoiceForm({row,busy,onSave,onView,onDownload,onReject}
  const lines=(ne?.items||[]).filter(i=>Number(qty[i.id])>0).map(i=>({itemId:i.id,quantity:qty[i.id]}));
  const total=(ne?.items||[]).reduce((sum,i)=>sum+(Number(qty[i.id]||0)*Number(i.price)),0);
  const invalid=(ne?.items||[]).some(i=>{const value=qty[i.id]||'0';return !/^\d+(?:\.\d{1,10})?$/.test(value)||Number(value)>Number(i.balance);});
- const complete=!!ne&&row.danfe&&lines.length>0&&!invalid&&Math.abs(total-Number(row.total))<0.000001;
+ const complete=!!ne&&!!row.emitente&&!!row.emissao&&!!row.correcao?.serie&&row.danfe&&lines.length>0&&!invalid&&Math.abs(total-Number(row.total))<0.000001;
  return <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(complete&&!busy&&ne)onSave(ne.id,ne.revision,lines);}}>
   <section className={card}>
    <h3 className="flex items-center gap-2 text-base font-black text-[#0b1c30]"><FileText size={18}/> Cadastrar Nota Fiscal</h3>
    <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-slate-600">Número da NF<input className={field+' mt-1 bg-slate-50'} readOnly value={row.numero}/></label><label className="text-xs font-bold text-slate-600">Data de emissão<input className={field+' mt-1 bg-slate-50'} readOnly value={dateLabel(row.emissao)}/></label></div>
    <label className="mt-3 block text-xs font-bold text-slate-600">Empenho<select className={field+' mt-1'} disabled={busy} required value={selected} onChange={e=>{setSelected(e.target.value);setQty(suggestions(row,options.find(n=>n.id===e.target.value)));}}><option value="">Selecione o empenho</option>{options.map(n=><option key={n.id} value={n.id}>{n.id} — {n.supplier}</option>)}</select></label>
+   {(!row.emitente||!row.emissao||!row.correcao?.serie||!row.total)&&<p className="mt-2 text-xs text-amber-900">Complete os dados em Corrigir dados do pré-cadastro antes de cadastrar.</p>}
    {row.neInformada&&<p className="mt-2 text-xs text-slate-600">NE indicada na NF: {row.neInformada}</p>}
    {row.conflitos[0]&&<p className="mt-3 rounded-lg bg-amber-50 p-2 text-xs font-medium text-amber-900">{row.conflitos[0]}</p>}
   </section>

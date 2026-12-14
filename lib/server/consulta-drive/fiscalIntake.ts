@@ -110,7 +110,7 @@ export async function correctDraft(db:FiscalFirestore,id:string,revision:number,
   const v=submitted as Data;
   requireFiscal(v&&typeof v==='object'&&v.reviewed===true&&v.seriesVerified===true&&Array.isArray(v.itens)&&v.itens.length>=1&&v.itens.length<=100,422,'Confira o PDF original e a série.');
   const field=(value:unknown,max:number)=>{requireFiscal(typeof value==='string'&&value.trim().length>0&&value.length<=max,422,'Campo fiscal inválido.');return value.trim();};
-  const metadata={emitente:field(v.emitente,24),destinatario:field(v.destinatario,24),serie:field(v.serie,3),numero:field(v.numero,9),data:field(v.data,10),total:field(v.total,26),reviewed:true,seriesVerified:true,
+  const metadata={emitente:field(v.emitente,24),destinatario:field(v.destinatario,24),serie:v.serie==='NFSE'?'NFSE':field(v.serie,3),numero:field(v.numero,9),data:field(v.data,10),total:field(v.total,26),reviewed:true,seriesVerified:true,
     itens:v.itens.map((i:Data)=>{requireFiscal(i&&typeof i==='object',422,'Item fiscal inválido.');return {description:field(i.description,500),unit:field(i.unit,24),quantity:field(i.quantity,26),price:field(i.price,26),...(manualAllocation?{itemId:field(i.itemId,200)}:{})};})};
   const path=db.path('fiscalQueue',id),gatePath=db.path('settings','fiscalReceiptV2');
   const observed=await db.get(path);
