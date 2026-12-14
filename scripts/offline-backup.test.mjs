@@ -2,11 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {COLLECTIONS,SETTINGS,localDay,scheduledWindow,decodeBackupField,runOfflineBackup,createStore} from '../lib/server/offlineWorkspaceBackup.mjs';
+import {COLLECTIONS,SETTINGS,localDay,scheduledWindow,decodeBackupField,runOfflineBackup,createStore,verifyEnvelope,readCalendarBackupSource} from '../lib/server/offlineWorkspaceBackup.mjs';
 import {exchangeCode,renewGrant,secretStore,DRIVE_SCOPE} from '../lib/server/offlineBackupOAuth.mjs';
-import {blobToText,stableStringify,sha256Text} from '../lib/workspaceBackupCore.mjs';
+import {blobToText,stableStringify,sha256Text,envelopeForPayload,gzipText} from '../lib/workspaceBackupCore.mjs';
 const scope={workspace:'fixture-aprov',ug:'000001',email:'fixture@example.test',uid:'fixture-founder',rootId:'fixture_root',folderId:'fixture_consult',grantVersion:'1'};
 const backups='fixture_backups',day='2026-12-06';
+const stamp={__emprovexType:'timestamp',seconds:Date.parse('2026-12-06T12:34:56Z')/1000,nanoseconds:123456000};
+const calendarPayload={title:'Evento sintético',date:'2026-12-16',start:'',end:'',type:'Outro',place:'Local fictício',audience:'10',coordinator:'Equipe fictícia',status:'Cancelado',notes:'Fixture',tasks:[{id:'t1',section:'Pedidos a fornecedores',description:'Pedido fictício',responsible:'Operador fictício',deadline:'2026-12-15T10:00',quantity:'2',unit:'un',origin:'',supplier:'Fornecedor fictício',ne:'',delivery:'2026-12-15T11:00',status:'Recebido',review:false}]};
+const calendarRow={id:'fixture-event',data:{payload:calendarPayload,revision:2,versionId:'fixture-v2',updatedBy:scope.uid,updatedAt:stamp},readiness:{at:'2026-12-16T08:00',basis:'default-08:00'},history:[{id:'fixture-v1',data:{payload:{...calendarPayload,status:'Planejado'},revision:1,versionId:'fixture-v1',updatedBy:scope.uid,updatedAt:stamp}}]};
 function fixture({loseOriginal=false,loseCopy=false,badAccount=false,badFolder=false}={}){
  let seq=0,lease=false,reads=0,uploads=0,copies=0;const records=new Map(),files=new Map(),payloads=new Map(),reservations=new Map();
  const folder=(id,name,parent,role)=>({id,name,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,trashed:false,parents:parent?[parent]:[],capabilities:{canAddChildren:true},appProperties:{ownerApp:'EMPROVEX',emprovexWorkspaceId:scope.workspace,emprovexFolderRole:role}});
@@ -22,6 +25,7 @@ function fixture({loseOriginal=false,loseCopy=false,badAccount=false,badFolder=f
   cas:async(p,v,prev)=>{if((records.get(p)?.updateTime||null)!==(prev?.updateTime||null))return false;records.set(p,{data:structuredClone(v),updateTime:String(++seq)});return true;},
   acquireLease:async()=>{if(lease)throw Error('BUSY');lease=true;return {leaseId:'fixture'};},releaseLease:async()=>{lease=false;},
   readCollection:async name=>{reads++;return name==='empenhos'?[{id:'fixture-ne',data:{value:17.25,at:{__emprovexType:'timestamp',seconds:100,nanoseconds:123456789}}}]:[];},
+  readCalendar:async()=>{reads++;return [structuredClone(calendarRow)];},
   readSettings:async()=>[{id:'termoRecebimentoCounter',data:{currentNumber:1}}],
   claimCopy:async({sourceId,candidateId})=>{if(!reservations.has(sourceId)&&candidateId)reservations.set(sourceId,candidateId);return reservations.get(sourceId)||null;}
  };
@@ -67,20 +71,22 @@ test('scheduled original uses the same envelope and a binary identical private c
  const env=JSON.parse(await blobToText(new Blob([bytes])));
  assert.equal(env.payload.format,'emprovex-workspace-backup');assert.equal(env.payload.schemaVersion,1);
  assert.equal(env.integrity.sha256,await sha256Text(stableStringify(env.payload)));
- assert.deepEqual(Object.keys(env.payload.collections).sort(),[...COLLECTIONS].sort());
- assert.equal(env.payload.statistics.recordCount,2);
+ assert.deepEqual(Object.keys(env.payload.collections).sort(),[...COLLECTIONS,'calendarEvents'].sort());
+ assert.equal(env.payload.statistics.recordCount,3);
+ assert.deepEqual(env.payload.collections.calendarEvents,[calendarRow]);
+ assert.equal(env.payload.statistics.collectionCounts.calendarEvents,1);
  assert.equal(m.files.size,34); // three folders, 30 originals and one copy
  const next=await runOfflineBackup(m);assert.equal(next.replayed,true);
- assert.equal(next.sourceId,result.sourceId);assert.equal(m.reads,5);assert.equal(m.uploads,1);assert.equal(m.copies,1);
+ assert.equal(next.sourceId,result.sourceId);assert.equal(m.reads,6);assert.equal(m.uploads,1);assert.equal(m.copies,1);
 });
 test('lost original response resumes the same original without another source read',async()=>{
  const m=fixture({loseOriginal:true});await assert.rejects(runOfflineBackup(m),/lost original/);
- const r=await runOfflineBackup(m);assert.equal(m.reads,5);assert.equal(m.uploads,1);assert.deepEqual(m.payloads.get(r.sourceId),m.payloads.get(r.copyId));
+ const r=await runOfflineBackup(m);assert.equal(m.reads,6);assert.equal(m.uploads,1);assert.deepEqual(m.payloads.get(r.sourceId),m.payloads.get(r.copyId));
 });
 test('lost copy response leaves original protected and resumes copy only',async()=>{
  const m=fixture({loseCopy:true});await assert.rejects(runOfflineBackup(m),/lost copy/);
  assert.equal(m.records.get('workspaceBackupStatus/'+scope.workspace).data.status,'success');
- const r=await runOfflineBackup(m);assert.equal(m.reads,5);assert.equal(m.uploads,1);assert.equal(m.copies,1);assert.deepEqual(m.payloads.get(r.sourceId),m.payloads.get(r.copyId));
+ const r=await runOfflineBackup(m);assert.equal(m.reads,6);assert.equal(m.uploads,1);assert.equal(m.copies,1);assert.deepEqual(m.payloads.get(r.sourceId),m.payloads.get(r.copyId));
 });
 test('concurrency uses one shared lease; wrong account and public folder never read operational collections',async()=>{
  const m=fixture();const results=await Promise.allSettled([runOfflineBackup(m),runOfflineBackup(m)]);
@@ -138,4 +144,22 @@ test('authorization diagnostics use fixed stages and allowlisted codes, never ra
  for(const stage of ['founder-live-check','config-and-state','oauth-exchange','oauth-renewal','workspace-scope','drive-folders','secret-write','state-write'])assert.ok(route.includes("stage='"+stage+"'"));
  assert.match(route,/safeCodes\.has\(e\.message\)\?e\.message:'UNCLASSIFIED'/);
  assert.match(route,/console\.warn\(JSON\.stringify\(\{event:'emprovex-offline-authorization-failed',stage,code\}\)\)/);
+});
+
+test('legacy v1 without calendar stays valid; damaged, foreign or mismatched calendar backup is denied',async()=>{
+ const m=fixture();const result=await runOfflineBackup(m);
+ const bytes=m.payloads.get(result.sourceId),env=await verifyEnvelope(bytes,scope);
+ assert.deepEqual(await readCalendarBackupSource(m.request,scope,result.sourceId,env.integrity.sha256),[calendarRow]);
+ await assert.rejects(readCalendarBackupSource(m.request,scope,result.sourceId,'0'.repeat(64)),/ORIGINAL_INVALID/);
+ await assert.rejects(verifyEnvelope(bytes,{...scope,workspace:'foreign'}),/BACKUP_INVALID/);
+ await assert.rejects(verifyEnvelope(bytes,{...scope,ug:'999999'}),/BACKUP_INVALID/);
+ await assert.rejects(verifyEnvelope(bytes,{...scope,uid:'other'}),/BACKUP_INVALID/);
+ const legacy=structuredClone(env.payload);delete legacy.collections.calendarEvents;delete legacy.statistics.collectionCounts.calendarEvents;legacy.statistics.recordCount--;
+ const old=await gzipText(stableStringify(await envelopeForPayload(legacy)));
+ assert.equal(Object.hasOwn((await verifyEnvelope(await old.arrayBuffer(),scope)).payload.collections,'calendarEvents'),false);
+ for(const mutate of [p=>p.collections.calendarEvents[0].history.pop(),p=>p.collections.calendarEvents.push(p.collections.calendarEvents[0]),p=>p.collections.calendarEvents[0].readiness.at='2026-12-16T09:00']){
+  const p=structuredClone(env.payload);mutate(p);
+  const blob=await gzipText(stableStringify(await envelopeForPayload(p)));
+  await assert.rejects(verifyEnvelope(await blob.arrayBuffer(),scope),/CALENDAR_BACKUP_INVALID/);
+ }
 });
