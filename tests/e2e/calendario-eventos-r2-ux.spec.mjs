@@ -1,4 +1,6 @@
 import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
+import {PDFDocument} from 'pdf-lib';
 import {registerEmulatedLegalAcceptance} from './emulatedLegalAcceptance.mjs';
 
 test('R2: mês completo, seleção de dia, detalhes e navegação sem integração obsoleta',async({page},testInfo)=>{
@@ -6,8 +8,8 @@ test('R2: mês completo, seleção de dia, detalhes e navegação sem integraç�
   if(process.env.GOOGLE_CLOUD_PROJECT!=='demo-emprovex-security'||process.env.EMPROVEX_E2E_BASE_URL!=='http://127.0.0.1:3100')throw Error('TEST_ONLY_DEMO');
   await page.setViewportSize({width:1440,height:900});
   await registerEmulatedLegalAcceptance(page.context(),{calendarFounder:true});
-  let rangeReads=0;
-  page.on('request',req=>{const u=new URL(req.url());if(req.method()==='GET'&&u.pathname==='/api/calendario-eventos'&&u.searchParams.get('mode')==='range')rangeReads++;});
+  let rangeReads=0,calendarRequests=0;
+  page.on('request',req=>{const u=new URL(req.url());if(u.pathname==='/api/calendario-eventos'){calendarRequests++;if(req.method()==='GET'&&u.searchParams.get('mode')==='range')rangeReads++;}});
   await page.goto('/central-empenhos?tab=calendario_eventos');
   await page.getByTestId('sector-login-email').fill('aprov1hgesm@gmail.com');
   await page.getByTestId('sector-login-password').fill('Emprovex-Teste!2026');
@@ -63,6 +65,23 @@ test('R2: mês completo, seleção de dia, detalhes e navegação sem integraç�
   await expect(detail).toContainText('Preparar materiais de teste');
   await expect(detail).toContainText('Responsável: Operador de teste');
   await page.screenshot({path:testInfo.outputPath('calendar-r2-detail.png'),fullPage:true});
+  const guideButton=form.getByRole('button',{name:'Imprimir Guia do Evento'});
+  await expect(guideButton).toBeVisible();
+  const beforeGuide=calendarRequests;
+  await form.getByLabel('Título').fill('Rascunho temporário não salvo');
+  const [guide]=await Promise.all([page.waitForEvent('download'),guideButton.click()]);
+  expect(guide.suggestedFilename()).toMatch(/^guia-evento-2026-12-16-.*-v1\.pdf$/);
+  const guidePath=testInfo.outputPath('guia-evento-desktop.pdf');
+  await guide.saveAs(guidePath);
+  const bytes=await readFile(guidePath);
+  const raw=bytes.toString('latin1');
+  expect(raw).toContain('GUIA DO EVENTO');
+  expect(raw).toContain(titles[1]);
+  expect(raw).not.toContain('Rascunho tempor');
+  expect(raw).toContain('Preparar materiais de teste');
+  expect(raw).toContain('08:00');
+  expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThanOrEqual(1);
+  expect(calendarRequests).toBe(beforeGuide);
   await form.getByRole('button',{name:'Fechar',exact:true}).click();
   await surface.getByTestId('calendar-day-2026-12-22').click();
   await expect(selected).toContainText(titles[2]);
@@ -78,6 +97,13 @@ test('R2: mês completo, seleção de dia, detalhes e navegação sem integraç�
   await page.screenshot({path:testInfo.outputPath('calendar-r2-mobile.png'),fullPage:true});
   await selected.getByRole('button',{name:new RegExp('^'+titles[1])}).click();
   await expect(detail).toContainText('Preparar materiais de teste');
+  const mobileBefore=calendarRequests;
+  const [mobileGuide]=await Promise.all([page.waitForEvent('download'),form.getByRole('button',{name:'Imprimir Guia do Evento'}).click()]);
+  const mobilePath=testInfo.outputPath('guia-evento-mobile.pdf');
+  await mobileGuide.saveAs(mobilePath);
+  const mobilePdf=await PDFDocument.load(await readFile(mobilePath));
+  expect(mobilePdf.getPageCount()).toBeGreaterThanOrEqual(1);
+  expect(calendarRequests).toBe(mobileBefore);
   await form.getByRole('button',{name:'Fechar',exact:true}).click();
   await page.setViewportSize({width:320,height:568});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
