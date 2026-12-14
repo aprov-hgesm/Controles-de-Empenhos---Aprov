@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { auth } from '@/lib/firebase';
-import { CalendarDays, Plus, ChevronLeft, ChevronRight, AlertCircle, Check, Clock, History, MapPin, Users, RefreshCw, ClipboardList, PackageCheck, CheckCircle2, Pencil } from 'lucide-react';
+import { CalendarDays, Plus, ChevronLeft, ChevronRight, AlertCircle, Check, Clock, History, MapPin, Users, RefreshCw, ClipboardList, PackageCheck, CheckCircle2, Pencil, Printer } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { sections, eventStates, orderStates, localClock, addDays, weekStart, readiness, done, closed, isOrder, blankEvent, blankTask, duplicate, reschedule, validate, pending, conflict, type EventData, type EventRecord, type Task, type Section } from './domain';
 
@@ -50,6 +50,8 @@ export function CalendarEvents({user}:{user:User}){
   const sessionGeneration=useRef(0);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
+  const [guideBusy,setGuideBusy]=useState(false);
+  const [guideError,setGuideError]=useState('');
   const [draft,setDraft]=useState<EventData|null>(null);
   const [editing,setEditing]=useState<EventRecord|null>(null);
   const [attention,setAttention]=useState<'all'|'pending'|'late'>('all');
@@ -180,8 +182,21 @@ export function CalendarEvents({user}:{user:User}){
   const globalObligations=pending(events,now);
   const monthLate=monthEvents.filter(e=>lateIds.has(e.id)).length;
   const selectedLateTasks=new Set(selected?pending([selected],now).filter(p=>p.bucket==='Atrasadas').map(p=>p.task.id):[]);
-  function open(e:EventRecord){historyView.current=e.id+':'+e.revision;setEditing(e);setDraft(unpack(e));setHistory(null);setError('');setWarnClose(false);}
-  function create(date:string){historyView.current='';setEditing(null);setDraft(blankEvent(date));setHistory(null);setError('');setWarnClose(false);}
+  function open(e:EventRecord){setGuideError('');historyView.current=e.id+':'+e.revision;setEditing(e);setDraft(unpack(e));setHistory(null);setError('');setWarnClose(false);}
+  function create(date:string){setGuideError('');historyView.current='';setEditing(null);setDraft(blankEvent(date));setHistory(null);setError('');setWarnClose(false);}
+  async function downloadGuide(event:EventRecord){
+    if(guideBusy||busy||loading||!ready||auth.currentUser?.uid!==user.uid)return;
+    const generation=sessionGeneration.current;
+    setGuideBusy(true);setGuideError('');
+    try{
+      const {buildEventGuide,eventGuideFilename}=await import('./buildEventGuide');
+      if(generation!==sessionGeneration.current||auth.currentUser?.uid!==user.uid)return;
+      const issuedAt=localClock();
+      const pdf=buildEventGuide({event,issuedAt,readyAt:readiness(event),obligations:pending([event],issuedAt),completedIds:event.tasks.filter(done).map(t=>t.id),sectionNames:sections});
+      pdf.save(eventGuideFilename(event));
+    }catch{if(generation===sessionGeneration.current)setGuideError('Não foi possível gerar a guia. Tente novamente.');}
+    finally{setGuideBusy(false);}
+  }
   function patch<K extends keyof EventData>(key:K,value:EventData[K]){setDraft(d=>d?{...d,[key]:value}:d);setWarnClose(false);}
   function taskPatch(id:string,key:keyof Task,value:string|boolean){setDraft(d=>d?{...d,tasks:d.tasks.map(t=>t.id===id?{...t,[key]:value}:t)}:d);}
   async function save(value:EventData,prior:EventRecord|null,closeConfirmed=false){
@@ -287,7 +302,7 @@ export function CalendarEvents({user}:{user:User}){
     </>}
     {draft&&<CalendarDialog busy={busy} onClose={()=>{historyView.current='';setDraft(null);setError('');}}><form className="w-full min-w-0 max-w-3xl space-y-4 rounded-2xl bg-white p-4 shadow-xl sm:p-6" onSubmit={e=>{e.preventDefault();void save(draft,editing,warnClose);}}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4"><div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">EMPROVEX · Planejamento operacional</p><h2 className="mt-1 text-xl font-black text-[#0b1c30]">{editing?'Detalhes do evento':'Novo evento'}</h2></div><button type="button" className={button} disabled={busy} onClick={()=>{historyView.current='';setDraft(null);setError('');}}>Fechar</button></div>
-      {selected&&<div className="flex justify-end"><button type="button" className={button} onClick={()=>editAnchor.current?.scrollIntoView({block:'start'})}><Pencil size={16}/> Ir para edição</button></div>}
+      {selected&&<div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="text-sm font-black text-[#00288e]">Guia do Evento</p><p className="mt-1 text-xs text-slate-600">PDF A4 com checklist, prazos e responsáveis. Usa a versão salva; salve as alterações antes de imprimir.</p></div><div className="flex flex-wrap gap-2"><button type="button" className={primary} disabled={guideBusy||busy||loading||!ready} onClick={()=>void downloadGuide(selected)}><Printer size={16}/>{guideBusy?'Gerando PDF…':'Imprimir Guia do Evento'}</button><button type="button" className={button} onClick={()=>editAnchor.current?.scrollIntoView({block:'start'})}><Pencil size={16}/> Ir para edição</button></div></div>{guideError&&<p role="alert" className="mt-2 text-sm text-red-800">{guideError}</p>}</div>}
       {selected&&<article className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white" data-testid="calendar-event-detail">
         <header className="bg-gradient-to-br from-[#071b39] to-[#00288e] p-5 text-white sm:p-6"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-widest text-blue-200">{selected.type||'Evento operacional'}</p><h2 className="mt-2 break-words text-2xl font-black">{selected.title}</h2><p className="mt-2 flex flex-wrap gap-2 text-sm text-blue-100"><span>{dateText(selected.date)}</span><span>· {selected.start||'Horário a definir'}{selected.end?' – '+selected.end:''}</span></p></div></div><div className="mt-4 flex flex-wrap gap-2"><span className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold">{selected.status}</span><span className="rounded-lg bg-white/15 px-3 py-1.5 text-xs font-bold">Prontidão até {selected.start||'08h'}</span>{lateIds.has(selected.id)&&<span className="rounded-lg bg-rose-100 px-3 py-1.5 text-xs font-bold text-rose-800">Prazo vencido</span>}</div></header>
         <div className="space-y-5 p-4 sm:p-6">
