@@ -10,7 +10,7 @@ export async function publishAutomaticFiscalEnvelope(input,writer,privatePolicy)
  const policy=automaticIntakePolicy(privatePolicy);
  if(!policy)throw Error('Produtor fiscal não habilitado.');
  const parsed=validarNotaPreparada(input.note);
- if(!parsed.ok||parsed.metadata?.operacaoLeitura!=='venda-indicada')return {state:'needs-review',reason:parsed.motivo||'Operação fiscal exige conferência.'};
+ if(!parsed.ok||!['venda-indicada','servico-indicado'].includes(parsed.metadata?.operacaoLeitura||''))return {state:'needs-review',reason:parsed.motivo||'Operação fiscal exige conferência.'};
  const prepared=prepareFiscalEnvelope({...input,dryRun:false});
  const privateDrive=policy.admission==='private-drive';
  const source={id:input.sourceId,receivedAt:input.receivedAt};
