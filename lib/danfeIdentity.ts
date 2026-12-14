@@ -8,7 +8,8 @@ function digits(value: unknown, max: number, nonzero: boolean): string | null {
 }
 export function fiscalIdentity(input: {emitente?: string | null; serie?: string | null; numero?: string | null}): FiscalIdentity | null {
   const emitente = normalizeSupplierCnpj(input.emitente);
-  const serie = digits(input.serie,3,false), numero = digits(input.numero,9,true);
+  // NFSE is an internal document-kind discriminator, never an invented fiscal series.
+  const serie = input.serie === 'NFSE' ? 'NFSE' : digits(input.serie,3,false), numero = digits(input.numero,9,true);
   return emitente && isValidSupplierCnpj(emitente) && serie !== null && numero !== null ? {emitente,serie,numero} : null;
 }
 export function fiscalKey(identity: FiscalIdentity): string {
@@ -28,5 +29,8 @@ export function classifyFiscalCollision(candidate: FiscalIdentity, existing: {em
   const old = fiscalIdentity(existing);
   if (!old) return 'review';
   if (old.serie === candidate.serie) return 'same';
+  // A historic numeric series may have been used to register a service invoice.
+  // Do not infer distinctness across document kinds for the same supplier/number.
+  if (old.serie === 'NFSE' || candidate.serie === 'NFSE') return 'review';
   return seriesVerified && existing.seriesVerified === true ? 'distinct' : 'review';
 }
