@@ -83,7 +83,8 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
         q.data.inputSha===pdf.storage!.sha256&&q.data.definitiveFileId===pdf.storage!.objectKey);
       if(samePackage){
         requireFiscal(q.data.state!=='rejeitada',409,'NF rejeitada manualmente; não recadastrar automaticamente.');
-        const oldServiceSheet=meta.serie==='NFSE'&&q.data.automaticReason==='Ficha ou operação fiscal exige conferência.'&&!q.data.metadata?.emitente&&normalizeInvoiceNumber(q.data.metadata?.numero)===meta.numero;
+        const oldSheet=q.data.metadata||{};
+        const oldServiceSheet=meta.serie==='NFSE'&&q.data.automaticReason==='Ficha ou operação fiscal exige conferência.'&&normalizeInvoiceNumber(oldSheet.numero)===meta.numero&&(!oldSheet.emitente||oldSheet.operacaoLeitura==='revisar')&&(!oldSheet.emitente||normalizeSupplierCnpj(oldSheet.emitente)===meta.emitente)&&(!oldSheet.destinatario||normalizeSupplierCnpj(oldSheet.destinatario)===meta.destinatario)&&(!oldSheet.data||oldSheet.data===meta.data)&&(!oldSheet.total||oldSheet.total===meta.total);
         if(q.data.state==='revisão manual'&&q.data.draft===true&&!q.data.reason&&!q.data.lastCorrection&&
           q.data.origin===intakeSource!.origin+'-pdf'&&(['venda-indicada','servico-indicado'].includes(q.data.metadata?.operacaoLeitura)||oldServiceSheet)&&
           q.data.metadata?.reviewed===false&&q.data.metadata?.seriesVerified===false&&
@@ -116,7 +117,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     }
     // Explicit authenticated reopening + correction of this exact service draft,
     // never an automatic manifest flag, authorizes a new human confirmation.
-    const reopenedService=meta.serie==='NFSE'&&automaticDraft&&queued?.data.reopenedBy===db.scope.uid&&queued.data.lastCorrection?.uid===db.scope.uid&&queued.data.lastCorrection?.inputSha===pdf.storage!.sha256;
+    const reopenedService=meta.serie==='NFSE'&&automaticDraft&&queued?.data.reopenedBy===db.scope.uid&&queued.data.lastCorrection?.uid===db.scope.uid&&queued.data.lastCorrection?.inputSha===pdf.storage!.sha256&&Number.isSafeInteger(queued.data.reopenedRevision)&&queued.data.lastCorrection?.previousRevision>=queued.data.reopenedRevision;
     requireFiscal(!intakeSource||reopenedService||!Array.isArray(lock?.data.manualExclusions)||!lock.data.manualExclusions.some((s:unknown)=>s==='*'||s===meta.serie||meta.serie==='NFSE'&&typeof s==='string'),409,'NF excluída ou corrigida manualmente; não recadastrar automaticamente.');
     requireFiscal(!deleted,409,'Empenho em exclusão.');
     requireFiscal(!pdfOwner||pdfOwner.data.recordKey===key,409,'PDF já vinculado a outra identidade fiscal.');
