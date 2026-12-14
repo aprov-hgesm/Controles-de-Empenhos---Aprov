@@ -1,0 +1,39 @@
+name: PR 602 — comparativo isolado do almoxarifado
+on:
+  push:
+    branches: [diagnostic/pr602-warehouse-baseline]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: main-original
+            sha: 9e53c6c2e56373e3e3221ed23321ba5964393ecd
+          - variant: pr602
+            sha: 621a9d2dcf250df54115d3bb9c9d9063e46baa05
+    name: ${{ matrix.variant }} — mesma suíte, emulador
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Teste original de domínio sem mudanças
+        env:
+          NEXT_PUBLIC_EMPROVEX_E2E_PROJECT_ID: demo-emprovex-security
+        run: |
+          git rev-parse HEAD
+          node scripts/ci-lean-domain.mjs warehouse
