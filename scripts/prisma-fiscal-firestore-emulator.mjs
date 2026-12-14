@@ -135,5 +135,21 @@ await check('correção humana do pré-cadastro, CAS, PDF imutável e saldo inta
  assert.equal(updated.data.lastCorrection.uid,scope.uid);assert.deepEqual(updated.data.extractedMetadata,q.data.metadata);
  assert.equal((await read('empenhos',s.empenho)).data.items[0].received,0);assert.equal(await read('invoices',s.key),null);
 });
+await check('NFS-e: medição financeira, replay idempotente, colisão legada e exclusão protegida',async()=>{
+ const {fiscalIdentity,classifyFiscalCollision}=await import('../lib/danfeIdentity.ts');
+ const service=await scenario(scope,'193','SERVICE',{queue:false,series:'NFSE',unit:'SV',price:'1.00',qty:'250.45',total:'250.45',available:300,empenhoId:'2026NE901'});
+ const identity=fiscalIdentity(service.meta);assert.equal(identity.serie,'NFSE');
+ assert.equal(classifyFiscalCollision(identity,{...service.meta,serie:'1',seriesVerified:true},true),'review');
+ const src={origin:'chat',references:[service.empenho]};
+ const receipt=()=>confirmFiscalReceipt(db,service.manual,verify,undefined,src);
+ assert.equal((await receipt()).state,'confirmada');assert.equal((await receipt()).state,'existente');
+ assert.equal((await state(service)).emp.items[0].received,250.45);assert.equal((await state(service)).invoice.totalValue,250.45);
+ const {manualDelete}=await import('../lib/server/consulta-drive/manualLifecycle.ts');
+ const current=(await state(service)).emp;
+ await manualDelete(db,{invoiceRecordKey:service.key,updatedEmpenho:current});
+ assert.equal((await state(service)).emp.items[0].received,0);
+ await assert.rejects(receipt(),e=>e.status===409&&/excluída/.test(e.message));
+ assert.equal((await state(service)).emp.items[0].received,0);assert.equal((await state(service)).invoice,undefined);
+});
 console.log('FIRESTORE FISCAL: '+count+'/'+count+' cenários aprovados. Nenhum acesso externo.');
 hooks.deregister();
