@@ -134,7 +134,7 @@ jobs:
         run: npm run verify:sector-lifecycle
 
       - name: Calendário operacional — regras de domínio
-        run: node --experimental-strip-types --test scripts/calendario-eventos.test.mjs scripts/danuzio4-integracao-ux.test.mjs
+        run: node --experimental-strip-types --test scripts/calendario-eventos.test.mjs scripts/calendario-guia-evento.test.mjs scripts/danuzio4-integracao-ux.test.mjs
 
       - name: Multi-tenant security suite guard
         run: npm run verify:multitenant-security
