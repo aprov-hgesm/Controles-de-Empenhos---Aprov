@@ -9,7 +9,7 @@ const uuid=(h:string)=>[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20)
 export async function recordAutomaticException(db:FiscalFirestore,transport:InboxTransport,packageId:string,raw:Data,reason:string){
  const p=raw.parametros,missing=raw.operacao==='registrar-pendencia-fiscal';
  const parsed=missing?null:validarNotaPreparada(p.notaPreparada);
- const metadata:Data=parsed?.ok?{...parsed.metadata}:missing?{numero:p.numero,itens:[],warnings:[]}:recuperarDadosNota(p.notaPreparada);
+ const metadata:Data=parsed?.ok?{...parsed.metadata}:missing?{numero:p.numero,itens:[],warnings:[]}:{...recuperarDadosNota(p.notaPreparada),operacaoLeitura:'revisar'};
  let original:Data={};
  if(!missing){
   const file=await transport.readPdf(packageId,p.fileId),sha=hash(file.bytes);
@@ -30,7 +30,7 @@ export async function recordAutomaticException(db:FiscalFirestore,transport:Inbo
       old.data.inputPackageId===packageId&&old.data.inputSha===original.inputSha&&(old.data.automaticReason!==reason||!old.data.metadata?.emitente&&!!metadata.emitente)){
      const m=old.data.metadata||{};
      const warnings=(Array.isArray(m.warnings)?m.warnings:[]).filter((w:unknown)=>w!==old.data.automaticReason);
-     tx.put(path,{...old.data,metadata:{...metadata,...m,...(!m.emitente&&metadata.emitente?{emitente:metadata.emitente,destinatario:metadata.destinatario,data:metadata.data,total:metadata.total,itens:metadata.itens,serie:metadata.serie||m.serie||''}:{}),warnings:[...warnings,reason]},automaticReason:reason,revision:old.data.revision+1});
+     tx.put(path,{...old.data,metadata:{...metadata,...m,...Object.fromEntries(Object.entries(metadata).filter(([key,value])=>value!==undefined&&(!m[key]||key==='itens'&&Array.isArray(m.itens)&&!m.itens.length))),warnings:[...warnings,reason]},automaticReason:reason,revision:old.data.revision+1});
     }
     return;
    }
