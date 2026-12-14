@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tests/e2e/calendario-eventos.spec.mjs'
+      - 'tests/e2e/calendario-eventos-r2-ux.spec.mjs'
       - 'features/calendario-eventos/**'
       - 'app/api/calendario-eventos/**'
       - 'firestore.rules'
@@ -60,7 +61,7 @@ jobs:
 
       - name: Browser E2E manual entry (PR, isolated)
         if: github.event_name == 'pull_request'
-        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/warehouse-react-tab-navigation.spec.mjs tests/e2e/warehouse-manual-entry-server.spec.mjs tests/e2e/calendario-eventos.spec.mjs"
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --project demo-emprovex-security --only auth,firestore "node scripts/e2e-browser-emulator.mjs tests/e2e/warehouse-react-tab-navigation.spec.mjs tests/e2e/warehouse-manual-entry-server.spec.mjs tests/e2e/calendario-eventos.spec.mjs tests/e2e/calendario-eventos-r2-ux.spec.mjs"
 
       - name: Browser E2E all scenarios (manual dispatch)
         if: github.event_name == 'workflow_dispatch'
