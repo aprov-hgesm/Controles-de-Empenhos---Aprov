@@ -13,7 +13,7 @@ import {validarNotaPreparada} from './notaPreparada.mjs';
 type Evidence={fileId:string;sha256:string;notaPreparada:unknown};
 type Source='gmail'|'chat';
 export async function confirmPreparedIntake(db:FiscalFirestore,transport:InboxTransport,driveToken:string,options:{
- packageId:string;definitiveFileId:string;evidence:Evidence;references:string[];origin:Source;checkCurrent?:()=>boolean;
+ packageId:string;definitiveFileId:string;evidence:Evidence;references:string[];origin:Source;checkCurrent?:()=>boolean;recoveryQueueId?:string;
 }){
  const {evidence:p}=options;
  const parsed=validarNotaPreparada(p.notaPreparada);
@@ -51,7 +51,7 @@ export async function confirmPreparedIntake(db:FiscalFirestore,transport:InboxTr
  }
  requireFiscal(!options.checkCurrent||options.checkCurrent(),409,'Autorização de cadastro real expirada.');
  const result=await confirmFiscalReceipt(db,{channel:'manual',empenho,empenhoRevision:revision,metadata,pdf},
-  doc=>verifyDefinitivePdf(db,request,doc,true),undefined,{origin:options.origin,references:options.references,packageId:options.packageId,fileId:p.fileId});
+  doc=>verifyDefinitivePdf(db,request,doc,true),undefined,{origin:options.origin,references:options.references,packageId:options.packageId,fileId:p.fileId,recoveryQueueId:options.recoveryQueueId});
  const key=result.invoice.recordKey;
  requireFiscal(key&&result.invoice.empenhoId===empenho&&result.invoice.notaFiscalPdf?.storage?.sha256===digest,409,'Registro definitivo não pôde ser comprovado.');
  return {recordKey:key,empenho,state:result.state};

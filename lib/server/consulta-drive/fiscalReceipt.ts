@@ -5,12 +5,19 @@ import { normalizeSupplierCnpj,isValidSupplierCnpj,normalizeInvoiceNumber } from
 import { buildNextEmpenho,assertEmpenhoRevision } from '../../empenhoConcurrency';
 import { conciliar, conciliarEntradaFiscal } from '../../consulta-drive/conciliacao';
 import { FiscalFirestore,FiscalError,requireFiscal,type Data } from './fiscalFirestore';
+import {recoverableServiceDraft,pendingIdentityReason} from './serviceRecovery';
 
 type FiscalLine={description:string;unit:string;quantity:string;price:string;itemId?:string};
 export type FiscalMeta={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;seriesVerified:boolean;reviewed:boolean;itens:FiscalLine[]};
 export type ReceiptInput={channel:'manual'|'import';empenho:string;empenhoRevision:number;metadata?:FiscalMeta;pdf?:InvoicePdfDocument;queueId?:string;revision?:number};
 export type Gate={enabled:boolean;ug:string;recipientCnpj:string;invoicesFolderId:string};
 export type ReceiptResult={state:'confirmada'|'existente';invoice:Invoice;empenho?:Empenho};
+// Private, same-UG diagnostic; the public fiscal denial remains unchanged.
+export class FiscalQueueConflict extends FiscalError {
+  readonly blockingQueueId:string;
+  readonly conflictKind:'current-draft'|'other-pending'|'changed-draft';
+  constructor(blockingQueueId:string,conflictKind:'current-draft'|'other-pending'|'changed-draft'){super(409,pendingIdentityReason);this.blockingQueueId=blockingQueueId;this.conflictKind=conflictKind;}
+}
 const scale=10, factor=BigInt(10)**BigInt(scale);
 const norm=(s:unknown)=>typeof s==='string'?s.trim().replace(/\s+/g,' ').toUpperCase():'';
 function exact(value:unknown):bigint {
@@ -44,7 +51,7 @@ export function gateData(data:Data|undefined,ug:string):Gate{
 }
 const fingerprint=(m:FiscalMeta)=>createHash('sha256').update(JSON.stringify([m.emitente,m.serie,m.numero,m.destinatario,m.data,exact(m.total).toString(),m.itens.map(i=>[norm(i.description),norm(i.unit),exact(i.quantity).toString(),exact(i.price).toString()])])).digest('hex');
 const samePdf=(a:InvoicePdfDocument,b:InvoicePdfDocument)=>a.storage?.objectKey===b.storage?.objectKey&&a.storage?.sha256===b.storage?.sha256&&a.size===b.size&&a.storage?.folderKey===b.storage?.folderKey;
-export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput,verifyPdf:(pdf:InvoicePdfDocument,meta:FiscalMeta)=>Promise<void>,beforeCommit?:()=>void,intakeSource?:{origin:'gmail'|'chat';references:string[];packageId?:string;fileId?:string}):Promise<ReceiptResult>{
+export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput,verifyPdf:(pdf:InvoicePdfDocument,meta:FiscalMeta)=>Promise<void>,beforeCommit?:()=>void,intakeSource?:{origin:'gmail'|'chat';references:string[];packageId?:string;fileId?:string;recoveryQueueId?:string}):Promise<ReceiptResult>{
   requireFiscal(input&&['manual','import'].includes(input.channel)&&typeof input.empenho==='string'&&Number.isSafeInteger(input.empenhoRevision)&&input.empenhoRevision>=0,422,'Confirmação inválida.');
   const gatePath=db.path('settings','fiscalReceiptV2'),gate=gateData((await db.get(gatePath))?.data,db.scope.ug);
   const queuePath=input.channel==='import'&&typeof input.queueId==='string'?db.path('fiscalQueue',input.queueId):null;
@@ -83,11 +90,13 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
         q.data.inputSha===pdf.storage!.sha256&&q.data.definitiveFileId===pdf.storage!.objectKey);
       if(samePackage){
         requireFiscal(q.data.state!=='rejeitada',409,'NF rejeitada manualmente; não recadastrar automaticamente.');
-        const oldSheet=q.data.metadata||{};
-        const oldServiceSheet=meta.serie==='NFSE'&&q.data.automaticReason==='Ficha ou operação fiscal exige conferência.'&&normalizeInvoiceNumber(oldSheet.numero)===meta.numero&&(!oldSheet.emitente||oldSheet.operacaoLeitura==='revisar')&&(!oldSheet.emitente||normalizeSupplierCnpj(oldSheet.emitente)===meta.emitente)&&(!oldSheet.destinatario||normalizeSupplierCnpj(oldSheet.destinatario)===meta.destinatario)&&(!oldSheet.data||oldSheet.data===meta.data)&&(!oldSheet.total||oldSheet.total===meta.total);
+        const oldServiceSheet=recoverableServiceDraft(q.data,intakeSource!,meta,pdf.storage!.sha256!,pdf.storage!.objectKey,db.scope.ug);
+        if(intakeSource?.recoveryQueueId&&q.path===db.path('fiscalQueue',intakeSource.recoveryQueueId)&&!oldServiceSheet)throw new FiscalQueueConflict(intakeSource.recoveryQueueId,'changed-draft');
+        if(!['confirmada','rejeitada'].includes(q.data.state)&&(q.data.reason||q.data.lastCorrection||q.data.reopenedBy||q.data.previousRejection))
+          throw new FiscalQueueConflict(q.path.split('/').at(-1)!,'current-draft');
         if(q.data.state==='revisão manual'&&q.data.draft===true&&!q.data.reason&&!q.data.lastCorrection&&
           q.data.origin===intakeSource!.origin+'-pdf'&&(['venda-indicada','servico-indicado'].includes(q.data.metadata?.operacaoLeitura)||oldServiceSheet)&&
-          q.data.metadata?.reviewed===false&&q.data.metadata?.seriesVerified===false&&
+          (oldServiceSheet||q.data.metadata?.reviewed===false&&q.data.metadata?.seriesVerified===false)&&
           JSON.stringify(q.data.provenance?.referenciasNe)===JSON.stringify(intakeSource!.references)&&
           (oldServiceSheet||fingerprint(fiscalMeta({...q.data.metadata,reviewed:true,seriesVerified:true},currentGate))===hash)){
           matching.push(q);retried.add(q.path);continue;
@@ -103,10 +112,11 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
         const pilot=fiscalMeta({...m,reviewed:true,seriesVerified:true},currentGate);
         if(fingerprint(pilot)===hash){matching.push(q);continue;}
       }
-      requireFiscal(collision==='same'&&q.data.state==='recebida'&&fingerprint(fiscalMeta(m,currentGate))===hash,409,'Outra pendência com identidade divergente ou ambígua exige revisão.');
+      if(!(collision==='same'&&q.data.state==='recebida'&&fingerprint(fiscalMeta(m,currentGate))===hash))throw new FiscalQueueConflict(q.path.split('/').at(-1)!,'other-pending');
       matching.push(q);
     }
-    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,...((automaticDraft&&q.path===queuePath)||retried.has(q.path)?{draft:false,pdf,metadata:{...q.data.metadata,...meta,reviewed:true,seriesVerified:true,warnings:[]},reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()}:{}),state:'confirmada',recordKey:key,revision:q.data.revision+1});
+    if(intakeSource?.recoveryQueueId&&!retried.has(db.path('fiscalQueue',intakeSource.recoveryQueueId)))throw new FiscalQueueConflict(intakeSource.recoveryQueueId,'changed-draft');
+    const closePending=(q:typeof pending[number])=>tx.put(q.path,{...q.data,...((automaticDraft&&q.path===queuePath)||retried.has(q.path)?{draft:false,pdf,extractedMetadata:q.data.extractedMetadata||q.data.metadata,metadata:{...q.data.metadata,...meta,reviewed:true,seriesVerified:true,warnings:[]},reviewedBy:db.scope.uid,reviewedAt:new Date().toISOString()}:{}),state:'confirmada',recordKey:key,revision:q.data.revision+1});
     if(existing){
       if(intakeSource)requireFiscal(existing.data.empenhoId===input.empenho&&existing.data.notaFiscalPdf&&samePdf(pdf,existing.data.notaFiscalPdf),409,'NF existente com outro vínculo ou documento.');
       requireFiscal(existing.data.fiscalFingerprint===hash&&existing.data.fiscalUg===db.scope.ug,409,'NF existente com divergência fiscal; revisar.');
