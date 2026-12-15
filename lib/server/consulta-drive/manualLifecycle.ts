@@ -33,6 +33,8 @@ function audit(db:FiscalFirestore,id:string,operation:string,entityId:string,bef
 export async function manualReceipt(db:FiscalFirestore,input:Data){
  const candidate=input?.invoice as Invoice, target=input?.targetEmpenho as Empenho, previous=input?.previousInvoiceRecordKey as string|undefined;
  requireFiscal(candidate&&target&&typeof candidate.id==='string'&&candidate.id.trim().length>0&&candidate.id.length<=100&&typeof candidate.issueDate==='string'&&(!candidate.issueDate||/^\d{4}-\d{2}-\d{2}$/.test(candidate.issueDate))&&candidate.empenhoId===target.id&&typeof target.id==='string'&&(previous===undefined||typeof previous==='string'),422,'Cadastro manual inválido.');
+ const series=candidate.fiscalSeries;
+ requireFiscal(previous!==undefined||series===undefined||typeof series==='string'&&/^\d{1,3}$/.test(series),422,'Série da NF-e inválida.');
  const quantities=quantityMap(candidate.items),auditId=randomUUID(),auditPath=db.path('auditEvents',auditId),gatePath=db.path('settings','fiscalReceiptV2'),targetPath=db.path('empenhos',target.id);
  return db.transaction(async tx=>{
   const [g,t,oldRow]=await tx.getMany([gatePath,targetPath,...(previous?[db.path('invoices',previous)]:[])]);
@@ -62,7 +64,7 @@ export async function manualReceipt(db:FiscalFirestore,input:Data){
   const updatedTargetEmpenho=adjust(emp,oldEmpPath?new Map():remove,quantities,db.scope.uid,now);
   let updatedPreviousEmpenho:Empenho|undefined;
   if(oldEmpPath){const e=storedEmp(byPath.get(oldEmpPath),old!.empenhoId);revision(e,input.previousEmpenho?.revision);updatedPreviousEmpenho=adjust(e,remove,new Map(),db.scope.uid,now);}
-  const updatedInvoice:Invoice={...(old||{}),id:verified?old!.id:candidate.id.trim(),recordKey:key,empenhoId:emp.id,supplier:emp.supplier,supplierCnpj:cnpj||undefined,issueDate:candidate.issueDate,...receiptItems(emp,quantities),registeredAt:old?.registeredAt||now,localizacaoAtual:old?.localizacaoAtual||(old?.tesourariaDate?'TESOURARIA':old?.comissaoDate?'COMISSAO':'APROVISIONAMENTO')};
+  const updatedInvoice:Invoice={...(old||{}),id:verified?old!.id:candidate.id.trim(),recordKey:key,empenhoId:emp.id,supplier:emp.supplier,supplierCnpj:cnpj||undefined,...(!old&&series!==undefined?{fiscalSeries:String(Number(series)),fiscalSeriesVerified:false}:{}),issueDate:candidate.issueDate,...receiptItems(emp,quantities),registeredAt:old?.registeredAt||now,localizacaoAtual:old?.localizacaoAtual||(old?.tesourariaDate?'TESOURARIA':old?.comissaoDate?'COMISSAO':'APROVISIONAMENTO')};
   // Keep original metadata/PDF and the identity fingerprint. A manual quantity correction
   // is audited and never causes the original Gmail envelope to be applied again.
   tx.put(targetPath,{...updatedTargetEmpenho,userId:db.scope.uid});

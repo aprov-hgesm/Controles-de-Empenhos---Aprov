@@ -3,7 +3,6 @@
 import type React from 'react';
 import { getDoc } from 'firebase/firestore';
 import { operationalSettingsDocRef } from '../../../lib/operationalPaths';
-import { confirmManualFiscal } from '../../../lib/manualFiscalReceipt';
 import type { User } from 'firebase/auth';
 import type { Alert, Comissao, ComissaoVistoResponsavel, Empenho, Invoice, InvoiceItem, InvoicePdfDocument } from '../../../lib/types';
 import { commitAllComissoesDeletion, commitAllInvoicesDeletion, commitInvoiceDeletion, commitInvoiceReceiptChanges, saveAlert, saveInvoice, removeComissao, saveComissao } from '../../../lib/firebaseSync';
@@ -74,7 +73,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
   };
 
   // Save or Edit registered Invoice ("Salvar Recebimento")
-  const handleSaveInvoice = async (invoicePdfFile?: File | null, fiscal?: {emitente:string;serie:string;destinatario:string;total:string;reviewed:boolean}): Promise<boolean> => {
+  const handleSaveInvoice = async (invoicePdfFile?: File | null, series?: string): Promise<boolean> => {
     // The IAM-only gate is read before any legacy receipt. Failure never falls back.
     if(!user){showToast('Sessão indisponível.','error');return false;}
     try{
@@ -83,14 +82,6 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       if(gate.exists()){
         if(editingInvoice?.fiscalFingerprint&&invoicePdfFile)throw Error('O PDF fiscal original é preservado. Anexe documentos complementares em Acompanhar NFs.');
         if(gate.data().enabled!==true)throw Error('Confirmação fiscal bloqueada nesta UG.');
-        if(!editingInvoice&&fiscal?.reviewed){
-        const emp=empenhos.find(e=>e.id===selectedNFCommitmentId);
-        const result=await confirmManualFiscal(user,scope.workspaceId,emp,nfNumber,nfDate,nfQuantities,fiscal,invoicePdfFile);
-        if(result.empenho){const updated=result.empenho;setEmpenhos(prev=>prev.map(e=>e.id===updated.id?updated:e));}
-        setInvoices(prev=>[result.invoice,...prev.filter(inv=>getInvoiceRecordKey(inv)!==getInvoiceRecordKey(result.invoice))]);
-        setNfNumber('');setNfQuantities({});setEditingInvoice(null);setNfSubTab('acompanhar');
-        showToast(result.state==='existente'?'NF já registrada. Nenhuma nova baixa.':'Recebimento registrado com PDF.','success');return true;
-        }
       }
     }catch(error){showToast(error instanceof Error?error.message:'Não foi possível validar a confirmação fiscal.','error');return false;}
 
@@ -126,6 +117,11 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       return false;
     }
      const cleanNfNum = nfNumber.trim();
+    const enteredSeries = typeof series === 'string' ? series.trim() : '';
+    if (!editingInvoice && enteredSeries && !/^\d{1,3}$/.test(enteredSeries)) {
+      showToast('Série da NF-e inválida. Informe até três dígitos ou deixe em branco.', 'error');
+      return false;
+    }
     const supplierCnpj = normalizeSupplierCnpj(targetEmpenho.supplierCnpj);
     if (targetEmpenho.supplierCnpj && (!supplierCnpj || !isValidSupplierCnpj(supplierCnpj))) {
       showToast('O CNPJ do empenho possui formato ou dígitos verificadores inválidos. Corrija o fornecedor antes de cadastrar a Nota Fiscal.', 'error');
@@ -192,6 +188,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       empenhoId: selectedNFCommitmentId,
       supplier: targetEmpenho.supplier,
       supplierCnpj: supplierCnpj || undefined,
+      ...(editingInvoice?.fiscalSeries !== undefined ? { fiscalSeries: editingInvoice.fiscalSeries, fiscalSeriesVerified: editingInvoice.fiscalSeriesVerified === true } : !editingInvoice && enteredSeries ? { fiscalSeries: String(Number(enteredSeries)), fiscalSeriesVerified: false } : {}),
       issueDate: nfDate,
       items: enteredItems,
       totalValue: invoiceTotal,
