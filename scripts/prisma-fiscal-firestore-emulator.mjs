@@ -151,5 +151,35 @@ await check('NFS-e: medição financeira, replay idempotente, colisão legada e 
  await assert.rejects(receipt(),e=>e.status===409&&/excluída/.test(e.message));
  assert.equal((await state(service)).emp.items[0].received,0);assert.equal((await state(service)).invoice,undefined);
 });
+await check('NFS-e legada: recupera a própria pendência sem dupla baixa; bloqueia documentos e decisões distintos',async()=>{
+ const {recoverableServiceDraft,pendingIdentityReason}=await import('../lib/server/consulta-drive/serviceRecovery.ts');
+ const s=await scenario(scope,'194','LEGACY-SERVICE',{queue:false,series:'NFSE',unit:'SV',price:'1.00',qty:'250.45',total:'250.45',available:300,empenhoId:'2026NE902'});
+ const src={origin:'chat',references:[s.empenho],packageId:'legacy-package',fileId:'legacy-original',recoveryQueueId:s.queueId};
+ const sha=s.pdf.storage.sha256;
+ const legacy={ug:scope.ug,state:'revisão manual',revision:3,origin:'chat-pdf',draft:true,automaticException:true,
+  inputProvider:'drive-private-package',inputSha:sha,inputFileId:src.fileId,inputPackageId:src.packageId,definitiveFileId:s.pdf.storage.objectKey,
+  automaticReason:pendingIdentityReason,provenance:{referenciasNe:src.references},
+  metadata:{numero:s.meta.numero,itens:[],warnings:['Ficha ou operação fiscal exige conferência.'],reviewed:false,seriesVerified:false,operacaoLeitura:'revisar'}};
+ const recover=(q,source=src)=>recoverableServiceDraft(q,source,s.meta,sha,s.pdf.storage.objectKey,scope.ug);
+ assert.equal(recover(legacy),true);
+ for(const patch of [{state:'rejeitada'},{reason:'Decisão humana'},{lastCorrection:{uid:scope.uid}},{reopenedBy:scope.uid},{inputSha:'0'.repeat(64)},{inputFileId:'outro'},{inputPackageId:'outro'},{definitiveFileId:'outro'},{ug:'000002'},{metadata:{...legacy.metadata,emitente:'33333333000191'}},{metadata:{...legacy.metadata,serie:'1'}},{metadata:{...legacy.metadata,total:'250.46'}},{metadata:{...legacy.metadata,reviewed:true}},{metadata:{...legacy.metadata,itens:[{...s.meta.itens[0],quantity:'1'}]}}])assert.equal(recover({...legacy,...patch}),false,JSON.stringify(patch));
+ assert.equal(recover(legacy,{...src,references:['2026NE999']}),false);
+ const receipt=()=>confirmFiscalReceipt(db,s.manual,verify,undefined,src);
+ // Exact draft must still be present when the transaction executes.
+ await assert.rejects(receipt(),e=>e.status===409&&e.message===pendingIdentityReason);
+ await seed(scope,'fiscalQueue',s.queueId,{...legacy,reason:'Decisão humana'});
+ await assert.rejects(receipt(),e=>e.status===409&&e.message===pendingIdentityReason);
+ await seed(scope,'fiscalQueue',s.queueId,legacy);
+ const conflictId='00000000-0000-4000-8000-000000000195';
+ await seed(scope,'fiscalQueue',conflictId,{...legacy,inputSha:'f'.repeat(64),inputPackageId:'outra-pasta',inputFileId:'outro-pdf'});
+ await assert.rejects(receipt(),e=>e.status===409&&e.message===pendingIdentityReason);
+ assert.equal((await state(s)).emp.items[0].received,0);assert.equal((await state(s)).invoice,undefined);
+ await remove(scope,'fiscalQueue',conflictId);
+ assert.equal((await receipt()).state,'confirmada');
+ const after=await state(s);assert.equal(after.emp.items[0].received,250.45);assert.equal(after.invoice.recordKey,s.key);assert.equal(after.queue.state,'confirmada');
+ assert.equal(after.queue.extractedMetadata.numero,s.meta.numero);assert.equal(after.queue.metadata.serie,'NFSE');
+ assert.equal((await confirmFiscalReceipt(db,{...s.manual,empenhoRevision:after.emp.revision},verify,undefined,{origin:src.origin,references:src.references,packageId:src.packageId,fileId:src.fileId})).state,'existente');
+ assert.equal((await state(s)).emp.items[0].received,250.45);
+});
 console.log('FIRESTORE FISCAL: '+count+'/'+count+' cenários aprovados. Nenhum acesso externo.');
 hooks.deregister();
