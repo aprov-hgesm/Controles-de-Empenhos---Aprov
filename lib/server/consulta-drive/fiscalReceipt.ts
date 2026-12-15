@@ -85,6 +85,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
       if(samePackage){
         requireFiscal(q.data.state!=='rejeitada',409,'NF rejeitada manualmente; não recadastrar automaticamente.');
         const oldServiceSheet=recoverableServiceDraft(q.data,intakeSource!,meta,pdf.storage!.sha256!,pdf.storage!.objectKey,db.scope.ug);
+        if(intakeSource?.recoveryQueueId&&q.path===db.path('fiscalQueue',intakeSource.recoveryQueueId))requireFiscal(oldServiceSheet,409,pendingIdentityReason);
         if(!['confirmada','rejeitada'].includes(q.data.state)&&(q.data.reason||q.data.lastCorrection||q.data.reopenedBy||q.data.previousRejection))
           throw new FiscalError(409,pendingIdentityReason);
         if(q.data.state==='revisão manual'&&q.data.draft===true&&!q.data.reason&&!q.data.lastCorrection&&
