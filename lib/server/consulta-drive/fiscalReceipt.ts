@@ -14,7 +14,9 @@ export type Gate={enabled:boolean;ug:string;recipientCnpj:string;invoicesFolderI
 export type ReceiptResult={state:'confirmada'|'existente';invoice:Invoice;empenho?:Empenho};
 // Private, same-UG diagnostic; the public fiscal denial remains unchanged.
 export class FiscalQueueConflict extends FiscalError {
-  constructor(readonly blockingQueueId:string,readonly conflictKind:'current-draft'|'other-pending'|'changed-draft'){super(409,pendingIdentityReason);}
+  readonly blockingQueueId:string;
+  readonly conflictKind:'current-draft'|'other-pending'|'changed-draft';
+  constructor(blockingQueueId:string,conflictKind:'current-draft'|'other-pending'|'changed-draft'){super(409,pendingIdentityReason);this.blockingQueueId=blockingQueueId;this.conflictKind=conflictKind;}
 }
 const scale=10, factor=BigInt(10)**BigInt(scale);
 const norm=(s:unknown)=>typeof s==='string'?s.trim().replace(/\s+/g,' ').toUpperCase():'';
