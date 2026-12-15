@@ -105,11 +105,9 @@ async function openRegistered(page,number){
  await openInvoices(page);
  await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill(number);
 }
-test('formulário manual oficial, PDF preparado uma vez e botão no registro',async({page,request},testInfo)=>{
+test('formulário manual oficial, série opcional e PDF não obrigatório',async({page},testInfo)=>{
  test.setTimeout(120000);
  const s=await setup();
- const doc=decode(await read(s.scope,'fiscalTestPdf','pdf-WEBMANUAL-701-1'));
- const bytes=Buffer.from(doc.base64,'base64');
  await page.setViewportSize({width:1440,height:1000});
  await registerEmulatedBillingPortal(page.context()); // legal endpoint real, with the existing local emulator guard
  await page.goto('/central-empenhos');
@@ -124,27 +122,25 @@ test('formulário manual oficial, PDF preparado uma vez e botão no registro',as
  await page.getByRole('option',{name:/2026NEPRISMAWEBMANUAL/}).click();
  await page.getByPlaceholder('Ex: 102938').fill('701');
  await page.getByLabel('Data de Emissão da NF').fill('2026-01-01');
- await page.getByLabel('CNPJ do emitente',{exact:true}).fill(supplier);
- await page.getByLabel('Série da NF-e',{exact:true}).fill('1');
- await page.getByLabel('CNPJ do destinatário',{exact:true}).fill(recipient);
- await page.getByLabel('Total do DANFE (R$)',{exact:true}).fill('10.00');
+ await expect(page.getByLabel('CNPJ do emitente',{exact:true})).toHaveCount(0);
+ await expect(page.getByLabel('CNPJ do destinatário',{exact:true})).toHaveCount(0);
+ await expect(page.getByLabel('Total do DANFE (R$)',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('checkbox',{name:/Cadastro com série verificada/})).toHaveCount(0);
+ await expect(page.getByLabel('Série da NF-e (opcional)')).toHaveValue('');
+ await page.getByLabel('Série da NF-e (opcional)').fill('1');
  await page.getByPlaceholder('0',{exact:true}).fill('2');
- await page.getByTestId('invoices-surface').locator('input[type=file][accept="application/pdf,.pdf"]').first().setInputFiles({name:'danfe-701.pdf',mimeType:'application/pdf',buffer:bytes});
- await page.getByRole('checkbox',{name:'Cadastro com série verificada (opcional): conferi os dados no PDF.'}).check();
  await page.screenshot({path:testInfo.outputPath('fiscal-manual-form.png'),fullPage:true});
  await page.getByRole('button',{name:'Salvar Recebimento'}).click();
- await expect(page.getByText('Recebimento registrado com PDF.',{exact:true})).toBeVisible({timeout:30000});
- const invoice=decode(await read(s.scope,'invoices',key('701')));
- expect(invoice.fiscalChannel).toBe('manual');
- const stagePath='/api/notas-fiscais/preparar-pdf';
- const multipart={emitente:supplier,serie:'1',numero:'701',empenho:'2026NEPRISMAWEBMANUAL',pdf:{name:'danfe-701.pdf',mimeType:'application/pdf',buffer:bytes}};
- const repeated=await request.post(stagePath,{headers:s.headers,multipart});expect(repeated.status()).toBe(200);
- expect((await repeated.json()).pdf.storage.objectKey).toBe(invoice.notaFiscalPdf.storage.objectKey);
- const registered=page.getByTestId('invoice-record-'+key('701'));
+ await expect(page.getByText('Recebimento da NF nº 701 salvo com sucesso!',{exact:true})).toBeVisible({timeout:30000});
+ const manualKey='nf_'+supplier+'_701';
+ const invoice=decode(await read(s.scope,'invoices',manualKey));
+ expect(invoice.fiscalSeries).toBe('1');
+ expect(invoice.fiscalSeriesVerified).toBe(false);
+ expect(invoice.notaFiscalPdf).toBeUndefined();
+ expect(invoice.totalValue).toBe(10);
+ const registered=page.getByTestId('invoice-record-'+manualKey);
  await page.getByPlaceholder('Buscar Nota Fiscal por nº, fornecedor ou empenho...').fill('701');
  await expect(registered).toBeVisible({timeout:30000});
- const download=page.waitForEvent('download');await registered.getByRole('button',{name:'Baixar PDF',exact:true}).click();
- const file=await download;expect(file.suggestedFilename()).toBe('danfe-701.pdf');
  await page.screenshot({path:testInfo.outputPath('fiscal-manual-registered.png'),fullPage:true});
 });
 
