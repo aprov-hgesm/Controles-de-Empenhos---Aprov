@@ -1,3 +1,4 @@
+import {pendingResetPath,packageResetPath,legacyPackageQueueId,discardedPackageMessage} from './pendingReset';
 // Isolated preview of the private-folder -> fiscal queue handoff. No financial write on ingest.
 import {createHash} from 'node:crypto';
 import {validarNotaPreparada} from './notaPreparada.mjs';
@@ -69,7 +70,9 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
   if(prepared)metadata.readingSource='chat-structured';
   return db.transaction(async tx=>{
     const [g,old,raw]=await tx.getMany([gatePath,path,...(rawPath?[rawPath]:[])]);
-    const gate=preview?null:gateData(g?.data,db.scope.ug);
+    const [reset,...discarded]=await tx.getMany([pendingResetPath(db,id),...(packageId?[packageResetPath(db,packageId),pendingResetPath(db,legacyPackageQueueId(packageId))]:[])]);
+     requireFiscal(!discarded[0]&&discarded[1]?.data.legacyPackageDiscard!==true,409,discardedPackageMessage);
+     const gate=preview?null:gateData(g?.data,db.scope.ug);
     if(old){
       requireFiscal(old.data.ug===db.scope.ug&&(old.data.inputSha===sha||old.data.pdf?.storage?.sha256===sha),409,'Identidade documental divergente.');
       return {id,state:old.data.state,duplicate:true,recordKey:old.data.recordKey||null};
@@ -84,7 +87,7 @@ async function ingestPdf(db:FiscalFirestore,fileId:string,input:{bytes:Buffer;or
     if(preview)metadata.warnings=[...(metadata.warnings||[]),'Pré-cadastro piloto: confirmação fiscal bloqueada.'];
     if(rawPath){if(!raw)tx.put(rawPath,{base64:bytes.toString('base64'),sha,ug:db.scope.ug,workspace:db.scope.workspace});
     else requireFiscal(raw.data.sha===sha&&raw.data.ug===db.scope.ug&&raw.data.base64===bytes.toString('base64'),409,'Original divergente.');}
-    tx.put(path,{ug:db.scope.ug,state,revision:1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true,...(provenance?{provenance}: {})}:{}),createdAt:new Date().toISOString()});
+    tx.put(path,{ug:db.scope.ug,state,revision:(Number(reset?.data.lastRevision)||0)+1,origin,metadata,inputSha:sha,inputName:name,inputFileId:fileId,...(packageId?{inputPackageId:packageId,inputSize:bytes.length,inputProvider:'drive-private-package'}:{}),draft:true,...(preview?{previewOnly:true,...(provenance?{provenance}: {})}:{}),createdAt:new Date().toISOString()});
     return {id,state,duplicate:false,recordKey:null};
   });
 }

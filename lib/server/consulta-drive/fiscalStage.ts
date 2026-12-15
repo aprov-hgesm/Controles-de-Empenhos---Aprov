@@ -1,3 +1,4 @@
+import {pendingResetPath,packageResetPath,legacyPackageQueueId,discardedPackageMessage} from './pendingReset';
 // Durable, idempotent PDF staging. File upload is outside the financial transaction.
 import {createHash} from 'node:crypto';
 import type {InvoicePdfDocument} from '../../types';
@@ -9,7 +10,7 @@ import {privatePdfAcl,proveFiscalParent} from './privateFiscalPdf';
 import {extrairReferenciasNe} from '../../consulta-drive/conciliacao';
 import {gateData} from './fiscalReceipt';
 import {verifyDefinitivePdf} from './fiscalPdf';
-export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:FormData,serverReservation?:{existingPrivateFileId:string}):Promise<InvoicePdfDocument>{
+export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:FormData,serverReservation?:{existingPrivateFileId:string;packageId?:string}):Promise<InvoicePdfDocument>{
   const identity=fiscalIdentity({emitente:String(form.get('emitente')||''),serie:String(form.get('serie')||''),numero:String(form.get('numero')||'')});
   const empenho=String(form.get('empenho')||''),file=form.get('pdf');
   requireFiscal(identity&&file instanceof File&&/^[A-Za-z0-9_-]{1,100}$/.test(empenho),422,'Informe identidade fiscal, empenho e PDF.');
@@ -66,6 +67,7 @@ export async function stageFiscalPdf(db:FiscalFirestore,request:Request,form:For
   requireFiscal(typeof proposed==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(proposed),503,'Reserva documental inválida.');
   const reserve=async()=>db.transaction(async tx=>{
     const [g,old,emp]=await tx.getMany([gatePath,path,db.path('empenhos',empenho)]);
+    if(serverReservation?.packageId){const [discarded,legacy]=await tx.getMany([packageResetPath(db,serverReservation.packageId),pendingResetPath(db,legacyPackageQueueId(serverReservation.packageId))]);requireFiscal(!discarded&&legacy?.data.legacyPackageDiscard!==true,409,discardedPackageMessage);}
     const current=gateData(g?.data,db.scope.ug);
     requireFiscal(current.invoicesFolderId===gate.invoicesFolderId&&normalizeSupplierCnpj(emp?.data.supplierCnpj)===identity.emitente,409,'Fornecedor, pasta ou configuração alterados.');
     if(old){

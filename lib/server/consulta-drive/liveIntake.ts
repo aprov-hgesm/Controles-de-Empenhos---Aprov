@@ -47,7 +47,7 @@ export async function confirmPreparedIntake(db:FiscalFirestore,transport:InboxTr
   const form=new FormData();
   form.set('pdf',new File([new Uint8Array(original.bytes)],original.name,{type:'application/pdf'}));
   for(const [k,v] of Object.entries({emitente:metadata.emitente,serie:metadata.serie,numero:metadata.numero,empenho}))form.set(k,v);
-  pdf=await stageFiscalPdf(db,request,form,{existingPrivateFileId:options.definitiveFileId});
+  pdf=await stageFiscalPdf(db,request,form,{existingPrivateFileId:options.definitiveFileId,packageId:options.packageId});
  }
  requireFiscal(!options.checkCurrent||options.checkCurrent(),409,'Autorização de cadastro real expirada.');
  const result=await confirmFiscalReceipt(db,{channel:'manual',empenho,empenhoRevision:revision,metadata,pdf},
