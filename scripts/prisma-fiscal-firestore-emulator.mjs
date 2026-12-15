@@ -31,6 +31,23 @@ const download=async key=>registeredFiscalPdf(db,new Request('http://localhost/p
 await gate(scope);
 let count=0;
 async function check(name,fn){await fn();count++;console.log('PASS Firestore Emulator — '+name);}
+await check('cadastro manual sem PDF, série opcional não verificada e bloqueio de dupla baixa',async()=>{
+ const {manualReceipt}=await import('../lib/server/consulta-drive/manualLifecycle.ts');
+ for(const [numero,serie] of [['196',undefined],['197','002']]){
+  const s=await scenario(scope,numero,'MANUAL-'+numero,{queue:false,available:5});
+  const emp=(await state(s)).emp;
+  const candidate={id:numero,empenhoId:emp.id,supplier:emp.supplier,supplierCnpj:supplier,issueDate:s.meta.data,items:[{itemId:emp.items[0].id,quantity:2,unitPrice:999,subtotal:1998}],totalValue:1998,...(serie?{fiscalSeries:serie,fiscalSeriesVerified:true}:{})};
+  const receipt=await manualReceipt(db,{invoice:candidate,targetEmpenho:emp});
+  assert.equal(receipt.updatedTargetEmpenho.items[0].received,2);
+  assert.equal(receipt.updatedInvoice.totalValue,2*emp.items[0].unitPrice);
+  assert.equal(receipt.updatedInvoice.notaFiscalPdf,undefined);
+  assert.equal(receipt.updatedInvoice.fiscalSeries,serie?'2':undefined);
+  assert.notEqual(receipt.updatedInvoice.fiscalSeriesVerified,true);
+  await assert.rejects(manualReceipt(db,{invoice:candidate,targetEmpenho:receipt.updatedTargetEmpenho}),e=>e.status===409);
+  await assert.rejects(run({...s.manual,empenhoRevision:receipt.updatedTargetEmpenho.revision}),e=>e.status===409);
+  assert.equal((await state(s)).emp.items[0].received,2);
+ }
+});
 await check('manual/import simultâneos, replay e PDF definitivo',async()=>{
  const s=await scenario(scope,'101','CROSS');
  const outcomes=await Promise.allSettled([run(s.manual),run(s.imported)]);
