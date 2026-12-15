@@ -1,6 +1,6 @@
 import type {InboxTransport,Result} from './inboxProcessor';
 import {FiscalError,FiscalFirestore} from './fiscalFirestore';
-import {gateData} from './fiscalReceipt';
+import {gateData,FiscalQueueConflict} from './fiscalReceipt';
 import {verifyDefinitivePdf} from './fiscalPdf';
 import type {Data} from './fiscalFirestore';
 import {confirmPreparedIntake} from './liveIntake';
@@ -60,7 +60,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
        e.status!==422&&!(e.status===409&&e.message.startsWith('PDF definitivo:'))&&!['Numeração existente ou série histórica não comprovada. Revisar.','NF excluída ou corrigida manualmente; não recadastrar automaticamente.','NF rejeitada manualmente; não recadastrar automaticamente.','Outra pendência com identidade divergente ou ambígua exige revisão.','NF existente com divergência fiscal; revisar.','PDF já vinculado a outra identidade fiscal.','Empenho ou fornecedor divergente.','Empenho não elegível.','Total da NF diverge da soma dos itens.','PDF já reservado para outra identidade ou vínculo. Revisar.','Arquivo reservado não é uma cópia privada do PDF autorizado.'].includes(e.message)&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
      const reason=e.message.slice(0,240);
      const queueId=await recordAutomaticException(db,transport,packageId,raw,reason);
-     response={...common,queueId,estado:'pendente',motivo:reason,dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:(raw.parametros.numero||''),referenciasNe:raw.parametros.referenciasNe||[],...provenance}};
+     response={...common,queueId,estado:'pendente',motivo:reason,dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:(raw.parametros.numero||''),referenciasNe:raw.parametros.referenciasNe||[],...provenance,...(e instanceof FiscalQueueConflict?{conflito:{pendencia:e.blockingQueueId,tipo:e.conflictKind}}:{})}};
     }
     await transport.writeResult(packageId,response);
     await transport.move(packageId,'Entrada',response.estado==='concluida'?'Concluídas':'Pendentes');
@@ -109,11 +109,19 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
        const permanent=e instanceof FiscalError&&(e.status===422||[pendingIdentityReason,'NF excluída ou corrigida manualmente; não recadastrar automaticamente.','NF rejeitada manualmente; não recadastrar automaticamente.','Numeração existente ou série histórica não comprovada. Revisar.','PDF já vinculado a outra identidade fiscal.','Saldo insuficiente.'].includes(e.message));
        if(!permanent)throw e;
        const reason=e.message.slice(0,240);
-       await db.transaction(async tx=>{
+       const conflict=e instanceof FiscalQueueConflict?{pendencia:e.blockingQueueId,tipo:e.conflictKind}:undefined;
+       const recorded=await db.transaction(async tx=>{
         const current=(await tx.getMany([q.path]))[0];
-        if(current?.updateTime===q.updateTime&&recoverableServiceDraft(current.data,source,parsed.metadata!,sha,valid.parametros.definitiveFileId,db.scope.ug))
-         tx.put(q.path,{...current.data,revision:current.data.revision+1,serviceRecoveryAttempt:{key:attempt,at:new Date().toISOString(),reason}});
+        if(!current||current.updateTime!==q.updateTime||!recoverableServiceDraft(current.data,source,parsed.metadata!,sha,valid.parametros.definitiveFileId,db.scope.ug))return false;
+        // A queue conflict occurs after the original and definitive PDF checks.
+        // Hydrate the untouched draft for review, but never mark it as reviewed.
+        const metadata=conflict?{...current.data.metadata,...parsed.metadata,reviewed:false,seriesVerified:false,warnings:[reason]}:current.data.metadata;
+        tx.put(q.path,{...current.data,extractedMetadata:current.data.extractedMetadata||current.data.metadata,metadata,revision:current.data.revision+1,
+         serviceRecoveryAttempt:{key:attempt,at:new Date().toISOString(),reason,...(conflict?{conflict}:{})}});
+        return true;
        });
+       if(recorded)await transport.writeResult(packageId,{id:valid.id,operacao:valid.operacao,estado:'pendente',data:new Date().toISOString(),motivo:reason,queueId:id,
+        dados:{numero:parsed.metadata.numero,referenciasNe:source.references,recuperacao:'revisao-necessaria',...(conflict?{conflito:conflict}:{})}});
       }
       continue;
      }
