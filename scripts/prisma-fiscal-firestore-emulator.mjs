@@ -200,7 +200,7 @@ await check('NFS-e legada: recupera a própria pendência sem dupla baixa; bloqu
 });
 await check('excluir pendência libera novo pacote, preserva PDF e saldo',async()=>{
  const {discardPending,packageResetPath,pendingResetPath}=await import('../lib/server/consulta-drive/pendingReset.ts');
- const s=await scenario(scope,'198','RESET',{queue:false,available:5});
+ const s=await scenario(scope,'198','RESET',{queue:false,available:5,empenhoId:'2026NE903'});
  const digest=s.pdf.storage.sha256,packageId='old-package-198';
  const row={ug:scope.ug,state:'revisão manual',revision:3,origin:'chat-pdf',metadata:{...s.meta,reviewed:false,seriesVerified:false},automaticException:true,draft:true,inputSha:digest,inputPackageId:packageId,inputFileId:'old-file',definitiveFileId:s.pdf.storage.objectKey};
  await seed(scope,'fiscalQueue',s.queueId,row);

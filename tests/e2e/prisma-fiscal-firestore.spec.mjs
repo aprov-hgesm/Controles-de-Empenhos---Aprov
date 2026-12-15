@@ -193,6 +193,37 @@ for(const [origin,number,label,available,qty] of [['chat-pdf','900001','CHATINPU
   await page.screenshot({path:testInfo.outputPath('fiscal-intake-'+origin+'-registered.png'),fullPage:true});
  });
 }
+test('excluir pendência pelo navegador, reenviar PDF e bloquear revisão antiga',async({page,request},testInfo)=>{
+ test.setTimeout(120000);
+ const s=await setup(),source=await scenario(s.scope,'900005','DISCARDWEB',{queue:false,staging:false,available:10});
+ const fileId='private-discard-900005',entryPath=path+'/entrada-privada';
+ await seed(s.scope,'fiscalTestPdf',fileId,{base64:source.bytes.toString('base64'),metadata:{id:fileId,name:'danfe-900005.pdf',mimeType:'application/pdf',trashed:false,size:String(source.bytes.length),parents:['prisma-private-input-demo'],workspace:s.scope.workspace,ug:s.scope.ug,origin:'chat-pdf',permissions:[{type:'user',role:'owner'}]}});
+ const intake=await request.post(entryPath,{headers:s.headers,data:{fileId}});expect(intake.status()).toBe(200);
+ const first=await intake.json(),before=decode(await read(s.scope,'fiscalQueue',first.id));
+ const action={acao:'excluir',chave:first.id,revisao:before.revision};
+ expect((await request.post(path,{headers:s.other,data:action})).status()).toBe(403);
+ await page.setViewportSize({width:1440,height:1000});await registerEmulatedBillingPortal(page.context());await page.goto('/central-empenhos');
+ await expect(page.getByTestId('sector-login-email')).toBeVisible({timeout:30000});
+ await page.getByTestId('sector-login-email').fill(s.identity.email);await page.getByTestId('sector-login-password').fill(s.identity.password);
+ await page.getByTestId('sector-login-submit').click();await page.waitForTimeout(2500);
+ await page.goto('/admin/consulta-drive',{waitUntil:'domcontentloaded'});
+ const note=page.getByRole('button',{name:/NF 900005/});
+ await expect(note).toBeVisible({timeout:30000});await note.click();
+ const removeButton=page.getByRole('button',{name:'Excluir pendência',exact:true});
+ await expect(removeButton).toBeEnabled();
+ await page.screenshot({path:testInfo.outputPath('fiscal-pending-discard.png'),fullPage:true});
+ page.once('dialog',d=>d.accept());await removeButton.click();
+ await expect(page.getByText('Pendência excluída. Você pode cadastrar a NF novamente. Nenhum saldo foi alterado.',{exact:true})).toBeVisible({timeout:30000});
+ await expect(note).toHaveCount(0);
+ expect(await read(s.scope,'fiscalQueue',first.id)).toBeNull();
+ expect(await read(s.scope,'invoices',source.key)).toBeNull();
+ expect(decode(await read(s.scope,'empenhos',source.empenho)).items[0].received).toBe(0);
+ expect(await read(s.scope,'fiscalTestPdf',fileId)).not.toBeNull();
+ const repeat=await request.post(entryPath,{headers:s.headers,data:{fileId}});expect(repeat.status()).toBe(200);expect((await repeat.json()).duplicate).toBe(false);
+ const recreated=decode(await read(s.scope,'fiscalQueue',first.id));expect(recreated.revision).toBeGreaterThan(before.revision);
+ expect((await request.post(path,{headers:s.headers,data:action})).status()).toBe(409);
+ expect(decode(await read(s.scope,'fiscalQueue',first.id)).revision).toBe(recreated.revision);
+});
 test('independent lookup returns original NE and NF, not generated reports',async({request})=>{
  const s=await setup(),source=await scenario(s.scope,'900003','DOCUMENTLOOKUP',{queue:false,staging:false});
  const ne=new jsPDF();ne.text('NOTA DE EMPENHO FICTICIA '+source.empenho,20,20);
