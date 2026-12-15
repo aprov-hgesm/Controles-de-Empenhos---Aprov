@@ -172,7 +172,7 @@ await check('NFS-e legada: recupera a própria pendência sem dupla baixa; bloqu
  await seed(scope,'fiscalQueue',s.queueId,legacy);
  const conflictId='00000000-0000-4000-8000-000000000195';
  await seed(scope,'fiscalQueue',conflictId,{...legacy,inputSha:'f'.repeat(64),inputPackageId:'outra-pasta',inputFileId:'outro-pdf'});
- await assert.rejects(receipt(),e=>e.status===409&&e.message===pendingIdentityReason);
+ await assert.rejects(receipt(),e=>e.status===409&&e.message===pendingIdentityReason&&e.blockingQueueId===conflictId&&e.conflictKind==='other-pending');
  assert.equal((await state(s)).emp.items[0].received,0);assert.equal((await state(s)).invoice,undefined);
  await remove(scope,'fiscalQueue',conflictId);
  assert.equal((await receipt()).state,'confirmada');
