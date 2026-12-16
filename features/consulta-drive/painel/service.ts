@@ -6,6 +6,7 @@ export type Pending = {
   empenhosRevisao?:ReviewCommitment[];
   automaticException?: boolean;
   reabrivel?: boolean;
+  excluivel?: boolean;
   correcao?:FiscalDraft;
   gmailThreadId?: string; neInformada?: string;
   emitente?: string; emissao?: string; total?: string;
@@ -19,6 +20,7 @@ export type Pending = {
 export interface PanelSource {
   list(scope: Scope): Promise<Pending[]>;
   evidence(scope: Scope, chave: string, format: 'xml' | 'danfe'): Promise<Uint8Array | null>;
+  discard?(scope:Scope,id:string,revision:number):Promise<boolean>;
   reopen?(scope:Scope,id:string,revision:number):Promise<boolean>;
   correct?(scope:Scope,id:string,revision:number,metadata:unknown,reason:string):Promise<boolean>;
   resolve?(scope:Scope,id:string,revision:number,empenho:string,empenhoRevision:number,quantities:unknown):Promise<{state:string;recordKey:string}>;
@@ -54,6 +56,11 @@ export async function panelRequest(req: Request, config: {
   }
   if (req.method !== 'POST') return json({ erro: 'Método inválido.' }, 405);
   const body = await req.json().catch(() => null);
+  if(body?.acao==='excluir'){
+    if(!source.discard)return json({erro:'Exclusão indisponível.'},409);
+    if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1)return json({erro:'Pendência ou revisão inválida.'},400);
+    return await source.discard(who,body.chave,body.revisao)?json({mensagem:'Pendência excluída. Você pode cadastrar a NF novamente. Nenhum saldo foi alterado.'}):json({erro:'Pendência alterada ou já cadastrada. Atualize a fila.'},409);
+  }
   if(body?.acao==='reabrir'){
     if(!source.reopen)return json({erro:'Reabertura indisponível.'},409);
     if(typeof body.chave!=='string'||!pendingId.test(body.chave)||!Number.isSafeInteger(body.revisao)||body.revisao<1)return json({erro:'Pendência ou revisão inválida.'},400);

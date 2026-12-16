@@ -1,3 +1,4 @@
+import {pendingResetPath,packageResetPath,legacyPackageQueueId,discardedPackageMessage} from './pendingReset';
 import {createHash} from 'node:crypto';
 import type {InboxTransport} from './inboxProcessor';
 import {FiscalFirestore,requireFiscal,type Data} from './fiscalFirestore';
@@ -22,7 +23,8 @@ export async function recordAutomaticException(db:FiscalFirestore,transport:Inbo
  const id=uuid(original.inputSha||hash('d5:'+packageId)),path=db.path('fiscalQueue',id);
  const provenance={referenciasNe:Array.isArray(p.referenciasNe)?p.referenciasNe:[],...(raw.source?{sourceId:raw.source.id,receivedAt:raw.source.receivedAt,...(raw.origem==='gmail'?{gmailThreadId:raw.source.id}:{})}:{})};
  await db.transaction(async tx=>{
-  const [old]=await tx.getMany([path]);
+  const [old,reset,discarded,legacy]=await tx.getMany([path,pendingResetPath(db,id),packageResetPath(db,packageId),pendingResetPath(db,legacyPackageQueueId(packageId))]);
+  if(discarded||legacy?.data.legacyPackageDiscard===true)return;
   if(old){
    requireFiscal(old.data.ug===db.scope.ug&&(!original.inputSha||old.data.inputSha===original.inputSha||old.data.pdf?.storage?.sha256===original.inputSha),409,'Pendência documental divergente.');
    if(['confirmada','rejeitada'].includes(old.data.state))return;
@@ -48,7 +50,7 @@ export async function recordAutomaticException(db:FiscalFirestore,transport:Inbo
     tx.put(path,{...old.data,automaticException:true,automaticReason:reason,provenance:{...old.data.provenance,...provenance},revision:old.data.revision+1});return;
    }
   }
-  tx.put(path,{...original,ug:db.scope.ug,state:'revisão manual',revision:old?old.data.revision+1:1,origin:raw.origem+'-pdf',metadata:{...metadata,reviewed:false,seriesVerified:false,warnings:[...(metadata.warnings||[]),reason]},automaticException:true,automaticReason:reason,provenance,createdAt:old?.data.createdAt||new Date().toISOString()});
+  tx.put(path,{...original,inputPackageId:packageId,ug:db.scope.ug,state:'revisão manual',revision:old?old.data.revision+1:(Number(reset?.data.lastRevision)||0)+1,origin:raw.origem+'-pdf',metadata:{...metadata,reviewed:false,seriesVerified:false,warnings:[...(metadata.warnings||[]),reason]},automaticException:true,automaticReason:reason,provenance,createdAt:old?.data.createdAt||new Date().toISOString()});
  });
  return id;
 }

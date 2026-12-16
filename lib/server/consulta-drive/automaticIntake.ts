@@ -1,3 +1,4 @@
+import {pendingResetPath,packageResetPath,legacyPackageQueueId,discardedPackageMessage} from './pendingReset';
 import type {InboxTransport,Result} from './inboxProcessor';
 import {FiscalError,FiscalFirestore} from './fiscalFirestore';
 import {gateData,FiscalQueueConflict} from './fiscalReceipt';
@@ -27,6 +28,8 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
   return {entry:String(data.cursor||''),review:String(data.reviewCursor||'')};
  });
  if(cursor===null)return {state:'busy',processed:0};
+ const isDiscarded=async(packageId:string)=>!!await db.get(packageResetPath(db,packageId))||(await db.get(pendingResetPath(db,legacyPackageQueueId(packageId))))?.data.legacyPackageDiscard===true;
+ const closeDiscarded=async(packageId:string,raw:Data,from:'Entrada'|'Pendentes')=>{await transport.writeResult(packageId,{id:raw.id,operacao:raw.operacao,estado:'concluida',data:new Date().toISOString(),motivo:discardedPackageMessage,dados:{descartada:true}});await transport.move(packageId,from,'Concluídas');};
  let nextCursor=cursor.entry,nextReviewCursor=cursor.review,processed=0,lastState='success';
  try {
   for(const packageId of cursorBatch(pending,cursor.entry,10)){
@@ -38,6 +41,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
       ?verifyPrivateDriveManifest(manifest,policy,packageId,db.scope)
       :verifyAutomaticManifest(manifest,policy,packageId,db.scope);
     if(!raw)continue;
+    if(await isDiscarded(packageId)){await closeDiscarded(packageId,raw,'Entrada');continue;}
     if(authorizationVersion){const authorization=await db.get(db.path('integrationRequests','d4-authorization'));if(authorization?.data.runEnabled!==true||authorization.data.version!==authorizationVersion)break;}
     processed++;
     const provenance=raw.source?{sourceId:raw.source.id,receivedAt:raw.source.receivedAt,
@@ -54,12 +58,14 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
       motivo:result.state==='confirmada'?'Cadastro definitivo e baixa confirmados.':'Nota já cadastrada. Nenhuma baixa adicional.',
       dados:{empenho:result.empenho,confirmacao:result.state,...provenance}};
     }catch(e){
+     if(await isDiscarded(packageId)){await closeDiscarded(packageId,raw,'Entrada');continue;}
      // Keep infrastructure, gate and concurrency failures in Entrada for retry.
      // Never log the document, token or full upstream response.
      if(!(e instanceof FiscalError)||!['Saldo insuficiente.','PDF original divergente da ficha.','NF existente com outra evidência ou empenho. Confira o cadastro anterior.','O empenho da nota já cadastrada diverge da referência recebida.','Vínculo do empenho exige revisão.','Itens, unidades, preços ou saldo exigem revisão.'].includes(e.message)&&
        e.status!==422&&!(e.status===409&&e.message.startsWith('PDF definitivo:'))&&!['Numeração existente ou série histórica não comprovada. Revisar.','NF excluída ou corrigida manualmente; não recadastrar automaticamente.','NF rejeitada manualmente; não recadastrar automaticamente.','Outra pendência com identidade divergente ou ambígua exige revisão.','NF existente com divergência fiscal; revisar.','PDF já vinculado a outra identidade fiscal.','Empenho ou fornecedor divergente.','Empenho não elegível.','Total da NF diverge da soma dos itens.','PDF já reservado para outra identidade ou vínculo. Revisar.','Arquivo reservado não é uma cópia privada do PDF autorizado.'].includes(e.message)&&!(e.status===409&&e.message.includes('empenho')&&!/alterad|revisão.*vencida|configuração|exclusão/i.test(e.message)))throw e;
      const reason=e.message.slice(0,240);
      const queueId=await recordAutomaticException(db,transport,packageId,raw,reason);
+     if(await isDiscarded(packageId)){await closeDiscarded(packageId,raw,'Entrada');continue;}
      response={...common,queueId,estado:'pendente',motivo:reason,dados:{numero:typeof raw.parametros.notaPreparada?.numero==='string'?raw.parametros.notaPreparada.numero:(raw.parametros.numero||''),referenciasNe:raw.parametros.referenciasNe||[],...provenance,...(e instanceof FiscalQueueConflict?{conflito:{pendencia:e.blockingQueueId,tipo:e.conflictKind}}:{})}};
     }
     await transport.writeResult(packageId,response);
@@ -80,6 +86,7 @@ export async function runAutomaticIntake(db:FiscalFirestore,transport:InboxTrans
      if(!raw||raw.operacao!=='cadastrar-nf-automaticamente')continue;
      const valid=policy.admission==='private-drive'?verifyPrivateDriveManifest(raw,policy,packageId,db.scope):verifyAutomaticManifest(raw,policy,packageId,db.scope);
      if(!valid)continue;
+     if(await isDiscarded(packageId)){await closeDiscarded(packageId,raw,'Pendentes');continue;}
      const sha=valid.parametros.sha256,id=[sha.slice(0,8),sha.slice(8,12),sha.slice(12,16),sha.slice(16,20),sha.slice(20,32)].join('-');
      const q=await db.get(db.path('fiscalQueue',id));
      if(q?.data.ug!==db.scope.ug||q.data.inputPackageId!==packageId)continue;

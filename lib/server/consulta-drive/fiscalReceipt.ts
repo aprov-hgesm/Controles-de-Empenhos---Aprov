@@ -1,3 +1,4 @@
+import {pendingResetPath,packageResetPath,legacyPackageQueueId,discardedPackageMessage} from './pendingReset';
 import { createHash } from 'node:crypto';
 import type { Empenho, Invoice, InvoicePdfDocument } from '../../types';
 import { fiscalIdentity,fiscalKey,fiscalNumberGroup,classifyFiscalCollision } from '../../danfeIdentity';
@@ -68,6 +69,7 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
   const hash=fingerprint(meta),pdfLock=db.path('fiscalPdfLocks',pdf.storage!.sha256!),stagePath=db.path('fiscalPdfStaging',pdf.storage!.sha256!);
   return db.transaction(async tx=>{
     const [g,existing,emp,lock,deleted,pdfOwner,staged,queued]=await tx.getMany([gatePath,invoicePath,empPath,lockPath,deletionLock,pdfLock,stagePath,...(queuePath?[queuePath]:[])]);
+    if(intakeSource?.packageId){const [discarded,legacy]=await tx.getMany([packageResetPath(db,intakeSource.packageId),pendingResetPath(db,legacyPackageQueueId(intakeSource.packageId))]);requireFiscal(!discarded&&legacy?.data.legacyPackageDiscard!==true,409,discardedPackageMessage);}
     const currentGate=gateData(g?.data,db.scope.ug);
     requireFiscal(currentGate.recipientCnpj===gate.recipientCnpj&&currentGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração fiscal alterada.');
     requireFiscal(staged&&staged.data.recordKey===key&&staged.data.ug===db.scope.ug&&staged.data.objectKey===pdf.storage!.objectKey&&staged.data.empenho===input.empenho&&staged.data.size===pdf.size&&staged.data.folderKey===gate.invoicesFolderId,409,'PDF não possui reserva documental definitiva.');
@@ -197,6 +199,7 @@ export async function enqueueReviewedFiscal(db:FiscalFirestore,input:{metadata:u
   await verifyPdf(pdf);
   return db.transaction(async tx=>{
     const [g,stage,lock,invoice,byHash]=await tx.getMany([gatePath,stagePath,lockPath,invoicePath,queuePath]);
+    const [reset]=await tx.getMany([pendingResetPath(db,id)]);
     const nowGate=gateData(g?.data,db.scope.ug);
     requireFiscal(nowGate.recipientCnpj===gate.recipientCnpj&&nowGate.invoicesFolderId===gate.invoicesFolderId,409,'Configuração alterada.');
     requireFiscal(stage&&stage.data.recordKey===key&&stage.data.ug===db.scope.ug&&stage.data.empenho===input.empenho&&stage.data.objectKey===pdf.storage!.objectKey&&stage.data.size===pdf.size,409,'Reserva documental ausente.');
@@ -222,7 +225,7 @@ export async function enqueueReviewedFiscal(db:FiscalFirestore,input:{metadata:u
       return {state,id:peer.path.split('/').at(-1),duplicate};
     }
     const state=review?'revisão manual':'recebida';
-    tx.put(queuePath,{ug:db.scope.ug,state,revision:1,origin:input.origin,metadata:meta,pdf,evidence:[evidence],createdAt:now});
+    tx.put(queuePath,{ug:db.scope.ug,state,revision:(Number(reset?.data.lastRevision)||0)+1,origin:input.origin,metadata:meta,pdf,evidence:[evidence],createdAt:now});
     tx.put(lockPath,{...lock?.data,ug:db.scope.ug,emitente:meta.emitente,numero:meta.numero,updatedAt:now});
     return {state,id,duplicate:false};
   });
