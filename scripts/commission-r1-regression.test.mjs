@@ -58,3 +58,8 @@ test('substituições preservam a composição e o visto de TRs antigos', () => 
   assert.match(documents, /archivedVersion\.dados\.vistoResponsavel \|\| 'FISCAL_ADMINISTRATIVO'/);
   assert.match(view, /disabled=\{!!editingComissaoId\}/);
 });
+
+// Exercise the isolated pilot invariants in the existing commission CI gate.
+import './receipt-pilot-domain.test.mjs';
+
+import './receipt-pilot-whatsapp-otp.test.mjs';
