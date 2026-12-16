@@ -18,7 +18,7 @@ test('actual backup export retains 30 originals, validates before delete, and re
   const records=new Map(), events=[], files=new Map();
   let reads=0, uploads=0;
   const ctx={workspaceId:'fixture-workspace',ug:'000001',email:'founder@example.test'};
-  const user={uid:'fixture-founder',email:ctx.email};
+  const user={uid:'fixture-founder',email:ctx.email,emailVerified:true,getIdToken:async()=> 'fixture-firebase-token'};
   const session={workspaceId:ctx.workspaceId,email:ctx.email};
   const settings={workspaceId:ctx.workspaceId,rootFolderId:'fixture-root'};
   const old=Array.from({length:31},(_,i)=>({id:'old_'+i,name:'old_'+i,size:1,mimeType:'application/gzip'}));
@@ -40,27 +40,39 @@ test('actual backup export retains 30 originals, validates before delete, and re
       assert.equal(folder,'fixture-consult');const bytes=await files.get(id).arrayBuffer();
       await validate(bytes);return {sourceId:id,copyId:'fixture-copy',sha256:'a'.repeat(64),size:bytes.byteLength};
     }};
+  const stamp={__emprovexType:'timestamp',seconds:1797254400,nanoseconds:123456000};
+  const payload={title:'Evento fictício',date:'2026-12-16',start:'',end:'',type:'Outro',place:'Local de teste',audience:'10',coordinator:'Equipe fictícia',status:'Planejado',notes:'Fixture',tasks:[]};
+  const row={id:'event-fixture',data:{payload,revision:1,versionId:'v1',updatedBy:user.uid,updatedAt:stamp},readiness:{at:'2026-12-16T08:00',basis:'default-08:00'},history:[]};
+  const origFetch=globalThis.fetch;let calendarReads=0;
+  globalThis.fetch=async(url,init)=>{
+    assert.equal(url,'/api/admin/backup-offline');assert.equal(new Headers(init.headers).get('Authorization'),'Bearer fixture-firebase-token');
+    assert.deepEqual(JSON.parse(init.body),{action:'calendar-export'});calendarReads++;return Response.json({ok:true,calendarEvents:[row]});
+  };
+  try{
   const mod=load('lib/workspaceBackup.ts',{
-    'firebase/firestore':firestore,'./firebase':{db:{}},'./operationalPaths':{
+    'firebase/firestore':firestore,'./firebase':{db:{},auth:{currentUser:user}},'./hgesmWorkspace':{HGESM_WORKSPACE_ID:ctx.workspaceId,HGESM_UG:ctx.ug,HGESM_SECTOR_EMAIL:ctx.email},'./operationalPaths':{
       operationalScopeFromContext:c=>c.workspaceId,operationalCollectionRef:(_,n)=>n,operationalSettingsDocRef:(_,n)=>n},
     './nsIntegrity':{},'./workspaceBackupDrive':drive,'./workspaceBackupCopy':{
       isFounderBackupCopyScope:()=>true,getFounderBackupCopyDestination:async()=> 'fixture-consult',founderCopyReservation:()=>async()=>null},
     './backupConsultCopy.mjs':core,'./workspaceBackupCore.mjs':backupCore
   });
   const saved=await mod.createWorkspaceBackup({user,context:ctx,session,settings,trigger:'manual',consultCopyRequested:true});
-  assert.equal(saved.status.status,'success');assert.equal(uploads,1);assert.equal(reads,5);
+  assert.equal(saved.status.status,'success');assert.equal(uploads,1);assert.equal(reads,5);assert.equal(calendarReads,1);
   assert.equal(events.filter(x=>x.startsWith('delete ')).length,2);
   assert.ok(events.indexOf('read original_fixture')<events.findIndex(x=>x.startsWith('delete ')));
   assert.equal(files.size,31); // 30 originals plus previous consolidated
   const read=await mod.readWorkspaceBackupFromDrive(session,ctx,saved.file.id);
   assert.equal(read.payload.schemaVersion,1);
   assert.equal(read.payload.format,'emprovex-workspace-backup');
+  assert.deepEqual(read.payload.collections.calendarEvents,[row]);
+  assert.equal(read.payload.statistics.collectionCounts.calendarEvents,1);
   const readsBefore=reads;
   await mod.copyExistingWorkspaceBackup({user,context:ctx,session,settings,fileId:saved.file.id});
-  assert.equal(reads,readsBefore);assert.equal(uploads,1);
+  assert.equal(reads,readsBefore);assert.equal(uploads,1);assert.equal(calendarReads,1);
   assert.ok(files.has('consolidated_previous'));
   files.set(saved.file.id,new Blob(['corrupt']));
   await assert.rejects(mod.copyExistingWorkspaceBackup({user,context:ctx,session,settings,fileId:saved.file.id}),/JSON inválido/);
+  }finally{globalThis.fetch=origFetch;}
 });
 
 test('actual Drive adapter keeps binary download, listing filter and rejects wrong Google account before copying',async()=>{

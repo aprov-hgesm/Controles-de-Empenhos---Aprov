@@ -4,7 +4,7 @@ import { verifyFounderSession, getGoogleAccessToken } from '../../../../lib/serv
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import firebase from '../../../../firebase-applet-config.json';
 import { HGESM_SECTOR_EMAIL, HGESM_UG, HGESM_WORKSPACE_ID } from '../../../../lib/hgesmWorkspace';
-import { createStore, localDay, scheduledWindow, verifyFolders, runOfflineBackup } from '../../../../lib/server/offlineWorkspaceBackup.mjs';
+import { createStore, localDay, scheduledWindow, verifyFolders, runOfflineBackup, readCalendarBackupSource } from '../../../../lib/server/offlineWorkspaceBackup.mjs';
 import { exchangeCode, renewGrant, secretStore, validateConfig, type OfflineConfig } from '../../../../lib/server/offlineBackupOAuth.mjs';
 import { readBackupCopySetup } from '../../../../lib/server/backupCopySetup.mjs';
 import { validDriveId } from '../../../../lib/server/backupCopyReservation.mjs';
@@ -158,6 +158,27 @@ export async function POST(request:Request){
   if(live.uid!==f.uid)return reply({},403);
   const raw=await request.text();if(raw.length>5000)return reply({},400);
   const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))return reply({},400);
+  // The manual backup keeps its existing browser export/upload flow.
+  // Only the server-protected calendar is obtained through the same store as the 22h job.
+  if(data.action==='calendar-export'&&Object.keys(data).length===1){
+   stage='calendar-export';
+   const c=await cloud();
+   const calendarEvents=await c.store.readCalendar();
+   return reply({ok:true,calendarEvents});
+  }
+  if(['calendar-plan','calendar-restore'].includes(data.action)){
+   stage='calendar-recovery';
+   const restoring=data.action==='calendar-restore';
+   const keys=restoring?['action','fileId','sha256','confirmMissingOnly']:['action','fileId','sha256'];
+   if(Object.keys(data).length!==keys.length||!keys.every(k=>Object.hasOwn(data,k))||!validDriveId(data.fileId)||typeof data.sha256!=='string'||!/^[a-f0-9]{64}$/.test(data.sha256)||restoring&&data.confirmMissingOnly!==true)return reply({ok:false},400);
+   const c=await cloud(),cfg=await config(c),old=await state(c);
+   if(!old?.value.authorized)return reply({ok:false,reason:'needs-reconnect'},409);
+   const target=await scope(c);
+   const token=await renewGrant(cfg,await c.secrets.read(old.value.version));
+   const calendarEvents=await readCalendarBackupSource(drive(c,token),target,data.fileId,data.sha256);
+   const result=restoring?await c.store.restoreCalendar(calendarEvents):await c.store.calendarPlan(calendarEvents);
+   return reply({ok:true,result});
+  }
   stage='config-and-state';
   const c=await cloud(),cfg=await config(c);
   const old=await state(c);
@@ -186,7 +207,7 @@ export async function POST(request:Request){
  }catch(e){
   if(stage){
    // Never emit upstream error bodies, identities, paths, credentials or arbitrary messages.
-   const safeCodes=new Set(['CONFIG_PENDING','CODE_INVALID','NEEDS_RECONNECT','OAUTH_UNAVAILABLE','OAUTH_CLIENT_REJECTED','OAUTH_REDIRECT_MISMATCH','OAUTH_SCOPE_MISMATCH','OAUTH_REFRESH_MISSING','CONSENT_INCOMPLETE','ROTATION_REQUIRES_RECONNECT','SCOPE_DENIED','DESTINATION_INVALID','SOURCE_UNAVAILABLE','DRIVE_UNAVAILABLE','ACCOUNT_MISMATCH','ROOT_INVALID','BACKUPS_INVALID','DRIVE_NOT_PRIVATE','DRIVE_LIST_INVALID','SECRET_WRITE_FAILED','SECRET_UNAVAILABLE','SECRET_INVALID','CONFLICT','DEADLINE']);
+   const safeCodes=new Set(['CONFIG_PENDING','CODE_INVALID','NEEDS_RECONNECT','OAUTH_UNAVAILABLE','OAUTH_CLIENT_REJECTED','OAUTH_REDIRECT_MISMATCH','OAUTH_SCOPE_MISMATCH','OAUTH_REFRESH_MISSING','CONSENT_INCOMPLETE','ROTATION_REQUIRES_RECONNECT','SCOPE_DENIED','DESTINATION_INVALID','SOURCE_UNAVAILABLE','DRIVE_UNAVAILABLE','ACCOUNT_MISMATCH','ROOT_INVALID','BACKUPS_INVALID','DRIVE_NOT_PRIVATE','DRIVE_LIST_INVALID','SECRET_WRITE_FAILED','SECRET_UNAVAILABLE','SECRET_INVALID','CONFLICT','DEADLINE','CALENDAR_BACKUP_INVALID','CALENDAR_RESTORE_LIMIT','CALENDAR_RESTORE_FAILED','ORIGINAL_INVALID']);
    const code=e instanceof Error&&safeCodes.has(e.message)?e.message:'UNCLASSIFIED';
    console.warn(JSON.stringify({event:'emprovex-offline-authorization-failed',stage,code}));
   }
