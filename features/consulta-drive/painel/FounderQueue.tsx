@@ -41,7 +41,7 @@ export class FounderQueue extends React.Component<{request:Transport;exceptionsO
   private async reload(){
     const response=await this.props.request();
     const all:Pending[]=await response.json();
-    const rows=this.props.exceptionsOnly?all.filter(r=>r.automaticException&&(group(r)!=='tratadas'||r.reabrivel)):all;
+    const rows=this.props.exceptionsOnly?all.filter(r=>group(r)!=='tratadas'||(r.automaticException&&r.reabrivel)):all;
     if(this.alive)this.setState(previous=>({rows,selected:rows.some(r=>r.chave===previous.selected)?previous.selected:'',drafts:keepDrafts(previous.drafts,rows),loading:false,restricted:false,reject:false}));
   }
   private async run(operation:()=>Promise<void>){
