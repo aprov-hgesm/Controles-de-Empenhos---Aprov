@@ -1,0 +1,503 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { FiscalFirestore,FiscalTransaction,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
+import { verifyReceiptPilotFounder,verifyReceiptPilotGoogle,bindReceiptPilotSigner } from './identity';
+import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, assertChallengeBinding, termSignatureKey, PILOT_MEMBER_ID, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom } from './domain.mjs';
+import { assertRequestOrigin, registrationChallenge, registrationOptions, verifyRegistration, signingChallenge, signingOptions, verifySigning } from './passkey.mjs';
+import { generateTerm,consolidateTerm,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
+import { receiptDrive,type DriveRef } from './drive';
+import type { Invoice, Empenho, Comissao } from '../../types';
+import { POST as downloadInvoice } from '../../../app/api/notas-fiscais/baixar-pdf/route';
+import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
+import { verifyArchiveIntegrity, matchesCertificateName } from './govArchive';
+import { sendAdminDigestViaGmail, verifyAdminDigestGmailSender } from '../adminDigestGmail';
+
+const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
+const safeId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
+const text=(v:unknown,max=300):string=>{requireFiscal(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max,422,'Informação inválida.');return v.trim();};
+const number=(v:unknown):number=>{requireFiscal(typeof v==='number'&&Number.isFinite(v)&&v>=0,422,'Valor fiscal inválido.');return v;};
+const names=(c:Comissao)=>[c.presidente,...c.auxiliares].map(m=>m.postoGraduacao+' '+m.nomeCompleto).join('; ');
+const isEligible=(n:Invoice)=>n.localizacaoAtual==='COMISSAO'||(!n.localizacaoAtual&&!!n.comissaoDate&&!n.tesourariaDate);
+const scope=(uid:string)=>({uid,workspace:PILOT_WORKSPACE_ID,ug:PILOT_UG});
+const lookup=(db:FiscalFirestore,collection:Parameters<FiscalFirestore['path']>[0],id:unknown)=>{requireFiscal(safeId(id),422,'Identificador inválido.');return db.path(collection,id);};
+const shaManifest=(manifest:Data)=>hash(canonicalJson(manifest));
+const membersOf=(b:Data):Data[]=>b.manifest.members||[];
+const memberState=(b:Data,id:string):Data=>b.memberStates?.[id]||{};
+const memberPath=(db:FiscalFirestore,b:Data,id:string)=>db.path('receiptPilotMemberSignatures',declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId:id}));
+const declarationPath=(db:FiscalFirestore,b:Data,id:string)=>db.path('receiptPilotDeclarations',declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId:id}));
+const signatureSet=(b:Data)=>hash(canonicalJson(membersOf(b).map(m=>[m.memberId,memberState(b,m.memberId).signatureHash||null,memberState(b,m.memberId).revokedAt||null])));
+const completePdfs=(b:Data)=>b.manifest.documents.every((d:Data)=>b.fileRefs[d.termId]?.revision===signatureSet(b));
+const publicBatch=(b:Data,memberId?:string)=>({id:b.manifest.batchId,supersededBy:b.supersededBy||null,supersedes:b.supersedes||null,commissionId:b.commissionId||null,version:b.manifest.version,createdAt:b.createdAt,manifestHash:b.manifestHash,
+  documents:b.manifest.documents.map((d:Data)=>({termId:d.termId,invoiceId:d.invoiceId,snapshot:d.snapshot})),declaration:b.manifest.declaration,
+  members:membersOf(b).map(m=>{const state=memberState(b,m.memberId);return {memberId:m.memberId,name:m.name,role:m.role,...(!memberId?{email:m.email,inviteEmail:state.inviteEmail,inviteExpiresAt:state.inviteExpiresAt}:{}),time:state.time,govStatus:state.govStatus,receiptStatus:state.receiptStatus,declarationReady:state.declarationReady,archiveHash:!memberId?state.archiveHash:undefined,nup:!memberId?state.nup:undefined,joinedAt:!memberId?state.joinedAt:undefined,revokedAt:state.revokedAt};}),
+  ...(memberId?{memberId,signature:memberState(b,memberId).time?{time:memberState(b,memberId).time,govStatus:memberState(b,memberId).govStatus,receiptStatus:memberState(b,memberId).receiptStatus,declarationReady:memberState(b,memberId).declarationReady,pdfStatus:completePdfs(b)?'ready':'pending'}:null}:{}),
+  pdfStatus:completePdfs(b)?'ready':'pending',synthetic:b.synthetic});
+function designationRevision(c:Comissao){return hash(canonicalJson({mes:c.mesReferencia,bi:c.boletimNumero,data:c.boletimData,presidente:c.presidente,auxiliares:c.auxiliares}));}
+function checkFirestoreSize(value:Data){requireFiscal(Buffer.byteLength(canonicalJson(value))<850000,422,'Metadados excedem a capacidade de um documento Firestore; reduza o volume de dados ou solicite particionamento.');}
+function verifyBatch(b:Data|null|undefined){
+  requireFiscal(b&&b.manifest?.workspaceId===PILOT_WORKSPACE_ID&&b.manifest.ug===PILOT_UG&&b.manifest.purpose==='HOMOLOGACAO_SEM_EFEITO_OFICIAL'&&
+    Array.isArray(b.manifest.members)&&b.manifest.members.length>0&&b.manifestHash===shaManifest(b.manifest),409,'Lote indisponível ou divergente.');
+  return b;
+}
+async function activeScope(db:FiscalFirestore){
+  const [wr,ar]=await Promise.all([db.request('/workspaces/'+PILOT_WORKSPACE_ID),db.request('/platformAccounts/'+encodeURIComponent(HGESM_SECTOR_EMAIL))]);
+  requireFiscal(wr.ok&&ar.ok,403,'Escopo institucional indisponível.');
+  const w=db.doc(await wr.json(),db.prefix+'/workspaces/'+PILOT_WORKSPACE_ID).data;
+  const a=db.doc(await ar.json(),db.prefix+'/platformAccounts/'+HGESM_SECTOR_EMAIL).data;
+  requireFiscal(w.id===PILOT_WORKSPACE_ID&&w.ug===PILOT_UG&&w.status==='active'&&w.authorizedEmail===HGESM_SECTOR_EMAIL&&
+    a.email===HGESM_SECTOR_EMAIL&&a.workspaceId===PILOT_WORKSPACE_ID&&a.ug===PILOT_UG&&a.status==='active'&&a.firebaseUid===process.env.PRISMA_FUNDADOR_UID,403,'Escopo institucional inativo ou divergente.');
+}
+// Deployment-only readiness proof. The caller must first authenticate the pinned
+// Google deployment service account. This function never accepts scope or IDs
+// from the request and never writes to Firestore, Drive or Gmail.
+export async function receiptPilotPreflight(){
+  const policy=readPilotPolicy(),uid=process.env.PRISMA_FUNDADOR_UID;
+  requireFiscal(!!uid&&!policy.designated&&process.env.EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED==='0'&&
+    process.env.EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED==='0'&&
+    process.env.PRISMA_WORKSPACE===PILOT_WORKSPACE_ID&&process.env.PRISMA_UG===PILOT_UG,403,'Escopo de homologação inválido.');
+  text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120);
+  await activeScope(await FiscalFirestore.open(scope(uid)));
+  await receiptDrive();
+  requireFiscal(process.env.EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED==='1',503,'Comprovante Gmail não habilitado.');
+  await verifyAdminDigestGmailSender(receiptGmailFrom({synthetic:true,policy,configured:process.env.EMPROVEX_ADMIN_DIGEST_GMAIL_FROM,institutional:HGESM_SECTOR_EMAIL}));
+  return {ready:true,scope:'founder-synthetic-only',drive:'private',gmail:'verified',revision:process.env.K_REVISION};
+}
+async function admin(req:Request){
+  const identity=await verifyReceiptPilotFounder(req);
+  const db=await FiscalFirestore.open(scope(identity.uid));await activeScope(db);return {identity,db};
+}
+async function signer(req:Request,token:unknown) {
+  requireFiscal(typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token),403,'Convite inválido.');
+  // Only hashes are persisted/used as lookup keys; the invitation alone never authorizes access.
+  const google=await verifyReceiptPilotGoogle(req);
+  const tokenHash=hash(token),db=await FiscalFirestore.open(scope(google.uid));
+  await activeScope(db);
+  const invPath=db.path('receiptPilotInvitations',tokenHash);
+  const invitation=(await db.get(invPath))?.data;
+  requireFiscal(invitation,403,'Convite inválido.');
+  const identity=bindReceiptPilotSigner(google,invitation as any);
+  const batchPath=lookup(db,'receiptPilotBatches',invitation.batchId);
+  const batch=verifyBatch((await db.get(batchPath))?.data);
+  const check=(i:Data,b:Data)=>{
+    assertInvitation({token,invitation:i,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,now:Date.now()});
+    requireFiscal(!b.supersededBy&&memberState(b,identity.memberId).inviteHash===tokenHash&&!memberState(b,identity.memberId).revokedAt&&membersOf(b).some(m=>m.memberId===identity.memberId)&&i.email===identity.email&&(!i.uid||i.uid===identity.uid),403,'Convite substituído ou não autorizado.');
+  };
+  check(invitation,batch);
+  const checked=async(tx:FiscalTransaction)=>{
+    const [currentInv,currentBatch]=await tx.getMany([invPath,batchPath]);
+    const b=verifyBatch(currentBatch?.data);
+    requireFiscal(currentInv,403,'Convite inválido.');check(currentInv.data,b);
+    return {inv:currentInv.data,b};
+  };
+  return {db,identity,invPath,batchPath,batch,tokenHash,checked};
+}
+async function sourcePdf(req:Request,key:string){
+  // Reuse the canonical download policy, including private storage and original hash.
+  const response=await downloadInvoice(new Request('https://emprovex.com.br/api/notas-fiscais/baixar-pdf',{
+    method:'POST',headers:req.headers,body:JSON.stringify({recordKey:key})
+  }));
+  requireFiscal(response.ok,409,'PDF fiscal privado indisponível; conecte o Drive e confira o vínculo.');
+  const result=new Uint8Array(await response.arrayBuffer());
+
+  return result;
+}
+export async function createBatch(req:Request,body:Data) {
+  const {db,identity}=await admin(req);
+  const batchId=randomUUID(),synthetic=body.synthetic===true;
+  requireFiscal(allowPilotBatch(synthetic,readPilotPolicy()),403,'Somente lotes fictícios são permitidos antes da homologação institucional.');
+  const previousPath=body.supersedes?lookup(db,'receiptPilotBatches',body.supersedes):null;
+  const previous=previousPath?verifyBatch((await db.get(previousPath))?.data):null;
+  requireFiscal(!previous||(!previous.supersededBy&&!previous.synthetic&&!synthetic),409,'Versão anterior indisponível para substituição.');
+  const version=previous?previous.manifest.version+1:1;
+  let members:Data[]=[];
+  const input=previous?previous.manifest.documents.map((d:Data)=>d.invoiceId):body.invoiceIds;
+  const commissionId=previous?previous.commissionId:body.commissionId;
+  requireFiscal(synthetic || (Array.isArray(input)&&input.length>=1&&input.every(safeId)&&new Set(input).size===input.length),422,'Selecione as NFs do lote, sem duplicatas.');
+  const sourceVersions=new Map<string,string>(),locks:string[]=[];
+  function pin(path:string,version:string){requireFiscal(!sourceVersions.has(path)||sourceVersions.get(path)===version,409,'Fonte alterada durante a preparação; reabra o lote.');sourceVersions.set(path,version);}
+  const records:{termId:string;invoiceId:string;originalPdfHash:string;termPdfHash:string;snapshot:Snapshot}[]=[],fileRefs:Data={};
+  const drive=await receiptDrive();
+  async function prepare(termId:string,invoiceId:string,snapshot:Snapshot,originalPdf:Uint8Array,termPdf:Uint8Array){
+    const initialRevision=hash(canonicalJson(members.map(m=>[m.memberId,null,null])));
+    const original=await drive.write(hash(batchId+':'+termId+':original'),originalPdf);
+    const term=await drive.write(hash(batchId+':'+termId+':base'),termPdf);
+    const rendered=await consolidateTerm(termPdf,{batchId,version,termId,termHash:term.sha256},members as any,{});
+    const current=await drive.write(hash(batchId+':'+termId+':'+initialRevision),rendered);
+    fileRefs[termId]={original,term,current,revision:initialRevision};
+    records.push({termId,invoiceId,originalPdfHash:original.sha256,termPdfHash:term.sha256,snapshot});
+  }
+  if(synthetic){
+    members=[{memberId:PILOT_MEMBER_ID,name:text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120),role:'Homologador — sem efeito oficial',email:''}];
+    const snapshot:Snapshot={nf:'TESTE-001',ne:'TESTE-NE',supplier:'Fornecedor fictício — somente homologação',date:new Date().toISOString().slice(0,10),total:12,commission:'Comissão de homologação',bi:'SEM BI OFICIAL',items:[{description:'Gênero fictício',unit:'UN',quantity:2,unitPrice:6,total:12}]};
+    const termId=randomUUID(),termPdf=generateTerm(snapshot,batchId,termId,version);
+    await prepare(termId,randomUUID(),snapshot,generateTerm(snapshot,batchId,termId,version),termPdf);
+  }else{
+    const commissionPath=lookup(db,'comissoes',commissionId);
+    const commission=await db.get(commissionPath);requireFiscal(commission,422,'Comissão não localizada.');
+    const c=commission.data as Comissao;
+    pin(commissionPath,commission.updateTime);
+    const revision=designationRevision(c);
+    const metadata=await db.get(db.path('receiptPilotDesignations',hash(c.id+':'+revision)));
+    if(metadata)pin(metadata.path,metadata.updateTime);
+    members=sealMembers([c.presidente,...c.auxiliares].map((m,i)=>({memberId:hash(c.id+':'+revision+':'+i),name:text(m.postoGraduacao+' '+m.nomeCompleto,120),legalName:text(m.nomeCompleto,120),role:i===0?'Presidente':'Auxiliar',email:metadata?.data.emails?.[i]||''})));
+
+    for(let offset=0;offset<input.length;offset+=4)await Promise.all(input.slice(offset,offset+4).map(async(id:string)=>{
+      const invoicePath=db.path('invoices',id),n=await db.get(invoicePath);
+      requireFiscal(n,404,'NF indisponível.');
+      const invoice=n.data as Invoice;
+      requireFiscal((invoice.recordKey||invoice.id)===id&&isEligible(invoice)&&(!invoice.fiscalUg||invoice.fiscalUg===PILOT_UG),409,'NF não está apta à comissão.');
+      const ep=lookup(db,'empenhos',invoice.empenhoId),ne=await db.get(ep);requireFiscal(ne,409,'Empenho indisponível.');
+      const empenho=ne.data as Empenho;
+      requireFiscal(empenho.id===invoice.empenhoId&&Array.isArray(invoice.items)&&invoice.items.length>0,409,'Itens inválidos.');
+      const snapshot:Snapshot={nf:text(invoice.id)+(invoice.fiscalSeries?' / '+invoice.fiscalSeries:''),ne:text(empenho.id),supplier:text(empenho.supplier),
+        date:text(invoice.comissaoDate||invoice.issueDate),total:number(invoice.totalValue),commission:text(names(c),800),bi:text(c.boletimNumero+' — '+c.boletimData),
+        items:invoice.items.map(i=>{const item=empenho.items.find(x=>x.id===i.itemId);requireFiscal(item,409,'Item sem vínculo no empenho.');
+          return {description:text(item.name),unit:text(item.unit),quantity:number(i.quantity),unitPrice:number(item.unitPrice),total:number(i.subtotal)};})};
+      requireFiscal(!invoice.comissaoDate||c.mesReferencia===invoice.comissaoDate.slice(0,7),409,'Comissão de outro período.');
+      const termId=randomUUID(),originalPdf=await sourcePdf(req,id),termPdf=generateTerm(snapshot,batchId,termId,version);
+      await prepare(termId,id,snapshot,originalPdf,termPdf);
+      pin(invoicePath,n.updateTime);pin(ep,ne.updateTime);locks.push(db.path('receiptPilotInvoiceLocks',hash(id)));
+    }));
+  }
+  // Metadata only; no aggregate PDF bytes retained or fixed number of selected NFs.
+  const sealed=sealHashedManifest({batchId,version,records,members});
+  checkFirestoreSize(sealed);
+  const path=db.path('receiptPilotBatches',batchId);
+  await db.transaction(async tx=>{
+    const versions=await tx.getMany([...sourceVersions.keys()]);requireFiscal(versions.every((d,i)=>d?.updateTime===[...sourceVersions.values()][i]),409,'Dados alterados; confira novamente.');
+    const [newBatch,...lockDocs]=await tx.getMany([path,...locks]);
+    requireFiscal(!newBatch&&lockDocs.every(d=>previous?d?.data.batchId===previous.manifest.batchId:!d),409,'NF já tem outro lote piloto.');
+    const old=previousPath?(await tx.getMany([previousPath]))[0]:null;
+    requireFiscal(!previous||!!old&&old.data.manifestHash===previous.manifestHash&&!old.data.supersededBy,409,'Versão já substituída.');
+    for(const lock of locks)tx.put(lock,{batchId,version});
+    if(previousPath&&old)tx.put(previousPath,{...old.data,supersededBy:batchId,supersededAt:Date.now()});
+    const batch={...sealed,createdAt:Date.now(),createdBy:identity.uid,synthetic,fileRefs,memberStates:{},commissionId:synthetic?null:commissionId,supersedes:previous?.manifest.batchId||null};
+    checkFirestoreSize(batch);tx.put(path,batch);requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
+  });
+  return {id:batchId};
+}
+export async function issueInvite(req:Request,body:Data){
+  const {db}=await admin(req),batchPath=lookup(db,'receiptPilotBatches',body.batchId);
+  const email=text(body.email).toLowerCase(),policy=readPilotPolicy();
+  const {token,tokenHash}=createInvitationSecret(),newPath=db.path('receiptPilotInvitations',tokenHash),expiresAt=Date.now()+7*86400000;
+  await db.transaction(async tx=>{
+    const [batch,existing]=await tx.getMany([batchPath,newPath]);const b=verifyBatch(batch?.data);
+    const m=membersOf(b).find(m=>m.memberId===body.memberId);
+    requireFiscal(m&&!b.supersededBy&&!memberState(b,m.memberId).time&&!existing,409,'Membro/lote indisponível.');
+    requireFiscal(b.synthetic?m.memberId===PILOT_MEMBER_ID&&policy.emails.includes(email):policy.designated&&m.email===email,403,'Convite fora da fase autorizada ou e-mail divergente.');
+    const state=memberState(b,m.memberId);
+    tx.put(newPath,{tokenHash,expiresAt,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,memberId:m.memberId,email});
+    tx.put(batchPath,{...b,memberStates:{...b.memberStates,[m.memberId]:{...state,inviteHash:tokenHash,inviteEmail:email,inviteExpiresAt:expiresAt,revokedAt:null}}});
+  });
+  return {url:'https://emprovex.com.br/assinar-recebimentos#'+token,expiresAt};
+}
+function credentials(db:FiscalFirestore,uid:string){return db.path('receiptPilotCredentials',hash(uid));}
+function challenges(db:FiscalFirestore,batchId:string,uid:string){return db.path('receiptPilotChallenges',hash(batchId+':'+uid));}
+export async function beginPasskey(req:Request,body:Data){
+  const s=await signer(req,body.token),{db,identity,batch}=s;
+  const credPath=credentials(db,identity.uid),chPath=challenges(db,batch.manifest.batchId,identity.uid);
+  const result=await db.transaction(async tx=>{
+    const {b}=await s.checked(tx);
+    requireFiscal(!memberState(b,identity.memberId).time,409,'Este membro já assinou o lote.');
+    const [cred,prev]=await tx.getMany([credPath,chPath]);
+    requireFiscal(!prev||Date.now()-prev.data.issuedAt>=1500,429,'Aguarde um instante.');
+    const context={signer:identity,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,now:Date.now()};
+    if(!cred)requireFiscal(Date.now()/1000-identity.authTime<300,403,'Entre novamente com Google para cadastrar a Passkey.');
+    const record=cred?signingChallenge({...context,manifest:b.manifest,declarationAccepted:body.declarationAccepted,drawing:body.drawing,decisions:body.decisions}):registrationChallenge(context);
+    const options=cred?await signingOptions(record,cred.data):await registrationOptions(record);
+    // Firestore forbids nested arrays; canonical JSON preserves the exact normalized strokes.
+    const {strokes,...stored}=record as any;
+    tx.put(chPath,{...stored,...(strokes?{drawingJson:canonicalJson(strokes)}:{}),inviteHash:s.tokenHash,issuedAt:Date.now()});
+    return {kind:cred?'sign':'register',options};
+  });
+  return result;
+}
+export async function finishPasskey(req:Request,body:Data){
+  const s=await signer(req,body.token),{db,identity,batch}=s;
+  const credPath=credentials(db,identity.uid),chPath=challenges(db,batch.manifest.batchId,identity.uid);
+  // Persist the verified response and all per-term records in one transaction.
+  // No success or e-mail before the commit is confirmed.
+  const result=await db.transaction(async tx=>{
+    const {b,inv}=await s.checked(tx);
+    requireFiscal(!memberState(b,identity.memberId).time,409,'Este membro já assinou o lote.');
+    const [cred,ch]=await tx.getMany([credPath,chPath]);
+    requireFiscal(ch?.data.inviteHash===s.tokenHash,409,'Desafio indisponível.');
+    const record={...ch.data,...(ch.data.drawingJson?{strokes:JSON.parse(ch.data.drawingJson)}:{})} as any, context={signer:identity,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,now:Date.now()};
+    assertChallengeBinding({record,...context});
+    if(record.type==='register'){
+      requireFiscal(!cred&&Date.now()/1000-identity.authTime<300,409,'Entre novamente com Google para cadastrar uma passkey.');
+      let credential;
+      try{credential=await verifyRegistration({record,response:body.response,...context});}
+      catch{tx.put(chPath,{...ch.data,consumedAt:Date.now(),rejected:true});return {kind:'rejected'};}
+      const lock=db.path('receiptPilotCredentialLocks',hash(credential.id));
+      requireFiscal(!(await tx.getMany([lock]))[0],409,'Passkey já vinculada.');
+      tx.put(lock,{uid:identity.uid});
+      tx.put(credPath,{...credential,uid:identity.uid,email:identity.email,createdAt:Date.now()});
+      tx.put(chPath,{...ch.data,consumedAt:Date.now()});
+      tx.put(s.invPath,{...inv,uid:identity.uid});
+      return {kind:'registered'};
+    }
+    requireFiscal(cred,403,'Passkey ausente.');
+    let verified;
+    try{verified=await verifySigning({record,credential:cred.data,response:body.response,manifest:b.manifest,...context});}
+    catch{tx.put(chPath,{...ch.data,consumedAt:Date.now(),rejected:true});return {kind:'rejected'};}
+    const time=Date.now(),member=membersOf(b).find(m=>m.memberId===identity.memberId)!;
+    const declarationId=declarationKey({batchId:context.batchId,version:context.version,memberId:identity.memberId});
+    const sigPath=memberPath(db,b,identity.memberId);
+    const keys=b.manifest.documents.map((d:Data)=>termSignatureKey({...context,memberId:identity.memberId,termId:d.termId}));
+    const evidencePaths=keys.map((key:string)=>db.path('receiptPilotEvidence',key));
+    requireFiscal((await tx.getMany([sigPath,...evidencePaths])).every(x=>!x),409,'Assinatura duplicada.');
+    tx.put(credPath,{...cred.data,counter:verified.newCounter,backedUp:verified.backedUp,deviceType:verified.deviceType,lastUsedAt:time});
+    tx.put(chPath,{...ch.data,consumedAt:time});
+    tx.put(s.invPath,{...inv,uid:identity.uid});
+    const signature={time,uid:identity.uid,email:identity.email,name:member.name,role:member.role,memberId:identity.memberId,drawingJson:record.drawingJson,drawingHash:record.drawingHash,decisions:record.decisions,keys,manifestHash:b.manifestHash,declarationId,
+      declarationHash:record.declarationHash,decisionsHash:record.decisionsHash,credentialId:cred.data.id,credentialPublicKey:cred.data.publicKey,priorCounter:cred.data.counter,newCounter:verified.newCounter,challenge:record.challenge,nonce:record.nonce,challengeExpiresAt:record.expiresAt,authResponse:body.response,method:'webauthn',userVerified:true};
+    checkFirestoreSize(signature);
+    const signatureHash=hash(canonicalJson(signature));
+    for(let i=0;i<keys.length;i++){
+      const d=b.manifest.documents[i];
+      tx.put(evidencePaths[i],{key:keys[i],batchId:context.batchId,version:context.version,termId:d.termId,invoiceId:d.invoiceId,uid:identity.uid,memberId:identity.memberId,email:identity.email,
+        name:member.name,role:member.role,declarationId,time,manifestHash:b.manifestHash,originalPdfHash:d.originalPdfHash,termPdfHash:d.termPdfHash,declarationHash:record.declarationHash,
+        drawingHash:record.drawingHash,decisionsHash:record.decisionsHash,outcome:record.decisions[i],signatureHash,method:'webauthn',userVerified:true});
+    }
+    tx.put(sigPath,signature);
+    // Commitment is immutable; per-term verification keys are also persisted atomically.
+    const state={...memberState(b,identity.memberId),uid:identity.uid,time,signatureHash,receiptStatus:'pending',govStatus:'pending',declarationId};
+    tx.put(s.batchPath,{...b,memberStates:{...b.memberStates,[identity.memberId]:state}});requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
+    return {kind:'signed',time};
+  },{retryContention:true});
+  requireFiscal(result.kind!=='rejected',403,'Passkey não verificada. Solicite nova confirmação.');
+  return result;
+}
+// One immutable declaration per member, independent of other members' completion.
+async function accessBatch(req:Request,body:Data){
+ if(body.token){const s=await signer(req,body.token);return {db:s.db,b:s.batch,path:s.batchPath,memberId:s.identity.memberId};}
+ const {db}=await admin(req),path=lookup(db,'receiptPilotBatches',body.batchId);
+ return {db,b:verifyBatch((await db.get(path))?.data),path,memberId:typeof body.memberId==='string'?body.memberId:undefined};
+}
+async function loadSignature(db:FiscalFirestore,b:Data,id:string){
+ const sig=(await db.get(memberPath(db,b,id)))?.data;
+ requireFiscal(sig&&memberState(b,id).signatureHash===hash(canonicalJson(sig))&&sig.manifestHash===b.manifestHash,409,'Registro de assinatura indisponível ou divergente.');
+ return sig;
+}
+async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:string){
+ const member=membersOf(b).find(m=>m.memberId===memberId);requireFiscal(member&&!memberState(b,memberId).revokedAt&&!b.supersededBy,409,'Membro ou versão indisponível.');
+ const sig=await loadSignature(db,b,memberId),id=sig.declarationId,dp=declarationPath(db,b,memberId);
+ const existing=await db.get(dp);if(existing)return existing.data;
+ const rows=b.manifest.documents.map((d:Data,i:number)=>({termId:d.termId,nf:d.snapshot.nf,ne:d.snapshot.ne,supplier:d.snapshot.supplier,termHash:d.termPdfHash,key:sig.keys[i],outcome:sig.decisions[i]}));
+ const drive=await receiptDrive(),file=await drive.write(hash(id+':issued'),generateDeclaration({batchId:b.manifest.batchId,version:b.manifest.version,id,member:member as any,time:sig.time,manifestHash:b.manifestHash,rows}));
+ const value={id,batchId:b.manifest.batchId,version:b.manifest.version,memberId,uid:sig.uid,email:sig.email,memberName:member.name,legalName:member.legalName||member.name,manifestHash:b.manifestHash,signatureHash:memberState(b,memberId).signatureHash,file,keys:sig.keys,issuedAt:Date.now(),status:'pending'};
+ return db.transaction(async tx=>{
+   const [current,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(current?.data);
+   requireFiscal(!latest.supersededBy&&!memberState(latest,memberId).revokedAt&&memberState(latest,memberId).signatureHash===value.signatureHash,409,'Registro alterado.');
+   if(prior)return prior.data;
+   tx.put(dp,value);tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending',declarationReady:true}}});return value;
+ });
+}
+async function declarations(req:Request,body:Data){
+ const {db,b,path,memberId}=await accessBatch(req,body);
+ requireFiscal(memberId&&membersOf(b).some(m=>m.memberId===memberId),404,'Membro indisponível.');
+ const dp=declarationPath(db,b,memberId);
+ if(body.action==='declaration-generate'){await makeDeclaration(db,b,path,memberId);return {ready:true};}
+ const record=await db.get(dp);requireFiscal(record,404,'Gere a declaração individual primeiro.');
+ const d=record.data;
+ requireFiscal(d.batchId===b.manifest.batchId&&d.version===b.manifest.version&&d.memberId===memberId&&d.manifestHash===b.manifestHash&&d.signatureHash===memberState(b,memberId).signatureHash,409,'Declaração divergente.');
+ if(body.action==='declaration-download'){
+   // A member cannot download an unvalidated returned file; founder may inspect candidate.
+   const ref=body.candidate===true&&!body.token?d.archive:body.archived===true?d.status==='validated'&&d.archive:d.file;
+   requireFiscal(ref,404,'Arquivo não disponível.');
+   return pdfResponse(await (await receiptDrive()).read(ref),'Declaracao_'+d.id+(body.archived||body.candidate?'_assinada':'')+'.pdf');
+ }
+ requireFiscal(!body.token&&!b.supersededBy&&!memberState(b,memberId).revokedAt,403,'Somente o fundador pode conferir a declaração ativa.');
+ const {identity}=await admin(req);
+ if(body.action==='declaration-sped'){
+   const nup=text(body.nup,30),joinedAt=text(body.joinedAt,10);
+   requireFiscal(!b.synthetic&&d.status==='validated'&&!d.nup&&/^\d{5}\.\d{6}\/\d{4}-\d{2}$/.test(nup)&&/^\d{4}-\d{2}-\d{2}$/.test(joinedAt)&&!Number.isNaN(Date.parse(joinedAt)),422,'Referência ou declaração inválida.');
+   await db.transaction(async tx=>{const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');tx.put(dp,{...d,nup,joinedAt,spedRecordedBy:identity.uid,spedRecordedAt:Date.now()});tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),nup,joinedAt}}});});
+   return {recorded:true};
+ }
+ if(body.action==='declaration-upload'){
+   requireFiscal(d.status==='pending'&&!d.archive,409,'Declaração já devolvida.');
+   requireFiscal(typeof body.base64==='string'&&/^[A-Za-z0-9+/]+={0,2}$/.test(body.base64),422,'Arquivo inválido.');
+   const signed=Buffer.from(body.base64,'base64'),drive=await receiptDrive(),original=await drive.read(d.file);
+   const verification=await verifyArchiveIntegrity(original,signed);
+   requireFiscal(verification.signatureCount===1,422,'A declaração requer uma única assinatura Gov.br do membro.');
+   requireFiscal(matchesCertificateName(verification.signerNames[0],d.legalName),422,'Nome do certificado não corresponde ao membro da declaração. Confira a identidade antes de reenviar.');
+   const archive=await drive.write(hash(d.id+':returned'),signed);
+   await db.transaction(async tx=>{
+     const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);
+     requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');
+     tx.put(dp,{...d,archive,verification,uploadedAt:Date.now(),status:'pending-review'});
+     tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending-review',archiveHash:archive.sha256}}});
+   });return {status:'pending-review'};
+ }
+ if(body.action==='declaration-reject'){
+   const reason=text(body.reason,300);requireFiscal(d.status==='pending-review'&&d.archive,409,'PDF não está em conferência.');
+   await db.transaction(async tx=>{const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);
+     requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');
+     const {archive,verification,uploadedAt,...rest}=d;
+     tx.put(dp,{...rest,status:'pending',rejectedArchives:[...(d.rejectedArchives||[]),{archive,verification,uploadedAt,reason,rejectedAt:Date.now(),rejectedBy:identity.uid}]});
+     tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending',archiveHash:null}}});
+   });return {status:'pending'};
+ }
+ requireFiscal(body.action==='declaration-validate'&&d.status==='pending-review'&&d.archive&&d.verification?.cryptographicIntegrity===true,409,'PDF ainda não conferido.');
+ // No Gov.br API or fabricated trust result: require independent ITI validation of the
+ // exact returned bytes, identity, coverage and absence of content changes.
+ requireFiscal(body.independentValidation===true&&body.archiveHash===d.archive.sha256,422,'Confirme a conferência ITI do arquivo exato e a identidade do membro.');
+ await db.transaction(async tx=>{
+   const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);
+   requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');
+   tx.put(dp,{...d,status:'validated',validatedAt:Date.now(),validatedBy:identity.uid,validationMethod:'founder-independent-ITI-review'});
+   tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'validated'}}});
+ });return {status:'validated'};
+}
+// Recoverable, one consolidated document per operation; a large lot never triggers
+// one massive file transaction. All member slots are rendered against the same snapshot.
+async function finalizePdfs(req:Request,body:Data){
+ const {db,b,path}=await accessBatch(req,body);
+ requireFiscal(membersOf(b).some(m=>memberState(b,m.memberId).time),409,'Nenhuma assinatura registrada.');
+ const revision=signatureSet(b);
+ const target=b.manifest.documents.find((d:Data)=>b.fileRefs[d.termId]?.revision!==revision);
+ if(!target)return {ready:true};
+ const drive=await receiptDrive(),refs=b.fileRefs[target.termId];
+ requireFiscal(refs.term.sha256===target.termPdfHash,409,'Termo base divergente.');
+ const evidence:Record<string,TermEvidence>={};
+ for(const member of membersOf(b))if(memberState(b,member.memberId).time){
+   const s=await loadSignature(db,b,member.memberId),i=b.manifest.documents.findIndex((d:Data)=>d.termId===target.termId);
+   evidence[member.memberId]={name:s.name,role:s.role,time:s.time,key:s.keys[i],strokes:JSON.parse(s.drawingJson),outcome:s.decisions[i],manifestHash:b.manifestHash,drawingHash:s.drawingHash,revoked:!!memberState(b,member.memberId).revokedAt};
+ }
+ const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash},membersOf(b) as any,evidence);
+ const file=await drive.write(hash(b.manifest.batchId+':'+target.termId+':'+revision),bytes),rp=db.path('receiptPilotPdfRevisions',hash(b.manifest.batchId+':'+target.termId+':'+revision));
+ return db.transaction(async tx=>{
+   const [current,prior]=await tx.getMany([path,rp]),latest=verifyBatch(current?.data);
+   requireFiscal(signatureSet(latest)===revision,409,'Nova assinatura recebida; atualize as vias.');
+   if(latest.fileRefs[target.termId].revision===revision)return {ready:completePdfs(latest)};
+   requireFiscal(!prior,409,'Revisão divergente.');
+   tx.put(rp,{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,revision,file,previous:latest.fileRefs[target.termId].current,createdAt:Date.now()});
+   const next={...latest,fileRefs:{...latest.fileRefs,[target.termId]:{...latest.fileRefs[target.termId],current:file,revision}}};
+   checkFirestoreSize(next);tx.put(path,next);
+   return {ready:completePdfs(next),termId:target.termId};
+ });
+}
+async function sendReceipt(req:Request,body:Data){
+ const s=await signer(req,body.token),b=s.batch,id=s.identity.memberId,sig=await loadSignature(s.db,b,id);
+ requireFiscal(completePdfs(b),409,'Conclua as vias antes de enviar o comprovante.');
+ requireFiscal(process.env.EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED==='1',503,'Comprovante disponível no sistema; envio por e-mail não configurado.');
+ const lines=['HOMOLOGAÇÃO — SEM EFEITO OFICIAL','Lote: '+b.manifest.batchId,'Versão: '+b.manifest.version,'Data/hora Brasília: '+new Date(sig.time).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}),...b.manifest.documents.map((d:Data,i:number)=>'NF '+d.snapshot.nf+' | NE '+d.snapshot.ne+' | '+sig.decisions[i].result+' | '+sig.keys[i])];
+ // Gmail adapter's message ceiling is not a batch limit: exceptionally large
+ // manifests are downloadable in the declaration, with a summary in email.
+ const all=lines.join('\n'),message=all.length<=20000?all:lines.slice(0,4).join('\n')+'\n'+b.manifest.documents.length+' NFs; consulte a declaração individual para a relação completa.';
+ const from=receiptGmailFrom({synthetic:b.synthetic===true,policy:readPilotPolicy(),configured:process.env.EMPROVEX_ADMIN_DIGEST_GMAIL_FROM,institutional:HGESM_SECTOR_EMAIL});
+ await s.db.transaction(async tx=>{const {b:current}=await s.checked(tx),state=memberState(current,id);requireFiscal(state.receiptStatus==='pending',409,'Envio já solicitado.');tx.put(s.batchPath,{...current,memberStates:{...current.memberStates,[id]:{...state,receiptStatus:'sending'}}});});
+ try{
+   const messageId=await sendAdminDigestViaGmail({from,to:s.identity.email,subject:'EMPROVEX — comprovante de homologação',text:message});
+   await s.db.transaction(async tx=>{const {b:current}=await s.checked(tx);const state=memberState(current,id);requireFiscal(state.receiptStatus==='sending',409,'Estado alterado.');tx.put(s.batchPath,{...current,memberStates:{...current.memberStates,[id]:{...state,receiptStatus:'sent',messageId}}});});return {sent:true};
+ }catch{
+   await s.db.transaction(async tx=>{const {b:current}=await s.checked(tx),state=memberState(current,id);if(state.receiptStatus==='sending')tx.put(s.batchPath,{...current,memberStates:{...current.memberStates,[id]:{...state,receiptStatus:'review'}}});}).catch(()=>undefined);throw new Error('Envio não confirmado.');
+ }
+}
+function pdfResponse(bytes:Uint8Array,filename:string){return new Response(new Uint8Array(bytes),{headers:{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="'+filename+'"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
+async function getPdf(req:Request,body:Data){
+ const {db,b}=await accessBatch(req,body),doc=b.manifest.documents.find((d:Data)=>d.termId===body.termId);
+ requireFiscal(doc,404,'Termo indisponível.');
+ const files=b.fileRefs[doc.termId],kind=body.kind;
+ requireFiscal(kind==='original'||kind==='term'||kind==='signed',422,'PDF inválido.');
+ const ref:DriveRef=kind==='original'?files.original:files.current;
+ requireFiscal(files.term.sha256===doc.termPdfHash&&files.original.sha256===doc.originalPdfHash,409,'Referência divergente.');
+ if(kind==='signed')requireFiscal(files.revision===signatureSet(b),409,'Via atual pendente de geração.');
+ return pdfResponse(await (await receiptDrive()).read(ref),kind==='original'?'original.pdf':'consolidado.pdf');
+}
+async function verifyEvidence(req:Request,body:Data){
+ requireFiscal(typeof body.code==='string'&&/^[a-f0-9]{64}$/.test(body.code),404,'Código indisponível.');
+ let db:FiscalFirestore,authorizedFounder=false,google:any;
+ try{({db}=await admin(req));authorizedFounder=true;}
+ catch{google=await verifyReceiptPilotGoogle(req);db=await FiscalFirestore.open(scope(google.uid));await activeScope(db);}
+ const record=await db.get(db.path('receiptPilotEvidence',body.code)),e=record?.data;
+ requireFiscal(e&&e.key===body.code,404,'Registro indisponível.');
+ const b=verifyBatch((await db.get(lookup(db,'receiptPilotBatches',e.batchId)))?.data),state=memberState(b,e.memberId);
+ requireFiscal(authorizedFounder||(!state.revokedAt&&e.uid===google.uid&&e.email===google.email),404,'Registro indisponível.');
+ requireFiscal(e.version===b.manifest.version&&e.manifestHash===b.manifestHash&&e.key===termSignatureKey({batchId:e.batchId,version:e.version,memberId:e.memberId,termId:e.termId})&&e.declarationId===declarationKey({batchId:e.batchId,version:e.version,memberId:e.memberId}),409,'Registro divergente.');
+ const term=b.manifest.documents.find((d:Data)=>d.termId===e.termId);requireFiscal(term?.termPdfHash===e.termPdfHash&&term.originalPdfHash===e.originalPdfHash,409,'Termo divergente.');
+ const sig=await loadSignature(db,b,e.memberId),d=(await db.get(declarationPath(db,b,e.memberId)))?.data;
+ const termIndex=b.manifest.documents.findIndex((doc:Data)=>doc.termId===e.termId);
+ requireFiscal(e.signatureHash===state.signatureHash&&sig.keys[termIndex]===e.key&&canonicalJson(sig.decisions[termIndex])===canonicalJson(e.outcome)&&sig.name===e.name&&sig.role===e.role&&sig.time===e.time&&(!d||d.id===e.declarationId&&d.keys.includes(e.key)&&d.signatureHash===state.signatureHash),409,'Vínculo da declaração divergente.');
+ const validated=d?.status==='validated'&&!state.revokedAt;
+ if(body.action==='verify-declaration'){
+   requireFiscal(validated&&d.archive,404,'Confirmação Gov.br pendente ou revogada.');
+   return pdfResponse(await (await receiptDrive()).read(d.archive),'Declaracao_'+d.id+'_assinada.pdf');
+ }
+ return {code:e.key,batchId:e.batchId,version:e.version,termId:e.termId,termHash:e.termPdfHash,manifestHash:e.manifestHash,declarationId:e.declarationId,name:e.name,role:e.role,time:e.time,method:'Google + WebAuthn (Passkey)',outcome:e.outcome.result,superseded:!!b.supersededBy,revoked:!!state.revokedAt,govStatus:validated?'validated':'pending',archiveHash:validated?d.archive.sha256:null,validationMethod:validated?d.validationMethod:null};
+}
+async function revokeMember(req:Request,body:Data){
+ const {db,b,path,memberId}=await accessBatch(req,body);
+ requireFiscal(!body.token&&memberId&&membersOf(b).some(m=>m.memberId===memberId),403,'Membro indisponível.');
+ const reason=text(body.reason,300);
+ await db.transaction(async tx=>{const [live]=await tx.getMany([path]),latest=verifyBatch(live?.data),state=memberState(latest,memberId);requireFiscal(!state.revokedAt,409,'Acesso já revogado.');tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...state,revokedAt:Date.now(),revocationReason:reason}}});});
+ return {revoked:true};
+}
+async function reports(req:Request,body:Data){
+ const {db}=await admin(req);
+ if(body.action==='report-list')return db.transaction(async tx=>(await tx.list('receiptPilotReports')).map(r=>({id:r.data.id,period:r.data.period,createdAt:r.data.createdAt,sha256:r.data.file.sha256})));
+ if(body.action==='report-download'){
+   const r=await db.get(lookup(db,'receiptPilotReports',body.reportId));requireFiscal(r,404,'Relatório indisponível.');
+   return pdfResponse(await (await receiptDrive()).read(r.data.file),'Relatorio_Gerencial_'+r.data.period.from+'_'+r.data.period.to+'.pdf');
+ }
+ const {from,to,kind}=body.period||{};
+ requireFiscal(typeof from==='string'&&typeof to==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(from)&&/^\d{4}-\d{2}-\d{2}$/.test(to)&&['weekly','fortnightly','monthly'].includes(kind),422,'Período inválido.');
+ const start=Date.parse(from+'T00:00:00-03:00'),end=Date.parse(to+'T23:59:59-03:00');
+ const maxDays=kind==='weekly'?7:kind==='fortnightly'?15:31;
+ requireFiscal(Number.isFinite(start)&&Number.isFinite(end)&&end>=start&&end-start<maxDays*86400000,422,'Período inválido.');
+ const batches=await db.transaction(tx=>tx.list('receiptPilotBatches')),rows:ReportRow[]=[];
+ for(const entry of batches){
+   const b=verifyBatch(entry.data);if(b.supersededBy||b.createdAt<start||b.createdAt>end)continue;
+   const signatures=await Promise.all(membersOf(b).map(async m=>memberState(b,m.memberId).time?loadSignature(db,b,m.memberId):null));
+   b.manifest.documents.forEach((d:Data,i:number)=>{
+     const decisions=signatures.map(s=>s?.decisions[i]?.result||'pending');
+     const result=decisions.includes('returned')?'returned':decisions.includes('reservation')?'reservation':decisions.includes('pending')?'pending':'confirmed';
+     const note=membersOf(b).map((m,j)=>m.name+' — '+decisions[j]+' / Gov.br '+(memberState(b,m.memberId).govStatus==='validated'?'validada':'pendente')).join('\n');
+     rows.push({batchId:b.manifest.batchId,version:b.manifest.version,termId:d.termId,snapshot:d.snapshot,outcome:{termId:d.termId,result,note}});
+   });
+ }
+ requireFiscal(rows.length>0,422,'Nenhum termo no período.');
+ const id=hash(canonicalJson({from,to,kind,rows})),path=db.path('receiptPilotReports',id);
+ if(await db.get(path))return {id};
+ const file=await (await receiptDrive()).write(hash(id+':report'),generateReport({from,to,kind},rows,id));
+ await db.transaction(async tx=>{if(!(await tx.getMany([path]))[0])tx.put(path,{id,period:{from,to,kind},createdAt:Date.now(),file});});return {id};
+}
+
+async function designationEmails(req:Request,body:Data){
+  const {db}=await admin(req);
+  const path=lookup(db,'comissoes',body.commissionId),commission=await db.get(path);
+  requireFiscal(commission,404,'Designação não localizada.');
+  const c=commission.data as Comissao, count=1+c.auxiliares.length;
+  // Snapshot hash intentionally excludes unrelated operational data.
+  const revision=designationRevision(c);
+  const metadata=db.path('receiptPilotDesignations',hash(c.id+':'+revision));
+  if(body.action==='designation-emails')return {revision,emails:(await db.get(metadata))?.data.emails||Array(count).fill('')};
+  requireFiscal(body.revision===revision&&Array.isArray(body.emails)&&body.emails.length===count,409,'Designação alterada.');
+  const emails=body.emails.map((email:unknown)=>{requireFiscal(typeof email==='string'&&email.length<=254,422,'E-mail inválido.');const normalized=email.trim().toLowerCase();requireFiscal(!normalized||/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(normalized),422,'E-mail inválido.');return normalized;});
+  requireFiscal(new Set(emails.filter(Boolean)).size===emails.filter(Boolean).length,422,'Cada membro deve ter uma conta individual.');
+  await db.transaction(async tx=>{const [live]=await tx.getMany([path,metadata]);requireFiscal(live?.updateTime===commission.updateTime,409,'Designação alterada.');tx.put(metadata,{commissionId:c.id,revision,emails,updatedAt:Date.now()});});
+  return {saved:true};
+}
+
+export async function execute(req:Request,body:Data){
+  readPilotPolicy();requireFiscal(!!process.env.PRISMA_FUNDADOR_UID&&process.env.PRISMA_WORKSPACE===PILOT_WORKSPACE_ID&&process.env.PRISMA_UG===PILOT_UG,403,'Escopo do piloto não configurado.');assertRequestOrigin(req.headers.get('origin'));
+  switch(body.action){
+    case 'status': {await admin(req);return {enabled:true};}
+    case 'admin-list': {const {db}=await admin(req);return {emails:readPilotPolicy().emails,designatedEnabled:readPilotPolicy().designated,batches:await db.transaction(async tx=>(await tx.list('receiptPilotBatches')).map(r=>publicBatch(verifyBatch(r.data))))};}
+    case 'designation-emails':case 'designation-save':return designationEmails(req,body);
+    case 'create': return createBatch(req,body);
+    case 'invite': return issueInvite(req,body);
+    case 'view':{const s=await signer(req,body.token),view=publicBatch(s.batch,s.identity.memberId);if(view.signature){const sig=await loadSignature(s.db,s.batch,s.identity.memberId);Object.assign(view.signature,{decisions:sig.decisions,keys:sig.keys});}return {...view,hasPasskey:!!await s.db.get(credentials(s.db,s.identity.uid))};}
+    case 'begin': return beginPasskey(req,body);
+    case 'finish': return finishPasskey(req,body);
+    case 'finalize-pdfs':return finalizePdfs(req,body);
+    case 'send-receipt':return sendReceipt(req,body);
+    case 'pdf':return getPdf(req,body);
+    case 'report-list':case 'report-create':case 'report-download':return reports(req,body);
+    case 'declaration-generate':case 'declaration-download':case 'declaration-upload':case 'declaration-validate':case 'declaration-reject':case 'declaration-sped':return declarations(req,body);
+    case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
+    case 'revoke':return revokeMember(req,body);
+    default:requireFiscal(false,400,'Ação desconhecida.');
+  }
+}

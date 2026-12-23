@@ -138,6 +138,8 @@ jobs:
           env_updates=()
           backup_enabled=0
           d4_enabled=0
+          receipt_enabled=0
+          receipt_secret_args=()
           pilot=ops/cloud-run/backup-copy-pilot.json
           if [[ -f "$pilot" ]] && jq -e '.enabled == true' "$pilot" >/dev/null; then
             jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark"' "$pilot" >/dev/null
@@ -172,8 +174,36 @@ jobs:
             env_updates+=("PRISMA_D4_PREVIEW=$preview_enabled")
             env_updates+=("PRISMA_D4_ENABLED=1" "PRISMA_D4_FOUNDER_UID=$founder_uid" "PRISMA_D4_OPERATIONAL=$operational_enabled")
           fi
+          receipt=ops/cloud-run/receipt-pilot.json
+          if [[ -f "$receipt" ]] && jq -e '.enabled == true' "$receipt" >/dev/null; then
+            jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark" and .mode == "founder-synthetic-only" and .gmailEnabled == true' "$receipt" >/dev/null
+            founder_uid="$(sed -nE 's/^- UID atual: `([A-Za-z0-9_-]{6,128})`.*/\1/p' docs/FOUNDER_PASSWORD_ONLY_CUTOVER_20261030.md)"
+            [[ "$founder_uid" =~ ^[A-Za-z0-9_-]{6,128}$ ]] || exit 1
+            echo "::add-mask::$founder_uid"
+            # Reuse, but never change, the currently authorized fiscal workspace.
+            jq -e --arg uid "$founder_uid" '
+              ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_FUNDADOR_UID" and .value==$uid)] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_WORKSPACE" and .value=="hgesm-aprov")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_UG" and .value=="160416")] | length)==1
+            ' "${RUNNER_TEMP}/before.json" >/dev/null
+            receipt_enabled=1
+            env_updates+=("EMPROVEX_RECEIPT_PILOT_ENABLED=1" "EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED=0" "EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED=0" "EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED=1")
+            # The founder provisioned version 1 directly in Secret Manager.
+            # Reference only; the workflow never accesses the secret values.
+            receipt_secret_args=(
+              "EMPROVEX_RECEIPT_DRIVE_FOLDER_ID=emprovex-receipt-drive-folder-id:1"
+              "EMPROVEX_RECEIPT_DRIVE_CLIENT_ID=emprovex-receipt-drive-client-id:1"
+              "EMPROVEX_RECEIPT_DRIVE_CLIENT_SECRET=emprovex-receipt-drive-client-secret:1"
+              "EMPROVEX_RECEIPT_DRIVE_REFRESH_TOKEN=emprovex-receipt-drive-refresh-token:1"
+              "EMPROVEX_RECEIPT_PILOT_GOOGLE_EMAILS=emprovex-receipt-pilot-google-emails:1"
+              "EMPROVEX_RECEIPT_PILOT_SIGNER_NAME=emprovex-receipt-pilot-signer-name:1"
+            )
+          fi
           if (( ${#env_updates[@]} )); then
             pilot_args=(--update-env-vars="$(IFS=,; echo "${env_updates[*]}")")
+          fi
+          if (( receipt_enabled )); then
+            pilot_args+=(--update-secrets="$(IFS=,; echo "${receipt_secret_args[*]}")")
           fi
           gcloud run deploy "${SERVICE}" \
             --project="${PROJECT}" --region="${REGION}" \
@@ -203,6 +233,25 @@ jobs:
             ' "${RUNNER_TEMP}/after.json" >/dev/null
             env_filter="$env_filter"' | map(select(.name!="PRISMA_D4_ENABLED" and .name!="PRISMA_D4_FOUNDER_UID" and .name!="PRISMA_D4_OPERATIONAL" and .name!="PRISMA_D4_PREVIEW"))'
           fi
+          if (( receipt_enabled )); then
+            jq -e '
+              ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_ENABLED" and .value=="1")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED" and .value=="0")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED" and .value=="0")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED" and .value=="1")] | length)==1
+            ' "${RUNNER_TEMP}/after.json" >/dev/null
+            for entry in "${receipt_secret_args[@]}"; do
+              name="${entry%%=*}"
+              ref="${entry#*=}"
+              secret="${ref%:*}"
+              key="${ref##*:}"
+              jq -e --arg name "$name" --arg secret "$secret" --arg key "$key" '
+                [.spec.template.spec.containers[0].env[]? | select(.name==$name and .valueFrom.secretKeyRef.name==$secret and .valueFrom.secretKeyRef.key==$key and (has("value")|not))] | length==1
+              ' "${RUNNER_TEMP}/after.json" >/dev/null
+            done
+            env_filter="$env_filter"' | map(select(.name!="EMPROVEX_RECEIPT_PILOT_ENABLED" and .name!="EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED" and .name!="EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED" and .name!="EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED" and .name!="EMPROVEX_RECEIPT_DRIVE_FOLDER_ID" and .name!="EMPROVEX_RECEIPT_DRIVE_CLIENT_ID" and .name!="EMPROVEX_RECEIPT_DRIVE_CLIENT_SECRET" and .name!="EMPROVEX_RECEIPT_DRIVE_REFRESH_TOKEN" and .name!="EMPROVEX_RECEIPT_PILOT_GOOGLE_EMAILS" and .name!="EMPROVEX_RECEIPT_PILOT_SIGNER_NAME"))'
+          fi
+          echo "RECEIPT_PILOT_ACTIVE=$receipt_enabled" >> "${GITHUB_ENV}"
           if ! cmp -s \
             <(jq -Sc "$env_filter" "${RUNNER_TEMP}/before.json") \
             <(jq -Sc "$env_filter" "${RUNNER_TEMP}/after.json"); then
@@ -288,6 +337,38 @@ jobs:
           }
           curl --fail --silent --show-error --max-time 20 \
             "${PREVIEW_URL}/branding/emprovex-dark-transparent.png?v=20261102-r4" > /dev/null
+      - name: Obtain short-lived ID token for receipt preflight (no secret access)
+        if: env.RECEIPT_PILOT_ACTIVE == '1'
+        id: receipt-oidc
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.PROJECT }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+          token_format: id_token
+          id_token_audience: https://emprovex.com.br/api/ops/receipt-pilot-preflight
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Confirm founder-only receipt pilot on candidate runtime
+        if: env.RECEIPT_PILOT_ACTIVE == '1'
+        shell: bash
+        env:
+          RECEIPT_ID_TOKEN: ${{ steps.receipt-oidc.outputs.id_token }}
+        run: |
+          set -euo pipefail
+          [[ -n "$RECEIPT_ID_TOKEN" ]]
+          [[ "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "${PREVIEW_URL}/api/ops/receipt-pilot-preflight")" == 401 ]]
+          [[ "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://emprovex.com.br' -H 'Content-Type: application/json' --data '{"action":"status"}' "${PREVIEW_URL}/api/comissoes-recebimento")" == 401 ]]
+          curl -fSs --max-time 90 -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "${PREVIEW_URL}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-ready.json"
+          jq -e --arg revision "$REVISION" '.ready==true and .scope=="founder-synthetic-only" and .drive=="private" and .gmail=="verified" and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
+          echo "Receipt pilot: UID/workspace/UG, private Drive OAuth, Gmail sender and unauthenticated denial verified."
+
+      - name: Record the ready zero-traffic candidate
+        shell: bash
+        run: |
+          set -euo pipefail
           {
             echo "## EMPROVEX — candidate ready (zero traffic)"
             echo "- Main SHA: \`${SOURCE_SHA}\`"

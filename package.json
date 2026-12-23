@@ -284,6 +284,10 @@
     "test:core-lean-r2-w4-v3": "node scripts/ci-lean-w1-v3.mjs independent-v3"
   },
   "dependencies": {
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
     "clsx": "^2.1.1",
     "firebase": "^10.12.2",
     "framer-motion": "^11.11.17",
@@ -296,9 +300,7 @@
     "pdf-lib": "^1.17.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^2.5.4",
-    "@zxing/browser": "^0.1.5",
-    "@zxing/library": "^0.21.3"
+    "tailwind-merge": "^2.5.4"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0-alpha.0",

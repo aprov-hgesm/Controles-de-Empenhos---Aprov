@@ -55,6 +55,7 @@ const EleonorExperience = lazy(() =>
   }))
 );
 
+
 const CalendarEvents = lazy(() => import('../../features/calendario-eventos/CalendarEvents').then(module => ({default:module.CalendarEvents})));
 
 
@@ -134,6 +135,17 @@ export default function Home() {
     if (founderIntegration && activeTab === 'eleonor') setActiveTab('painel');
   }, [founderIntegration, activeTab, setActiveTab]);
   const calendarEnabled = founderIntegration && workspaceContext.status === 'sector' && workspaceContext.ug === '160416';
+  const [receiptPilotUid,setReceiptPilotUid] = useState<string|null>(null);
+  const receiptsEnabled=calendarEnabled && !!user && receiptPilotUid===user.uid;
+  useEffect(()=>{
+    let active=true;
+    setReceiptPilotUid(null);
+    if(calendarEnabled&&user)void user.getIdToken().then(token=>fetch('/api/comissoes-recebimento',{
+      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'status'}),cache:'no-store'
+    })).then(r=>{if(active&&r.ok)setReceiptPilotUid(user.uid);}).catch(()=>undefined);
+    return ()=>{active=false;};
+  },[calendarEnabled,user]);
+  useEffect(()=>{if(activeTab==='comissoes_recebimento'&&!receiptsEnabled)setActiveTab('painel');},[activeTab,receiptsEnabled,setActiveTab]);
   const currentBillingIdentity = user && !loadingAuth
     ? user.uid + ':' + (workspaceContext.status === 'sector'
         ? workspaceContext.workspaceId + ':' + (workspaceContext.ug ?? '')
@@ -385,6 +397,7 @@ export default function Home() {
           activeTab={activeTab}
           founderIntegration={founderIntegration}
           calendarEnabled={calendarEnabled}
+          receiptsEnabled={receiptsEnabled}
           open={sidebarOpen}
           userDisplayName={user?.displayName || (workspaceContext.status === 'sector' ? workspaceContext.workspaceName : '') || 'Operador EMPROVEX'}
           noticeCount={pendingNoticeCount}
@@ -465,6 +478,7 @@ export default function Home() {
                 setTempNSValue={setTempNSValue}
                 showToast={showToast}
                 surfaceReady={activeOperationalDataReady}
+                receiptsEnabled={receiptsEnabled}
               />
               ) : null}
             </Suspense>

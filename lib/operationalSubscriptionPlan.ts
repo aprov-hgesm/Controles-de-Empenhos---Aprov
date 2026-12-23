@@ -10,7 +10,8 @@ export type OperationalActiveTab =
   | 'cronogramas'
   | 'avisos'
   | 'eleonor'
-  | 'calendario_eventos';
+  | 'calendario_eventos'
+  | 'comissoes_recebimento';
 
 export type RealtimeOperationalCollection =
   | 'empenhos'
@@ -97,6 +98,9 @@ const PLAN_BY_TAB: Record<OperationalActiveTab, OperationalSubscriptionPlan> = {
     invoices: false,
     comissoes: false,
     cronogramas: false,
+  },
+  comissoes_recebimento: {
+    empenhos: false, alerts: false, invoices: true, comissoes: true, cronogramas: false,
   },
   calendario_eventos: {
     empenhos: false, alerts: false, invoices: false, comissoes: false, cronogramas: false,

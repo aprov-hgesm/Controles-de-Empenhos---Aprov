@@ -36,12 +36,14 @@ export type AppTab =
   | 'cronogramas'
   | 'avisos'
   | 'eleonor'
-  | 'calendario_eventos';
+  | 'calendario_eventos'
+  | 'comissoes_recebimento';
 
 interface AppSidebarProps {
   activeTab: AppTab;
   founderIntegration?: boolean;
   calendarEnabled?: boolean;
+  receiptsEnabled?: boolean;
   open: boolean;
   userDisplayName: string;
   noticeCount?: number | null;
@@ -57,6 +59,7 @@ export function AppSidebar({
   activeTab,
   founderIntegration = false,
   calendarEnabled = false,
+  receiptsEnabled = false,
   open,
   userDisplayName,
   noticeCount = 0,
@@ -205,6 +208,16 @@ export function AppSidebar({
                 <FileText className="w-5 h-5" aria-hidden="true" />
                 <span>Notas Fiscais</span>
               </button>
+
+              {receiptsEnabled && <button type="button" data-testid="nav-comissoes-recebimento"
+                onClick={() => onNavigate('comissoes_recebimento')}
+                className="emprovex-sidebar-nav-item"
+                data-active={activeTab === 'comissoes_recebimento' ? 'true' : 'false'}
+                aria-current={activeTab === 'comissoes_recebimento' ? 'page' : undefined}>
+                <span className={beamStyles.beam} data-emprovex-nav-beam="true" aria-hidden="true" />
+                <FileText className="w-5 h-5" aria-hidden="true" />
+                <span>Comissões de Recebimento</span>
+              </button>}
 
               <button
                 onClick={() => onNavigate('itens')}
