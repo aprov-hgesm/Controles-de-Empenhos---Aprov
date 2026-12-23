@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { CheckCircle2, Clock, ShieldCheck, AlertTriangle, type LucideIcon } from 'lucide-react';
 
-export const receiptButton='inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#00288e] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50';
-export const receiptSecondary='inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-[#00288e] hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50';
+export const receiptButton='inline-flex cursor-pointer disabled:cursor-not-allowed min-h-11 items-center justify-center gap-2 rounded-xl bg-[#00288e] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50';
+export const receiptSecondary='inline-flex cursor-pointer disabled:cursor-not-allowed min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-[#00288e] hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50';
 export const receiptField='w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600';
 export const receiptPanel='min-w-0 rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-sm space-y-4 sm:p-5';
 export const receiptHero='overflow-hidden rounded-2xl bg-gradient-to-br from-[#071b39] via-[#00288e] to-[#174ea6] p-5 text-white shadow-lg sm:p-7';
