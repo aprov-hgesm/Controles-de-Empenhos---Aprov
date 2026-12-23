@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 export type Snapshot = {
   nf:string; ne:string; supplier:string; date:string; total:number; commission:string; bi:string;
   items:{code?:string; description:string; unit:string; quantity:number; unitPrice:number; total:number}[];
-  neDate?:string; neTotal?:number; invoiceSupplier?:string; receiptNumber?:number|string; receiptYear?:number;
+  sourceFingerprint?:string; neDate?:string; neTotal?:number; invoiceSupplier?:string; receiptNumber?:number|string; receiptYear?:number;
 };
 export type Outcome = {termId:string; result:string; note:string};
 export const resultLabel = (result:string) => ({confirmed:'Confirmado (homologação)',reservation:'Com ressalva',returned:'Devolvido',pending:'Pendente'}[result] || 'Pendente');

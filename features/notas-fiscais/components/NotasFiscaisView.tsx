@@ -7,6 +7,7 @@ import { NfEmpenhoPicker } from './NfEmpenhoPicker';
 import { InvoiceDocumentActions } from '../../../components/InvoiceDocumentActions';
 import { InvoiceMirrorDocumentActions } from '../../../components/InvoiceMirrorDocumentActions';
 import { TermoRecebimentoActions } from '../../../components/TermoRecebimentoActions';
+import { InvoiceReceiptCard, type InvoiceReceiptEntry } from '../../receipt-pilot/InvoiceReceiptCard';
 import { MAX_INVOICE_PDF_BYTES } from '../../../lib/invoiceDocuments';
 import { getInvoiceRecordKey } from '../../../lib/invoiceIdentity';
 import { isValidOptionalSpedNup, normalizeSpedNup } from '../../../lib/spedNup';
@@ -142,19 +143,22 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
   const [historyTruncated, setHistoryTruncated] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [summaryCounts, setSummaryCounts] = useState<{ total: number; completed: number | null; hotHistoryReady: boolean } | null>(null);
-  const [receiptIndex,setReceiptIndex] = useState<Record<string,{invoiceId:string;batchId:string;termId:string;synthetic:boolean;signed:number;totalMembers:number;pdfReady:boolean}>>({});
+  const [receiptIndex,setReceiptIndex] = useState<Record<string,InvoiceReceiptEntry>>({});
+  const receiptRefreshRef = useRef<()=>void>(()=>{});
   React.useEffect(() => {
     if (!commissionMigrated || !founderOdEnabled || !user || nfSubTab !== 'acompanhar') { setReceiptIndex({}); return; }
-    let active=true;
-    const refresh=async()=>{try{
+    let active=true,inFlight=false;
+    const refresh=async()=>{if(!active||inFlight||document.visibilityState==='hidden')return;inFlight=true;try{
       const {requestPilot}=await import('../../receipt-pilot/client');
-      const entries=await requestPilot(user,{action:'invoice-index'});
-      if(active)setReceiptIndex(Object.fromEntries(entries.map((e:any)=>[e.invoiceId,e])));
-    }catch{if(active)setReceiptIndex({});}};
+      const entries:InvoiceReceiptEntry[]=await requestPilot(user,{action:'invoice-index'},false,false,20000);
+      if(active)setReceiptIndex(previous=>{const next=Object.fromEntries(entries.map(e=>[e.invoiceId,e]));return JSON.stringify(previous)===JSON.stringify(next)?previous:next;});
+    }catch{/* Preserve last confirmed state; traditional action rechecks lock directly. */}finally{inFlight=false;}};
+    receiptRefreshRef.current=()=>void refresh();
     void refresh();
     const onFocus=()=>void refresh();
-    window.addEventListener('focus',onFocus);
-    return ()=>{active=false;window.removeEventListener('focus',onFocus);};
+    const timer=window.setInterval(onFocus,20000);
+    window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onFocus);
+    return ()=>{active=false;receiptRefreshRef.current=()=>{};window.clearInterval(timer);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
   },[commissionMigrated,founderOdEnabled,user,nfSubTab]);
 
   const loadCompleteHistory = React.useCallback(async () => {
@@ -790,14 +794,16 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               </div>
                               <div className="flex items-center gap-1.5 border-l pl-3 border-gray-100">
                                 <button
-                                  onClick={() => { setNfPdfFile(null); handleEditInvoice(inv); }}
+                                  disabled={!!receiptRemessa}
+                                  onClick={() => { if(!receiptRemessa){setNfPdfFile(null); handleEditInvoice(inv);} }}
                                   className="p-2 text-[#00288e] hover:bg-blue-50 rounded-xl transition-all active:scale-95 border border-blue-50 hover:border-blue-100"
                                   title="Editar Nota Fiscal"
                                 >
                                   <Edit className="w-4 h-4" />
                                 </button>
                                 <button
-                                  onClick={() => handleDeleteInvoice(inv)}
+                                  disabled={!!receiptRemessa}
+                                  onClick={() => {if(!receiptRemessa)handleDeleteInvoice(inv);}}
                                   className="p-2 text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95 border border-rose-50 hover:border-rose-100"
                                   title="Excluir Nota Fiscal"
                                 >
@@ -826,11 +832,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               onDocumentUploaded={handleInvoiceAuthenticityUploaded}
                               onNotify={showToast}
                             />
-                            {requiresTR ? (
-                              <TermoRecebimentoActions
-                                invoice={inv}
-                                onAction={handleTermoRecebimentoAction}
-                              />
+                            {(requiresTR || !!receiptRemessa) ? (
+                              commissionMigrated && founderOdEnabled ? <InvoiceReceiptCard invoice={inv} receipt={receiptRemessa} user={user} onAction={handleTermoRecebimentoAction} onNotify={showToast} onRefresh={()=>receiptRefreshRef.current()}/>
+                              : <TermoRecebimentoActions invoice={inv} onAction={handleTermoRecebimentoAction}/>
                             ) : (
                               <section className="bg-white/80 backdrop-blur-md p-5 rounded-2xl border border-emerald-100 shadow-sm">
                                 <div className="flex items-start gap-3">
@@ -995,20 +999,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                             </div>
                           </div>
 
-                          {receiptRemessa && <section data-testid="nf-remessa-signatures" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3">
-                            <div><p className="text-xs font-black text-amber-900 uppercase">{testRemessa ? 'Na Comissão de Recebimento — homologação' : 'Remessa de recebimento'}</p>
-                              <p className="text-xs font-semibold text-amber-800">{receiptRemessa.signed}/{receiptRemessa.totalMembers} campos de assinatura registrados{testRemessa ? ' · sem efeito oficial. Localidade real preservada.' : ''}</p>
-                              {testRemessa && <p className="text-xs text-amber-700">Encerre a homologação nas Comissões para liberar a nota ao fluxo administrativo.</p>}
-                            </div>
-                            <button type="button" className="px-4 py-2 rounded-xl bg-[#00288e] text-white text-xs font-bold disabled:opacity-50" disabled={consolidatingInvoiceId!==null} onClick={async()=>{
-                              setConsolidatingInvoiceId(inv.id);
-                              try{const {openPdf}=await import('../../receipt-pilot/client');
-                                if(receiptRemessa.signed&&!receiptRemessa.pdfReady)throw new Error('Atualize os consolidados na aba Comissões de Recebimento.');
-                                await openPdf(user,{action:'pdf',batchId:receiptRemessa.batchId,termId:receiptRemessa.termId,kind:receiptRemessa.signed?'signed':'term'},'HOMOLOGACAO_NF_'+inv.id+'.pdf');
-                              }catch(e){showToast(e instanceof Error?e.message:'PDF indisponível.','error');}finally{setConsolidatingInvoiceId(null);}
-                            }}><FileDown className="w-4 h-4 inline mr-2"/>{testRemessa?'Baixar consolidado de homologação':'Baixar consolidado da remessa'}</button>
-                          </section>}
-                          <div className="mt-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-blue-50/80 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                          {!receiptRemessa && <div className="mt-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-blue-50/80 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                             <div>
                               <p className="text-xs font-black text-[#001453] uppercase tracking-wider">Documento de Liquidação Consolidada</p>
                               <p className="text-xs text-gray-600 font-medium mt-1">
@@ -1019,9 +1010,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                             </div>
                             <button
                               type="button"
-                              disabled={consolidatingInvoiceId !== null}
+                              disabled={!!receiptRemessa || consolidatingInvoiceId !== null}
                               onClick={async () => {
-                                if (consolidatingInvoiceId) return;
+                                if (receiptRemessa || consolidatingInvoiceId) return;
                                 setConsolidatingInvoiceId(inv.id);
                                 try {
                                   await handleDownloadLiquidacaoConsolidada(inv);
@@ -1032,9 +1023,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               className="h-11 px-5 bg-[#00288e] hover:bg-[#001e6a] text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 disabled:cursor-wait whitespace-nowrap"
                             >
                               {consolidatingInvoiceId === inv.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-                              {consolidatingInvoiceId === inv.id ? 'Consolidando PDFs…' : 'Gerar e Baixar Consolidado'}
+                              {receiptRemessa ? 'Use o PDF da remessa acima' : consolidatingInvoiceId === inv.id ? 'Consolidando PDFs…' : 'Gerar e Baixar Consolidado'}
                             </button>
-                          </div>
+                          </div>}
                         </div>
                         );
                       });

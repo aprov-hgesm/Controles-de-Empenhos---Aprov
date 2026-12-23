@@ -24,6 +24,7 @@ type ToastType='success'|'error'|'info';
 interface DocumentActionsContext {
   user: User|null;
   founderOdEnabled?: boolean;
+  receiptPilotEnabled?: boolean;
   invoices: Invoice[];
   setInvoices: React.Dispatch<React.SetStateAction<Invoice[]>>;
   comissoes: Comissao[];
@@ -46,6 +47,13 @@ export function useDocumentActions(context:DocumentActionsContext){
   };
 
   const buildTermoRecebimentoPdf = async (inv: Invoice) => {
+    if(context.receiptPilotEnabled&&user){
+      // The last UI snapshot may be out of date. Check the active lock again before any
+      // traditional TR assignment or regeneration (also used by the legacy consolidated PDF).
+      const {requestPilot}=await import('../../receipt-pilot/client');
+      const status=await requestPilot(user,{action:'invoice-lock-status',invoiceId:getInvoiceRecordKey(inv)},false,false,20000);
+      if(status.active){showToast('Há remessa ativa para esta NF. Use o PDF atualizado da remessa; encerre ou substitua a remessa antes de gerar outro termo.','info');return;}
+    }
     const targetEmp = empenhos.find((emp) => emp.id === inv.empenhoId);
     if (!targetEmp) {
       showToast('Não foi possível localizar o empenho vinculado à Nota Fiscal.', 'error');

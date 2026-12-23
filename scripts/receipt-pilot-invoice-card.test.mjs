@@ -1,0 +1,62 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {receiptSourceFingerprint,deriveInvoiceReceiptStatus} from '../lib/server/receipt-pilot/invoiceDocumentIdentity.mjs';
+const invoice={id:'1',empenhoId:'NE1',supplier:'Fornecedor',issueDate:'2026-12-22',totalValue:20,items:[{itemId:'i',quantity:2,subtotal:20}],termoNumero:12,termoEmissaoDate:'2026-12-23',notaFiscalPdf:{id:'pdf',size:100,storage:{sha256:'a'.repeat(64),objectKey:'doc'}}};
+const ne={id:'NE1',supplier:'Fornecedor',date:'2026-11-22',items:[{id:'i',quantity:10,unitPrice:10,name:'Material',unit:'KG',received:2}]};
+test('receipt snapshot detects changed TR date, data and PDF but excludes ordinary locality/balance movement',()=>{
+ const base=receiptSourceFingerprint(invoice,ne);
+ assert.equal(base,receiptSourceFingerprint({...invoice,localizacaoAtual:'TESOURARIA',tesourariaDate:'2026-12-24'}, {...ne,items:[{...ne.items[0],received:5}]}));
+ for(const change of [{termoEmissaoDate:'2026-12-24'},{totalValue:22},{notaFiscalPdf:{...invoice.notaFiscalPdf,storage:{...invoice.notaFiscalPdf.storage,sha256:'b'.repeat(64)}}},{items:[{...invoice.items[0],quantity:3}]}])assert.notEqual(base,receiptSourceFingerprint({...invoice,...change},ne));
+ assert.notEqual(base,receiptSourceFingerprint(invoice,{...ne,items:[{...ne.items[0],name:'Diferente'}]}));
+});
+test('four signatures, partial, revoked and returned stay distinct from declarations and latest PDF',()=>{
+ const pending={time:null,govStatus:'pending'},signed={time:1,govStatus:'pending'},archived={time:2,govStatus:'archived'};
+ const partial=deriveInvoiceReceiptStatus([signed,pending,pending,pending],['confirmed',null,null,null],false,true);
+ assert.equal(partial.signed,1);assert.equal(partial.allSigned,false);assert.equal(partial.pdfReady,false);
+ const full=deriveInvoiceReceiptStatus([signed,signed,signed,signed],Array(4).fill('confirmed'),true,true);
+ assert.equal(full.allSigned,true);assert.equal(full.allConfirmed,true);assert.equal(full.allDeclarations,false);assert.equal(full.synthetic,true);
+ const exception=deriveInvoiceReceiptStatus([archived,archived,archived,archived],['confirmed','reservation','confirmed','returned'],true,true);
+ assert.equal(exception.hasException,true);assert.equal(exception.allConfirmed,false);assert.equal(exception.allDeclarations,true);
+ const revoked=deriveInvoiceReceiptStatus([archived,{...archived,revokedAt:3},signed,signed],Array(4).fill('confirmed'),false,true);
+ assert.equal(revoked.signed,3);assert.equal(revoked.allSigned,false);assert.equal(revoked.govArchived,1);
+});
+test('latest consolidated PDF checks lock, fingerprint and exact signature revision before returning; traditional path rechecks active remessa',()=>{
+ const service=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
+ assert.match(service,/case 'invoice-current-pdf':return currentInvoicePdf/);
+ assert.match(service,/await finalizePdfs\(req,\{batchId:b.manifest.batchId,termId:term.termId\}\)/);
+ assert.match(service,/signatureSet\(confirmed.b\)!==currentRevision/);
+ assert.match(service,/await assertReceiptSourceCurrent\(db,id,term\);\s*const confirmed=await activeInvoiceReceipt/);
+ assert.match(service,/requireFiscal\(b.synthetic===true,403/);
+ const actions=readFileSync('features/relatorios/hooks/useDocumentActions.ts','utf8');
+ assert.ok(actions.indexOf("action:'invoice-lock-status'")<actions.indexOf('await ensureTermoRecebimentoAssignment('));
+ assert.match(actions,/if\(status.active\).*?return;/);
+ const view=readFileSync('features/notas-fiscais/components/NotasFiscaisView.tsx','utf8');
+ assert.match(view,/commissionMigrated && founderOdEnabled \? <InvoiceReceiptCard/);
+ assert.match(view,/!receiptRemessa && <div className="mt-3 rounded-2xl border border-indigo-100/);
+ assert.match(view,/setInterval\(onFocus,20000\)/);
+ const card=readFileSync('features/receipt-pilot/InvoiceReceiptCard.tsx','utf8');
+ assert.match(card,/Somente homologação. Não utilizar para liquidação\/SPED/);
+ assert.match(card,/action:'invoice-current-pdf'/);
+ assert.match(card,/if\(!signed&&receipt\)/);
+});
+
+test('rendered compact card distinguishes partial, complete and legacy actions without duplicate consolidated panel',async()=>{
+ const ts=(await import('typescript')).default;
+ const React=(await import('react')).default;
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {createRequire}=await import('node:module');
+ const require=createRequire(import.meta.url),module={exports:{}};
+ const js=ts.transpileModule(readFileSync('features/receipt-pilot/InvoiceReceiptCard.tsx','utf8'),{fileName:'InvoiceReceiptCard.tsx',compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+ new Function('require','module','exports',js)(id=>id.includes('invoiceIdentity')?{getInvoiceRecordKey:x=>x.id}:require(id),module,module.exports);
+ const Card=module.exports.InvoiceReceiptCard;
+ const info={invoiceId:'1',batchId:'b',termId:'t',synthetic:true,signed:3,totalMembers:4,pdfReady:false,govArchived:1,allSigned:false,allConfirmed:false,hasException:false,lastSignedAt:2,allDeclarations:false};
+ const render=receipt=>renderToStaticMarkup(React.createElement(Card,{invoice,receipt,user:null,onAction:()=>{},onNotify:()=>{}}));
+ const legacy=render(undefined);
+ assert.match(legacy,/Visualizar/);assert.match(legacy,/Baixar/);assert.match(legacy,/Mais ações do termo/);
+ assert.doesNotMatch(legacy,/Homologação completa|Aguardando assinaturas/);
+ const partial=render(info);assert.match(partial,/3\/4 assinaturas/);assert.match(partial,/Aguardando assinaturas/);assert.match(partial,/próxima abertura atualiza/);assert.doesNotMatch(partial,/Gerar novamente|Mais ações/);
+ const full=render({...info,signed:4,allSigned:true,allConfirmed:true,pdfReady:true});
+ assert.match(full,/Homologação completa/);assert.match(full,/4\/4 assinaturas/);assert.match(full,/Não utilizar para liquidação\/SPED/);
+ const returned=render({...info,hasException:true});assert.match(returned,/Atenção: ressalva ou devolução/);
+});
