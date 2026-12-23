@@ -32,3 +32,16 @@ test('no designated-member invitation until independently enabled, and another e
  assert.notEqual(termSignatureKey(context),termSignatureKey({...context,memberId:'member-1'}));
  assert.notEqual(declarationKey(context),declarationKey({...context,version:2}));
 });
+
+test('WhatsApp message lists each dynamic member with personal link and simple steps',async()=>{
+ const {receiptInviteMessage}=await import('../features/receipt-pilot/receiptInviteMessage.mjs');
+ for(const n of [1,4,7]){
+  const rows=Array.from({length:n},(_,i)=>({name:'Nome '+i,role:'Membro '+i,url:'https://example.invalid/#link-'+i}));
+  const result=receiptInviteMessage(rows,{synthetic:true});
+  assert.match(result,/sem efeito oficial/);
+  for(const row of rows)assert.ok(result.includes(row.name+' — '+row.role+'\n'+row.url));
+  assert.equal((result.match(/https:\/\//g)||[]).length,n);
+  for(const step of [/conta Google pessoal/,/uma única vez/,/Gov\.br/,/Volte ao mesmo link/,/PDF assinado/,/Concluir e sair/])assert.match(result,step);
+ }
+ assert.equal(receiptInviteMessage([]),'');
+});

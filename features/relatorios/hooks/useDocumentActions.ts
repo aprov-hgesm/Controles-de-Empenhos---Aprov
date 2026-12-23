@@ -46,13 +46,18 @@ export function useDocumentActions(context:DocumentActionsContext){
     return classRequiresTermoRecebimento(targetEmp?.classification, empenhoClasses);
   };
 
-  const buildTermoRecebimentoPdf = async (inv: Invoice) => {
+  const buildTermoRecebimentoPdf = async (inv: Invoice, mode: 'traditional' | 'allow-draft' | 'draft' = 'traditional') => {
+    let detached = mode === 'draft';
     if(context.receiptPilotEnabled&&user){
       // The last UI snapshot may be out of date. Check the active lock again before any
       // traditional TR assignment or regeneration (also used by the legacy consolidated PDF).
       const {requestPilot}=await import('../../receipt-pilot/client');
       const status=await requestPilot(user,{action:'invoice-lock-status',invoiceId:getInvoiceRecordKey(inv)},false,false,20000);
-      if(status.active){showToast('Há remessa ativa para esta NF. Use o PDF atualizado da remessa; encerre ou substitua a remessa antes de gerar outro termo.','info');return;}
+      if(status.active){
+        // The consolidated traditional path must not silently include an avulsa.
+        if(mode==='traditional'){showToast('Há remessa ativa para esta NF. Use o consolidado atualizado da remessa.','info');return;}
+        detached=true;
+      }
     }
     const targetEmp = empenhos.find((emp) => emp.id === inv.empenhoId);
     if (!targetEmp) {
@@ -69,8 +74,8 @@ export function useDocumentActions(context:DocumentActionsContext){
     }
     // A comissão é definida pela data efetiva de geração do Termo, nunca pela data da Nota Fiscal.
     const now = new Date();
-    const termoEmissaoDate = inv.termoEmissaoDate || now.toISOString();
-    const termoReferenceDate = inv.termoEmissaoDate ? new Date(inv.termoEmissaoDate) : now;
+    const termoEmissaoDate = detached?now.toISOString():inv.termoEmissaoDate || now.toISOString();
+    const termoReferenceDate = detached?now:inv.termoEmissaoDate ? new Date(inv.termoEmissaoDate) : now;
     const validTermoReferenceDate = Number.isNaN(termoReferenceDate.getTime()) ? now : termoReferenceDate;
     const termoMonth = `${validTermoReferenceDate.getFullYear()}-${String(validTermoReferenceDate.getMonth() + 1).padStart(2, '0')}`;
     const currentComissao = comissoes.find((c) => c.mesReferencia === termoMonth);
@@ -92,7 +97,7 @@ export function useDocumentActions(context:DocumentActionsContext){
     }
 
     let updatedInvoiceWithTR: Invoice = inv;
-    if (user) {
+    if (user && !detached) {
       let maxTermoNumero = 0;
       try {
         maxTermoNumero = await loadHighestTermoNumero();
@@ -111,19 +116,19 @@ export function useDocumentActions(context:DocumentActionsContext){
         maxTermoNumero,
         termoEmissaoDate
       );
-    } else if (!inv.termoNumero) {
+    } else if (!detached && !inv.termoNumero) {
       showToast('Faça login novamente antes de gerar o Termo de Recebimento.', 'error');
       return;
     }
 
     const termoNumero = updatedInvoiceWithTR.termoNumero;
-    if (!termoNumero) {
+    if (!detached && !termoNumero) {
       showToast('Não foi possível reservar a numeração do Termo de Recebimento.', 'error');
       return;
     }
-    const effectiveTermoDate = new Date(updatedInvoiceWithTR.termoEmissaoDate || termoEmissaoDate);
+    const effectiveTermoDate = new Date(detached?termoEmissaoDate:updatedInvoiceWithTR.termoEmissaoDate || termoEmissaoDate);
     const termoYear = Number.isNaN(effectiveTermoDate.getTime()) ? now.getFullYear() : effectiveTermoDate.getFullYear();
-    setInvoices((prev) => prev.map((item) => (
+    if(!detached)setInvoices((prev) => prev.map((item) => (
       getInvoiceRecordKey(item) === getInvoiceRecordKey(inv) ? updatedInvoiceWithTR : item
     )));
     const empenhoTotal = targetEmp?.items.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0) || 0;
@@ -192,13 +197,14 @@ export function useDocumentActions(context:DocumentActionsContext){
       );
     });
     yPos += 4;
-    centerText(`TERMO DE RECEBIMENTO DE ARTIGOS DE QR Nº ${termoNumero}/${termoYear}`, 11, 'bold', secondaryColor);
+    centerText(detached?'TERMO DE RECEBIMENTO DE ARTIGOS DE QR — VIA AVULSA':`TERMO DE RECEBIMENTO DE ARTIGOS DE QR Nº ${termoNumero}/${termoYear}`, 11, 'bold', secondaryColor);
+    if(detached)centerText('MINUTA PARA CONFERÊNCIA — NÃO ALTERA O TERMO DA REMESSA',8,'bold',[153,37,37]);
     yPos += 5;
      // --- 1. NOMEAÇÃO DA COMISSÃO ---
     addSectionHeader('1. NOMEAÇÃO DA COMISSÃO');
     const bNum = matchingComissao.boletimNumero;
     const bData = formatDateToBR(matchingComissao.boletimData);
-    addParagraph(`A Comissão de Recebimento de material do ${organizationName}, nomeada por intermédio do Boletim Interno do ${organizationShortName} nº ${bNum}, de ${bData}, reuniu-se para fins de examinar e receber os artigos constantes nos documentos abaixo especificados.`, 9, 'normal', textColor);
+    addParagraph(detached?'Via avulsa de conferência, sem numeração oficial nova, sem assinatura e sem efeito de recebimento. Nenhum registro da remessa ou termo emitido é alterado.':`A Comissão de Recebimento de material do ${organizationName}, nomeada por intermédio do Boletim Interno do ${organizationShortName} nº ${bNum}, de ${bData}, reuniu-se para fins de examinar e receber os artigos constantes nos documentos abaixo especificados.`, 9, 'normal', textColor);
      // --- 2. IDENTIFICAÇÃO DO MATERIAL ---
     addSectionHeader('2. IDENTIFICAÇÃO DO MATERIAL');
     const tableRows = inv.items.map((it) => {
@@ -302,9 +308,9 @@ export function useDocumentActions(context:DocumentActionsContext){
 
     const renderCheckboxLine = (letter: string, question: string, sim: boolean, nao: boolean, naoCaso: boolean) => {
       // Checkbox visual representations
-      const simBox = sim ? '[ X ]' : '[   ]';
-      const naoBox = nao ? '[ X ]' : '[   ]';
-      const naoCasoBox = naoCaso ? '[ X ]' : '[   ]';
+      const simBox = !detached && sim ? '[ X ]' : '[   ]';
+      const naoBox = !detached && nao ? '[ X ]' : '[   ]';
+      const naoCasoBox = !detached && naoCaso ? '[ X ]' : '[   ]';
        // Render the sub-item letter and question
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
@@ -382,7 +388,7 @@ export function useDocumentActions(context:DocumentActionsContext){
     }
      // --- 6. ASSINATURAS ---
     addSectionHeader('6. ASSINATURAS E PARECER FINAL');
-    addParagraph('Diante dos exames realizados, a Comissão de Recebimento DECLARA que os artigos constantes na presente Nota Fiscal foram recebidos de acordo com as especificações exigidas.', 8.5, 'normal', textColor);
+    addParagraph(detached?'Campos reservados à conferência. Esta via não declara recebimento e não substitui o PDF assinado da remessa.':'Diante dos exames realizados, a Comissão de Recebimento DECLARA que os artigos constantes na presente Nota Fiscal foram recebidos de acordo com as especificações exigidas.', 8.5, 'normal', textColor);
     yPos += 8;
     const sigColWidth = (pageWidth - margin * 2) / 2;
     // Só os membros efetivamente nomeados assinam o TR. Registros legados são filtrados
@@ -443,22 +449,24 @@ export function useDocumentActions(context:DocumentActionsContext){
       doc.setTextColor(120, 120, 120);
 
       // Left side: Document identifier with number
-      doc.text(`Termo de Recebimento de Artigos de QR Nº ${termoNumero}/${termoYear}`, margin, doc.internal.pageSize.getHeight() - 10);
+      if(detached)doc.setTextColor(153,37,37);
+      doc.text(detached?'VIA AVULSA — SEM EFEITO DE RECEBIMENTO':`Termo de Recebimento de Artigos de QR Nº ${termoNumero}/${termoYear}`, margin, doc.internal.pageSize.getHeight() - 10);
 
       // Right side: Page numbering
       const pageText = `Página ${i} de ${pageCount}`;
       const pageTextWidth = doc.getTextWidth(pageText);
       doc.text(pageText, pageWidth - margin - pageTextWidth, doc.internal.pageSize.getHeight() - 10);
     }
-     const filename = `Termo_Recebimento_QR_No_${termoNumero}_NF_${inv.id}.pdf`;
-    return { doc, filename, invoice: updatedInvoiceWithTR };
+     const filename = detached?`MINUTA_VIA_AVULSA_TR_NF_${inv.id}.pdf`:`Termo_Recebimento_QR_No_${termoNumero}_NF_${inv.id}.pdf`;
+    return { doc, filename, invoice: updatedInvoiceWithTR, detached };
   };
 
-  type TermoAction = 'generate' | 'view' | 'print' | 'download';
+  type TermoAction = 'generate' | 'view' | 'print' | 'download' | 'draft-generate' | 'draft-view' | 'draft-print' | 'draft-download';
 
   const handleTermoRecebimentoAction = async (inv: Invoice, action: TermoAction): Promise<void> => {
     let targetWindow: Window | null = null;
-    if (action === 'view' || action === 'print') {
+    const physicalAction=action.replace(/^draft-/,'');
+    if (physicalAction === 'view' || physicalAction === 'print') {
       targetWindow = window.open('', '_blank');
       if (!targetWindow) {
         showToast('O navegador bloqueou a nova janela. Autorize pop-ups para visualizar ou imprimir o Termo.', 'error');
@@ -469,18 +477,19 @@ export function useDocumentActions(context:DocumentActionsContext){
     }
 
     try {
-      const result = await buildTermoRecebimentoPdf(inv);
+      const result = await buildTermoRecebimentoPdf(inv,action.startsWith('draft-')?'draft':'allow-draft');
       if (!result) {
         targetWindow?.close();
         return;
       }
 
-      if (action === 'generate') {
+      if (physicalAction === 'generate') {
+        if(result.detached){result.doc.save(result.filename);showToast('Via avulsa gerada sem modificar o termo ou a remessa.','success');return;}
         showToast(`Termo de Recebimento nº ${result.invoice.termoNumero} gerado e registrado.`, 'success');
         return;
       }
 
-      if (action === 'download') {
+      if (physicalAction === 'download') {
         result.doc.save(result.filename);
         showToast(`Download iniciado: ${result.filename}`, 'success');
         return;
@@ -496,7 +505,7 @@ export function useDocumentActions(context:DocumentActionsContext){
       targetWindow.location.replace(objectUrl);
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 5 * 60_000);
 
-      if (action === 'print') {
+      if (physicalAction === 'print') {
         window.setTimeout(() => {
           try {
             targetWindow?.focus();

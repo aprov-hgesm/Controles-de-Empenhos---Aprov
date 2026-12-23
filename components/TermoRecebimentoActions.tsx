@@ -5,20 +5,22 @@ import { Download, Eye, FileCheck2, Loader2, Printer, RefreshCw } from 'lucide-r
 import type { Invoice } from '../lib/types';
 
 type TermoAction = 'generate' | 'view' | 'print' | 'download';
+type TermoActionWithDraft = TermoAction | `draft-${TermoAction}`;
 
 interface TermoRecebimentoActionsProps {
   invoice: Invoice;
-  onAction: (invoice: Invoice, action: TermoAction) => Promise<void> | void;
+  activeRemessa?: boolean;
+  onAction: (invoice: Invoice, action: TermoActionWithDraft) => Promise<void> | void;
 }
 
-export function TermoRecebimentoActions({ invoice, onAction }: TermoRecebimentoActionsProps) {
+export function TermoRecebimentoActions({ invoice, onAction, activeRemessa=false }: TermoRecebimentoActionsProps) {
   const [busyAction, setBusyAction] = useState<TermoAction | null>(null);
 
   const execute = async (action: TermoAction) => {
     if (busyAction) return;
 
     let invoiceForAction = invoice;
-    if (action === 'generate' && invoice.termoNumero) {
+    if (action === 'generate' && invoice.termoNumero && !activeRemessa) {
       const confirmed = window.confirm(
         `Já existe um Termo de Recebimento gerado para a NF ${invoice.id}.\n\nDeseja gerar uma nova versão do TR nº ${invoice.termoNumero}, atualizando a data de geração e utilizando a Comissão de Recebimento do mês atual?\n\nA numeração do TR será mantida.`
       );
@@ -32,7 +34,7 @@ export function TermoRecebimentoActions({ invoice, onAction }: TermoRecebimentoA
 
     setBusyAction(action);
     try {
-      await onAction(invoiceForAction, action);
+      await onAction(invoiceForAction, activeRemessa?`draft-${action}`:action);
     } finally {
       setBusyAction(null);
     }
@@ -53,15 +55,16 @@ export function TermoRecebimentoActions({ invoice, onAction }: TermoRecebimentoA
           <p className="text-xs font-semibold text-gray-600 mt-0.5">
             {invoice.termoNumero
               ? `Termo nº ${invoice.termoNumero} • ${invoice.termoEmissaoDate ? `gerado em ${termoDateLabel}` : termoDateLabel}`
-              : 'Ainda não gerado. Gere o termo antes do envio para liquidação.'}
+              : activeRemessa?'Termo tradicional ainda não emitido.':'Ainda não gerado. Gere o termo antes do envio para liquidação.'}
           </p>
+          {activeRemessa&&<p className="text-[11px] text-amber-800 mt-1 font-semibold">Remessa ativa: via avulsa de conferência, sem alterar o termo registrado.</p>}
         </div>
       </div>
 
       <div className="flex items-center gap-1.5 flex-wrap">
         <button type="button" onClick={() => execute('generate')} disabled={busyAction !== null} className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 text-xs font-bold transition-all" title="Gerar ou atualizar o Termo de Recebimento">
           {busyAction === 'generate' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          Gerar Termo
+          {activeRemessa?'Gerar termo avulso':'Gerar Termo'}
         </button>
         <button type="button" onClick={() => execute('view')} disabled={busyAction !== null} className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-blue-100 bg-blue-50 text-[#00288e] hover:bg-blue-100 disabled:opacity-50 text-xs font-bold transition-all">
           {busyAction === 'view' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />} Visualizar
