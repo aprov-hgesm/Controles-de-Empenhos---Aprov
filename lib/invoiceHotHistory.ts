@@ -33,6 +33,22 @@ export function getInvoiceOdHistory(invoice: Pick<Invoice, 'localizacaoAtual' | 
   return { completed, source: 'unrecorded' };
 }
 
+export type InvoiceSpedAction = 'send-od' | 'send-treasury' | 'save';
+
+/** Each action stays in the operational card where it belongs. */
+export function getInvoiceSpedPlacement(
+  location: InvoiceOperationalLocation, requiresTR: boolean, founderOdEnabled: boolean
+): { od: InvoiceSpedAction | null; treasury: InvoiceSpedAction | null; treasuryNup: boolean } {
+  const readyToForward = location === 'COMISSAO' || (!requiresTR && location === 'APROVISIONAMENTO');
+  if (founderOdEnabled) {
+    if (readyToForward) return { od: 'send-od', treasury: null, treasuryNup: false };
+    if (location === 'ORDENADOR_DESPESAS') return { od: 'save', treasury: 'send-treasury', treasuryNup: false };
+    if (location === 'TESOURARIA') return { od: 'save', treasury: null, treasuryNup: false };
+    return { od: null, treasury: null, treasuryNup: false };
+  }
+  return { od: null, treasury: location === 'TESOURARIA' ? 'save' : readyToForward ? 'send-treasury' : null, treasuryNup: true };
+}
+
 export function isInvoiceOperationalRealtime(
   invoice: Pick<Invoice, 'localizacaoAtual' | 'comissaoDate' | 'tesourariaDate'>
 ): boolean {
