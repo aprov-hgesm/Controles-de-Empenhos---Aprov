@@ -17,7 +17,7 @@ import { EmprovexBorderBeam } from '../../../components/visual/EmprovexBorderBea
 import type { Comissao, ComissaoVistoResponsavel, Empenho, Invoice } from '../../../lib/types';
 import { classRequiresTermoRecebimento, type EmpenhoClassDefinition } from '../../../lib/empenhoClasses';
 import { loadAllInvoicesHistory, loadAllInvoicesHistoryForDisplay, loadInvoiceCollectionSummaryCounts } from '../../../lib/historicalInvoiceQueries';
-import { getInvoiceOdHistory, mergeInvoiceCollections } from '../../../lib/invoiceHotHistory';
+import { getInvoiceOdHistory, getInvoiceSpedPlacement, mergeInvoiceCollections, type InvoiceSpedAction } from '../../../lib/invoiceHotHistory';
 import { useVisualMode } from '../../../components/visual-mode/VisualModeProvider';
 
 export interface NotasFiscaisViewContext {
@@ -667,6 +667,73 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                         );
                         const currentLocation = invoiceMeta?.currentLocation ?? getInvoiceLocation(inv);
                         const odHistory = founderOdEnabled ? getInvoiceOdHistory(inv) : null;
+                        const spedPlacement = getInvoiceSpedPlacement(currentLocation, requiresTR, founderOdEnabled);
+                        const renderSpedControls = (action: InvoiceSpedAction | null, showNup: boolean) => {
+                          if (!action) return null;
+                          const recordKey = getInvoiceRecordKey(inv);
+                          const draftValue = spedNupDrafts[recordKey] ?? inv.spedNup ?? '';
+                          const normalizedDraft = normalizeSpedNup(draftValue);
+                          const nupValid = isValidOptionalSpedNup(draftValue);
+                          const nupChanged = normalizedDraft !== (inv.spedNup || '');
+                          const saving = action === 'save';
+                          const busy = processingInvoiceId === recordKey;
+                          return (
+                            <div className="mt-1 space-y-2">
+                              {showNup && (
+                                <label className="block">
+                                  <span className="mb-1 block text-[9px] font-extrabold uppercase tracking-wider text-gray-400">
+                                    NUP do SPED · opcional
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={draftValue}
+                                    onChange={(event) =>
+                                      setSpedNupDrafts((current) => ({
+                                        ...current,
+                                        [recordKey]: event.target.value,
+                                      }))
+                                    }
+                                    onBlur={() => {
+                                      if (!draftValue.trim() || nupValid) {
+                                        setSpedNupDrafts((current) => ({
+                                          ...current,
+                                          [recordKey]: normalizedDraft,
+                                        }));
+                                      }
+                                    }}
+                                    placeholder="64594.015046/2026-11"
+                                    maxLength={22}
+                                    aria-label={`NUP do SPED da Nota Fiscal ${inv.id}`}
+                                    className={`w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-[11px] font-bold text-gray-700 outline-none transition focus:ring-1 ${nupValid ? 'border-gray-200 focus:border-[#00288e] focus:ring-[#00288e]/20' : 'border-rose-300 focus:border-rose-500 focus:ring-rose-200'}`}
+                                  />
+                                  {!nupValid && (
+                                    <span className="mt-1 block text-[9px] font-semibold text-rose-600">
+                                      Use 00000.000000/0000-00 ou deixe em branco.
+                                    </span>
+                                  )}
+                                </label>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => runInvoiceTransition(recordKey, async () => {
+                                  const updated = action === 'save' ? await handleSaveSpedNup(recordKey, draftValue)
+                                    : action === 'send-od' ? await handleMarkOrdenador?.(recordKey, draftValue)
+                                    : await handleMarkTesouraria(recordKey, draftValue);
+                                  if (updated) {
+                                    setSpedNupDrafts((current) => ({ ...current, [recordKey]: updated.spedNup || '' }));
+                                  }
+                                })}
+                                disabled={processingInvoiceId !== null || !nupValid || (saving && !nupChanged)}
+                                aria-busy={busy}
+                                className={`w-full py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${saving ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 disabled:opacity-45 disabled:cursor-not-allowed' : 'bg-[#00288e] hover:bg-[#1e40af] text-white shadow-sm disabled:opacity-60 disabled:cursor-wait'}`}
+                                title={saving ? 'Salvar ou corrigir o NUP do processo SPED desta Nota Fiscal' : action === 'send-od' ? 'Registrar envio do processo ao Ordenador de Despesas' : founderOdEnabled ? 'Após despacho do OD, registrar envio à Tesouraria' : requiresTR ? 'Enviar NF recebida pela Comissão para a Tesouraria; NUP do SPED é opcional' : 'Enviar diretamente para a Tesouraria — TR dispensado; NUP do SPED é opcional'}
+                              >
+                                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : saving ? <Save className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                                {busy ? saving ? 'Salvando…' : 'Enviando…' : saving ? 'Salvar NUP' : action === 'send-od' ? 'Enviar p/ OD' : 'Enviar p/ Tesouraria'}
+                              </button>
+                            </div>
+                          );
+                        };
 
                         return (
                         <div key={getInvoiceRecordKey(inv)} data-testid={'invoice-record-'+getInvoiceRecordKey(inv)} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all">
@@ -853,31 +920,34 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               )}
                             </div>
 
-                            {founderOdEnabled && odHistory && <div className="bg-blue-50/50 p-3 rounded-xl border border-blue-100 flex items-start gap-3">
-                              <div className="p-2 rounded-lg bg-blue-100 text-blue-700"><UserCheck className="w-5 h-5" /></div>
-                              <div className="min-w-0">
-                                <span className="text-[10px] font-bold uppercase text-blue-800 block">Ordenador de Despesas</span>
-                                <span className="text-xs font-semibold text-blue-900 block">{odHistory.completed ? 'Etapa concluída' : currentLocation === 'ORDENADOR_DESPESAS' ? 'Aguardando despacho autorizativo' : 'Aguardando envio'}</span>
-                                {odHistory.date && <span className="text-[10px] text-blue-700 block">{formatDateTime(odHistory.date)}{odHistory.source === 'treasury-reference' ? ' · referência Tesouraria' : ' · envio registrado'}</span>}
-                                {odHistory.source === 'treasury-location' && <span className="text-[10px] text-blue-700">Passagem presumida · sem data histórica</span>}
+                            {founderOdEnabled && odHistory && <div data-testid="invoice-od-card" className="bg-blue-50/50 p-3 rounded-xl border border-blue-100 flex flex-col justify-between gap-2">
+                              <div className="flex items-start gap-3">
+                                <div className="p-2 rounded-lg bg-blue-100 text-blue-700"><UserCheck className="w-5 h-5" /></div>
+                                <div className="min-w-0">
+                                  <span className="text-[10px] font-bold uppercase text-blue-800 block">Ordenador de Despesas</span>
+                                  <span className="text-xs font-semibold text-blue-900 block">{odHistory.completed ? 'Etapa concluída' : currentLocation === 'ORDENADOR_DESPESAS' ? 'Aguardando despacho autorizativo' : 'Aguardando envio'}</span>
+                                  {odHistory.date && <span className="text-[10px] text-blue-700 block">{formatDateTime(odHistory.date)}{odHistory.source === 'treasury-reference' ? ' · referência Tesouraria' : ' · envio registrado'}</span>}
+                                  {odHistory.source === 'treasury-location' && <span className="text-[10px] text-blue-700">Passagem presumida · sem data histórica</span>}
+                                </div>
                               </div>
+                              {renderSpedControls(spedPlacement.od, true)}
                             </div>}
                             {/* 3. SETOR DE TESOURARIA */}
-                            <div className="bg-gray-50/50 p-3 rounded-xl border border-gray-100 flex flex-col justify-between gap-2">
+                            <div data-testid="invoice-treasury-card" className="bg-gray-50/50 p-3 rounded-xl border border-gray-100 flex flex-col justify-between gap-2">
                               <div className="flex items-center gap-3">
                                 <div className={`p-2 rounded-lg ${inv.tesourariaDate ? 'bg-purple-50 text-purple-600' : 'bg-gray-100 text-gray-400'}`}>
                                   <Clock className="w-5 h-5" />
                                 </div>
                                 <div className="min-w-0">
                                   <span className="text-[10px] text-gray-400 font-bold uppercase block">{founderOdEnabled ? 'Setor de Tesouraria' : 'Setor de Tesouraria (Fim)'}</span>
-                                  {inv.tesourariaDate ? (
+                                  {(founderOdEnabled ? currentLocation === 'TESOURARIA' : !!inv.tesourariaDate) ? (
                                     <span className="text-xs font-bold text-purple-700">
-                                      {founderOdEnabled ? 'Encaminhada:' : 'Pago/Finalizado:'} {formatDateTime(inv.tesourariaDate)}
+                                      {founderOdEnabled ? 'Encaminhada:' : 'Pago/Finalizado:'} {inv.tesourariaDate ? formatDateTime(inv.tesourariaDate) : 'sem data histórica'}
                                     </span>
                                   ) : (
-                                    <span className="text-xs font-semibold text-gray-400 font-medium">Pendente</span>
+                                    <span className="text-xs font-semibold text-gray-400 font-medium">{founderOdEnabled && currentLocation === 'ORDENADOR_DESPESAS' ? 'Após despacho do OD' : 'Pendente'}</span>
                                   )}
-                                  {inv.spedNup && (
+                                  {(!founderOdEnabled || currentLocation === 'TESOURARIA') && inv.spedNup && (
                                     <span className="mt-0.5 block truncate font-mono text-[10px] font-bold text-indigo-700" title={inv.spedNup}>
                                       NUP: {inv.spedNup}
                                     </span>
@@ -885,97 +955,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                                 </div>
                               </div>
 
-                              {(currentLocation === 'COMISSAO' || (!requiresTR && currentLocation === 'APROVISIONAMENTO') || (founderOdEnabled && currentLocation === 'ORDENADOR_DESPESAS') || currentLocation === 'TESOURARIA') && (() => {
-                                const recordKey = getInvoiceRecordKey(inv);
-                                const draftValue = spedNupDrafts[recordKey] ?? inv.spedNup ?? '';
-                                const normalizedDraft = normalizeSpedNup(draftValue);
-                                const nupValid = isValidOptionalSpedNup(draftValue);
-                                const nupChanged = normalizedDraft !== (inv.spedNup || '');
-
-                                return (
-                                  <div className="mt-1 space-y-2">
-                                    <label className="block">
-                                      <span className="mb-1 block text-[9px] font-extrabold uppercase tracking-wider text-gray-400">
-                                        NUP do SPED · opcional
-                                      </span>
-                                      <input
-                                        type="text"
-                                        value={draftValue}
-                                        onChange={(event) =>
-                                          setSpedNupDrafts((current) => ({
-                                            ...current,
-                                            [recordKey]: event.target.value,
-                                          }))
-                                        }
-                                        onBlur={() => {
-                                          if (!draftValue.trim() || nupValid) {
-                                            setSpedNupDrafts((current) => ({
-                                              ...current,
-                                              [recordKey]: normalizedDraft,
-                                            }));
-                                          }
-                                        }}
-                                        placeholder="64594.015046/2026-11"
-                                        maxLength={22}
-                                        aria-label={`NUP do SPED da Nota Fiscal ${inv.id}`}
-                                        className={`w-full rounded-lg border bg-white px-2.5 py-2 font-mono text-[11px] font-bold text-gray-700 outline-none transition focus:ring-1 ${nupValid ? 'border-gray-200 focus:border-[#00288e] focus:ring-[#00288e]/20' : 'border-rose-300 focus:border-rose-500 focus:ring-rose-200'}`}
-                                      />
-                                      {!nupValid && (
-                                        <span className="mt-1 block text-[9px] font-semibold text-rose-600">
-                                          Use 00000.000000/0000-00 ou deixe em branco.
-                                        </span>
-                                      )}
-                                    </label>
-
-                                    {currentLocation === 'TESOURARIA' ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          runInvoiceTransition(recordKey, async () => {
-                                            const updated = await handleSaveSpedNup(recordKey, draftValue);
-                                            if (updated) {
-                                              setSpedNupDrafts((current) => ({
-                                                ...current,
-                                                [recordKey]: updated.spedNup || '',
-                                              }));
-                                            }
-                                          })
-                                        }
-                                        disabled={processingInvoiceId !== null || !nupValid || !nupChanged}
-                                        aria-busy={processingInvoiceId === recordKey}
-                                        className="w-full py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 disabled:opacity-45 disabled:cursor-not-allowed"
-                                        title="Salvar ou corrigir o NUP do processo SPED desta Nota Fiscal"
-                                      >
-                                        {processingInvoiceId === recordKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                                        {processingInvoiceId === recordKey ? 'Salvando…' : 'Salvar NUP'}
-                                      </button>
-                                    ) : (
-                                      <button
-                                        onClick={() =>
-                                          runInvoiceTransition(recordKey, async () => {
-                                            const updated = founderOdEnabled && currentLocation !== 'ORDENADOR_DESPESAS'
-                                              ? await handleMarkOrdenador?.(recordKey, draftValue)
-                                              : await handleMarkTesouraria(recordKey, draftValue);
-                                            if (updated) {
-                                              setSpedNupDrafts((current) => ({
-                                                ...current,
-                                                [recordKey]: updated.spedNup || '',
-                                              }));
-                                            }
-                                          })
-                                        }
-                                        disabled={processingInvoiceId !== null || !nupValid}
-                                        aria-busy={processingInvoiceId === recordKey}
-                                        className="w-full py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 bg-[#00288e] hover:bg-[#1e40af] text-white shadow-sm disabled:opacity-60 disabled:cursor-wait"
-                                        title={founderOdEnabled ? (currentLocation === 'ORDENADOR_DESPESAS' ? 'Após despacho do OD, registrar envio à Tesouraria' : 'Registrar envio do processo ao Ordenador de Despesas') : requiresTR ? 'Enviar NF recebida pela Comissão para a Tesouraria; NUP do SPED é opcional' : 'Enviar diretamente para a Tesouraria — TR dispensado; NUP do SPED é opcional'}
-                                      >
-                                        {processingInvoiceId === recordKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                                        {processingInvoiceId === recordKey ? 'Enviando…' : founderOdEnabled && currentLocation !== 'ORDENADOR_DESPESAS' ? 'Enviar p/ OD' : 'Enviar p/ Tesouraria'}
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })()}
+                              {renderSpedControls(spedPlacement.treasury, spedPlacement.treasuryNup)}
                             </div>
                           </div>
                           

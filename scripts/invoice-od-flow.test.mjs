@@ -45,7 +45,7 @@ test('founder gate, entry points, persistence and palette stay scoped',()=>{
  assert.match(read('app/login/page.tsx'),/founderOdEnabled=\{calendarEnabled\}/);
  assert.match(read('app/login/page.tsx'),/calendarEnabled = founderIntegration && workspaceContext.status === 'sector' && workspaceContext.ug === '160416'/);
  assert.match(view,/founderOdEnabled && <option value="ORDENADOR_DESPESAS">/);
- assert.match(view,/founderOdEnabled && currentLocation !== 'ORDENADOR_DESPESAS'/);
+ assert.match(view,/getInvoiceSpedPlacement\(currentLocation, requiresTR, founderOdEnabled\)/);
  assert.match(actions,/toOd && !context.founderOdEnabled/);
  assert.match(actions,/localizacaoAtual === 'ORDENADOR_DESPESAS' && !context.founderOdEnabled/);
  assert.match(scope,/invoice.localizacaoAtual === 'ORDENADOR_DESPESAS' && \(scope.workspaceId !== HGESM_WORKSPACE_ID \|\| scope.ug !== HGESM_UG/);
@@ -83,4 +83,59 @@ test('historical Treasury NF resolves OD as complete, reference date never repla
  assert.match(view,/referência Tesouraria/);
  assert.match(report,/context.founderOdEnabled \? getInvoiceOdHistory\(inv\) : null/);
  assert.match(report,/ref\. Tes\./);
+});
+
+test('NUP and send actions follow their card, including FUNADOM with commission waived',()=>{
+ const place=history.getInvoiceSpedPlacement;
+ assert.deepEqual(place('APROVISIONAMENTO',false,true),{od:'send-od',treasury:null,treasuryNup:false});
+ assert.deepEqual(place('APROVISIONAMENTO',true,true),{od:null,treasury:null,treasuryNup:false});
+ assert.deepEqual(place('COMISSAO',true,true),{od:'send-od',treasury:null,treasuryNup:false});
+ assert.deepEqual(place('ORDENADOR_DESPESAS',true,true),{od:'save',treasury:'send-treasury',treasuryNup:false});
+ assert.deepEqual(place('TESOURARIA',true,true),{od:'save',treasury:null,treasuryNup:false});
+ assert.deepEqual(place('APROVISIONAMENTO',false,false),{od:null,treasury:'send-treasury',treasuryNup:true});
+ assert.deepEqual(place('COMISSAO',true,false),{od:null,treasury:'send-treasury',treasuryNup:true});
+ assert.deepEqual(place('TESOURARIA',true,false),{od:null,treasury:'save',treasuryNup:true});
+ const view=readFileSync('features/notas-fiscais/components/NotasFiscaisView.tsx','utf8');
+ const odCard=view.slice(view.indexOf('data-testid="invoice-od-card"'),view.indexOf('data-testid="invoice-treasury-card"'));
+ const treasuryCard=view.slice(view.indexOf('data-testid="invoice-treasury-card"'),view.indexOf('/* Show invoice items inside for full details */'));
+ assert.match(odCard,/renderSpedControls\(spedPlacement.od, true\)/);
+ assert.doesNotMatch(odCard,/spedPlacement.treasury/);
+ assert.match(treasuryCard,/renderSpedControls\(spedPlacement.treasury, spedPlacement.treasuryNup\)/);
+ assert.doesNotMatch(treasuryCard,/spedPlacement.od/);
+});
+test('rendered NF cards put the NUP input and actual action under the correct heading',()=>{
+ const React=require('react');
+ const {renderToStaticMarkup}=require('react-dom/server');
+ const file='features/notas-fiscais/components/NotasFiscaisView.tsx';
+ const code=ts.transpileModule(readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
+ const module={exports:{}};
+ const empty=()=>null;
+ const noop=()=>{};
+ const imports={
+   '../../../lib/invoiceIdentity':load('lib/invoiceIdentity.ts'),
+   '../../../lib/invoiceHotHistory':history,
+   '../../../lib/empenhoClasses':load('lib/empenhoClasses.ts'),
+   '../../../lib/spedNup':load('lib/spedNup.ts'),
+   '../../../lib/invoiceDocuments':{MAX_INVOICE_PDF_BYTES:10485760},
+   '../../../lib/historicalInvoiceQueries':{},
+   '../../../components/visual-mode/VisualModeProvider':{useVisualMode:()=>({mode:'essencial'})},
+   '../../../components/visual/EmprovexBorderBeam':{EmprovexBorderBeam:({children})=>children},
+ };
+ new Function('require','module','exports',code)(id=>Object.hasOwn(imports,id)?imports[id]:id.startsWith('.')?new Proxy({}, {get:()=>empty}):require(id),module,module.exports);
+ const View=module.exports.NotasFiscaisView;
+ function card(location,founder,classification='FUNADOM'){
+  const invoice={id:'999',empenhoId:'2026NE999',supplier:'Fornecedor de teste',issueDate:'2026-12-01',registeredAt:'2026-12-10',totalValue:750,items:[],localizacaoAtual:location,spedNup:location==='ORDENADOR_DESPESAS'?'64594.015046/2026-11':undefined};
+  const context={nfSubTab:'acompanhar',nfTramitacaoFilter:'Todos',nfSearch:'',nfMonthFilter:'Todos',nfEmpenhoFilter:'Todos',nfSortOrder:'recentes',nfQuantities:{},nfDate:'',nfNumber:'',nfPdfFile:null,selectedNFCommitmentId:'',editingInvoice:null,invoices:[invoice],empenhos:[{...emp,classification,supplier:invoice.supplier}],empenhoClasses:classes,comissoes:[],uniqueNfMonths:[],formatDateOnly:x=>x||'',formatDateTime:x=>x||'',user:null,setInvoices:noop,setNfTramitacaoFilter:noop,showToast:noop};
+  const html=renderToStaticMarkup(React.createElement(View,{context,founderOdEnabled:founder,commissionMigrated:founder}));
+  const odIndex=html.indexOf('data-testid="invoice-od-card"'), treasuryIndex=html.indexOf('data-testid="invoice-treasury-card"'), itemsIndex=html.indexOf('Itens Conciliados',treasuryIndex);
+  return {od:odIndex>=0?html.slice(odIndex,treasuryIndex):'',treasury:html.slice(treasuryIndex,itemsIndex)};
+ }
+ const pending=card('APROVISIONAMENTO',true);
+ assert.match(pending.od,/NUP do SPED/);assert.match(pending.od,/Enviar p\/ OD/);assert.doesNotMatch(pending.treasury,/NUP do SPED|Enviar p\/ OD|Enviar p\/ Tesouraria/);
+ const atOd=card('ORDENADOR_DESPESAS',true);
+ assert.match(atOd.od,/NUP do SPED/);assert.match(atOd.od,/Salvar NUP/);assert.match(atOd.treasury,/Enviar p\/ Tesouraria/);assert.doesNotMatch(atOd.treasury,/NUP do SPED|Enviar p\/ OD/);
+ const done=card('TESOURARIA',true);
+ assert.match(done.od,/Etapa concluída/);assert.doesNotMatch(done.treasury,/Enviar p\/ Tesouraria|NUP do SPED/);
+ const legacy=card('APROVISIONAMENTO',false);
+ assert.equal(legacy.od,'');assert.match(legacy.treasury,/NUP do SPED/);assert.match(legacy.treasury,/Enviar p\/ Tesouraria/);
 });
