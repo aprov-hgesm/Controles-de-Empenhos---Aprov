@@ -62,7 +62,7 @@ test('rendered independent fields distinguish partial, complete and traditional 
  const js=ts.transpileModule(readFileSync('features/receipt-pilot/InvoiceReceiptCard.tsx','utf8'),{fileName:'InvoiceReceiptCard.tsx',compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  new Function('require','module','exports',js)(id=>id.includes('invoiceIdentity')?{getInvoiceRecordKey:x=>x.id}:require(id),module,module.exports);
  const Card=module.exports.InvoiceReceiptCard;
- const info={invoiceId:'1',batchId:'b',termId:'t',synthetic:true,signed:3,totalMembers:4,pdfReady:false,govArchived:1,allSigned:false,allConfirmed:false,hasException:false,lastSignedAt:2,allDeclarations:false};
+ const info={invoiceId:'1',batchId:'b',termId:'t',synthetic:true,linksIssued:true,signed:3,totalMembers:4,pdfReady:false,govArchived:1,allSigned:false,allConfirmed:false,hasException:false,lastSignedAt:2,allDeclarations:false};
  const render=receipt=>renderToStaticMarkup(React.createElement(Card,{invoice,receipt,user:null,onNotify:()=>{}}));
  const termModule={exports:{}};
  const termJs=ts.transpileModule(readFileSync('components/TermoRecebimentoActions.tsx','utf8'),{fileName:'TermoRecebimentoActions.tsx',compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -74,6 +74,7 @@ test('rendered independent fields distinguish partial, complete and traditional 
  const avulsa=renderToStaticMarkup(React.createElement(Term,{invoice,onAction:()=>{},activeRemessa:true}));
  assert.match(avulsa,/Gerar termo avulso/);assert.match(avulsa,/sem alterar o termo registrado/);
  assert.doesNotMatch(avulsa,/Progresso da assinatura|assinaturas registradas/);
+ const prepared=render({...info,linksIssued:false,signed:0,govArchived:0,lastSignedAt:0});assert.match(prepared,/Remessa preparada · links pendentes/);assert.match(prepared,/0\/4 assinaturas/);
  const partial=render(info);assert.match(partial,/3\/4 assinaturas/);assert.match(partial,/Aguardando assinaturas/);assert.match(partial,/próxima abertura atualiza/);assert.match(partial,/Baixar consolidado assinado/);assert.doesNotMatch(partial,/Gerar novamente|Mais ações/);
  const full=render({...info,signed:4,allSigned:true,allConfirmed:true,pdfReady:true});
  assert.match(full,/Homologação completa/);assert.match(full,/4\/4 assinaturas/);assert.match(full,/Não utilizar para liquidação\/SPED/);
