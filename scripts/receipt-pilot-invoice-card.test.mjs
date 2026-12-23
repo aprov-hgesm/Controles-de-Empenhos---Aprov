@@ -38,6 +38,12 @@ test('latest consolidated PDF checks lock, fingerprint and exact signature revis
  const view=readFileSync('features/notas-fiscais/components/NotasFiscaisView.tsx','utf8');
  assert.match(view,/activeRemessa=\{!!receiptRemessa && commissionMigrated && founderOdEnabled\}/);
  assert.ok(view.indexOf('Documento de Liquidação Consolidada')<view.indexOf('<InvoiceReceiptCard'));
+ assert.match(view,/const ItemsContainer=commissionMigrated && founderOdEnabled \? 'details' : 'div'/);
+ assert.match(view,/Itens Conciliados \(\{inv.items.length\}\)/);
+ assert.match(view,/Exibir itens/);assert.match(view,/Recolher itens/);
+ assert.match(view,/<ItemsContainer className=/);
+ assert.doesNotMatch(view,/<ItemsContainer[^>]*\sopen=/);
+
  assert.match(view,/receiptRemessa \? 'Use o consolidado assinado abaixo'/);
  assert.match(view,/setInterval\(onFocus,20000\)/);
  const card=readFileSync('features/receipt-pilot/InvoiceReceiptCard.tsx','utf8');

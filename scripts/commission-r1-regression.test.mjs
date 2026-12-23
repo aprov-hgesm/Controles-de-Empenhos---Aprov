@@ -71,7 +71,7 @@ import './receipt-pilot-passkey.test.mjs';
 test('Acompanhar NFs: snapshot autorizado OD e cartão único da remessa; Cadastrar permanece idêntico ao HEAD 600cf70',()=>{
  const extract=(from,to)=>view.slice(view.indexOf(from),view.indexOf(to));
  const digest=s=>createHash('sha256').update(s).digest('hex');
- assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'e5ec336e535e83526dd3827b74777c510eb1c7e53a0c7cd1edcf2ff3ec983d4f');
+ assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'2dbe400acc528b94726adcf1d41067e825f34e761587bf5d32ad3dfcadb0c4d2');
  assert.equal(digest(extract('              {/* Sub-Tab 2:','              {/* Sub-Tab 3:')),'6e09914814cf4ad6f67210c0a0c061c254224a6712f33afb7c53a206b96498b1');
  assert.match(view,/!commissionMigrated && nfSubTab === 'comissao'/);
  assert.match(workspace,/commissionMigrated=\{receiptsEnabled\}/);

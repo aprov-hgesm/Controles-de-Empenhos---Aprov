@@ -12,7 +12,7 @@ import { MAX_INVOICE_PDF_BYTES } from '../../../lib/invoiceDocuments';
 import { getInvoiceRecordKey } from '../../../lib/invoiceIdentity';
 import { isValidOptionalSpedNup, normalizeSpedNup } from '../../../lib/spedNup';
 import { CommissionRegistry } from './CommissionRegistry';
-import { AlertTriangle, ArrowUpDown, Calendar, Check, CheckCircle2, Clock, Edit, FileDown, FileText, Loader2, Package, Save, Search, Trash2, Upload, UserCheck, Users, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpDown, Calendar, Check, CheckCircle2, ChevronDown, Clock, Edit, FileDown, FileText, Loader2, Package, Save, Search, Trash2, Upload, UserCheck, Users, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { EmprovexBorderBeam } from '../../../components/visual/EmprovexBorderBeam';
 import type { Comissao, ComissaoVistoResponsavel, Empenho, Invoice } from '../../../lib/types';
@@ -688,6 +688,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                         );
                         const currentLocation = invoiceMeta?.currentLocation ?? getInvoiceLocation(inv);
                         const receiptRemessa=receiptIndex[getInvoiceRecordKey(inv)];
+                        const ItemsContainer=commissionMigrated && founderOdEnabled ? 'details' : 'div';
                         const testRemessa=!!receiptRemessa?.synthetic;
                         const odHistory = founderOdEnabled ? getInvoiceOdHistory(inv) : null;
                         const spedPlacement = getInvoiceSpedPlacement(currentLocation, requiresTR, founderOdEnabled);
@@ -981,10 +982,13 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                             </div>
                           </div>
                           
-                          {/* Show invoice items inside for full details */}
-                          <div className="bg-gray-50/30 rounded-xl p-3 border border-gray-100/50 mt-2">
-                            <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-2">Itens Conciliados</p>
-                            <div className="space-y-1.5">
+                          {/* Founder can expand each NF independently; ordinary users retain the existing display. */}
+                          <ItemsContainer className="group bg-gray-50/30 rounded-xl p-3 border border-gray-100/50 mt-2" data-testid="invoice-items">
+                            {commissionMigrated && founderOdEnabled ? <summary className="list-none cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 font-bold [&::-webkit-details-marker]:hidden">
+                              <span>Itens Conciliados ({inv.items.length})</span>
+                              <span className="inline-flex items-center gap-1 text-[#00288e]"><span className="group-open:hidden">Exibir itens</span><span className="hidden group-open:inline">Recolher itens</span><ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180"/></span>
+                            </summary> : <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-2">Itens Conciliados</p>}
+                            <div className="space-y-1.5 group-open:pt-3">
                               {inv.items.map((it, idx) => {
                                 const targetEmp = empenhosById.get(inv.empenhoId);
                                 const targetItem = targetEmp?.items.find(i => i.id === it.itemId);
@@ -996,7 +1000,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                                 );
                               })}
                             </div>
-                          </div>
+                          </ItemsContainer>
 
                           <div className="mt-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-blue-50/80 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                             <div>
