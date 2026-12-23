@@ -35,9 +35,10 @@ const fixture={nf:'FAKE',ne:'FAKE-NE',supplier:'Synthetic only',date:'2026-12-22
 const pdf=generateTerm(fixture,id,id,1),file=prepareFile(db,id+'-term',pdf);
 await db.transaction(async tx=>{await tx.getMany([p,c]);await checkNewFiles(tx,[file]);writeFiles(tx,[file]);tx.put(p,{file:file.ref});tx.put(c,{challenge:'fixture'});});
 assert.deepEqual(await readFile(db,file.ref),Buffer.from(pdf));
-const consume=()=>db.transaction(async tx=>{const [challenge,evidence]=await tx.getMany([c,e]);assert(!challenge.data.consumedAt&&!evidence);tx.put(c,{...challenge.data,consumedAt:1});tx.put(e,{fixture:true});});
+const consume=()=>db.transaction(async tx=>{const [challenge,evidence]=await tx.getMany([c,e]);assert(!challenge.data.consumedAt&&!evidence);tx.put(c,{...challenge.data,consumedAt:1});tx.put(e,{fixture:true});},{retryContention:true});
 const results=await Promise.allSettled([consume(),consume()]);
-assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+assert.equal(results.filter(x=>x.status==='fulfilled').length,1, results.map(x=>x.status==='rejected'?String(x.reason):x.status).join(' | '));
+assert.equal(results.filter(x=>x.status==='rejected').length,1);
 assert.equal((await db.get(c)).data.consumedAt,1);
 assert.equal((await db.get(e)).data.fixture,true);
 assert.throws(()=>prepareFile(db,id,Buffer.from('invalid')));

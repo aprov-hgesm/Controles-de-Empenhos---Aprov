@@ -264,7 +264,7 @@ export async function finishPasskey(req:Request,body:Data){
     const state={...memberState(b,identity.memberId),uid:identity.uid,time,signatureHash,receiptStatus:'pending',govStatus:'pending',declarationId};
     tx.put(s.batchPath,{...b,memberStates:{...b.memberStates,[identity.memberId]:state}});requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
     return {kind:'signed',time};
-  });
+  },{retryContention:true});
   requireFiscal(result.kind!=='rejected',403,'Passkey não verificada. Solicite nova confirmação.');
   return result;
 }
