@@ -833,8 +833,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               onNotify={showToast}
                             />
                             {(requiresTR || !!receiptRemessa) ? (
-                              commissionMigrated && founderOdEnabled ? <InvoiceReceiptCard invoice={inv} receipt={receiptRemessa} user={user} onAction={handleTermoRecebimentoAction} onNotify={showToast} onRefresh={()=>receiptRefreshRef.current()}/>
-                              : <TermoRecebimentoActions invoice={inv} onAction={handleTermoRecebimentoAction}/>
+                              <TermoRecebimentoActions invoice={inv} onAction={handleTermoRecebimentoAction} activeRemessa={!!receiptRemessa && commissionMigrated && founderOdEnabled}/>
                             ) : (
                               <section className="bg-white/80 backdrop-blur-md p-5 rounded-2xl border border-emerald-100 shadow-sm">
                                 <div className="flex items-start gap-3">
@@ -999,7 +998,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                             </div>
                           </div>
 
-                          {!receiptRemessa && <div className="mt-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-blue-50/80 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                          <div className="mt-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-blue-50/80 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                             <div>
                               <p className="text-xs font-black text-[#001453] uppercase tracking-wider">Documento de Liquidação Consolidada</p>
                               <p className="text-xs text-gray-600 font-medium mt-1">
@@ -1023,9 +1022,10 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               className="h-11 px-5 bg-[#00288e] hover:bg-[#001e6a] text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 disabled:cursor-wait whitespace-nowrap"
                             >
                               {consolidatingInvoiceId === inv.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-                              {receiptRemessa ? 'Use o PDF da remessa acima' : consolidatingInvoiceId === inv.id ? 'Consolidando PDFs…' : 'Gerar e Baixar Consolidado'}
+                              {receiptRemessa ? 'Use o consolidado assinado abaixo' : consolidatingInvoiceId === inv.id ? 'Consolidando PDFs…' : 'Gerar e Baixar Consolidado'}
                             </button>
-                          </div>}
+                          </div>
+                          {commissionMigrated && founderOdEnabled && receiptRemessa && <InvoiceReceiptCard invoice={inv} receipt={receiptRemessa} user={user} onNotify={showToast} onRefresh={()=>receiptRefreshRef.current()}/>}
                         </div>
                         );
                       });
