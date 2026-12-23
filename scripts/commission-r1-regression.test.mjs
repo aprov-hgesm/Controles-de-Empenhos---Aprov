@@ -71,7 +71,7 @@ import './receipt-pilot-passkey.test.mjs';
 test('Acompanhar NFs: snapshot autorizado OD; Cadastrar permanece idêntico ao HEAD 600cf70',()=>{
  const extract=(from,to)=>view.slice(view.indexOf(from),view.indexOf(to));
  const digest=s=>createHash('sha256').update(s).digest('hex');
- assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'ad378f6f15afdaadefb033a9e908653606c2f22040186f80a83b5e355d531213');
+ assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'e0363c1d4f0dcb77295bd699d61d5fff061b00dc73d922816fc22446320d3020');
  assert.equal(digest(extract('              {/* Sub-Tab 2:','              {/* Sub-Tab 3:')),'6e09914814cf4ad6f67210c0a0c061c254224a6712f33afb7c53a206b96498b1');
  assert.match(view,/!commissionMigrated && nfSubTab === 'comissao'/);
  assert.match(workspace,/commissionMigrated=\{receiptsEnabled\}/);

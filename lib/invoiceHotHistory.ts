@@ -16,6 +16,23 @@ export function getInvoiceOperationalLocation(
   return 'APROVISIONAMENTO';
 }
 
+/**
+ * A posição na Tesouraria comprova a conclusão lógica da etapa de tramitação
+ * anterior, não a data ou assinatura do despacho. A data histórica disponível
+ * é apenas referência e nunca é escrita como ordenadorDate.
+ */
+export function getInvoiceOdHistory(invoice: Pick<Invoice, 'localizacaoAtual' | 'comissaoDate' | 'tesourariaDate' | 'ordenadorDate'>): {
+  completed: boolean;
+  date?: string;
+  source: 'recorded' | 'treasury-reference' | 'treasury-location' | 'unrecorded';
+} {
+  const completed = getInvoiceOperationalLocation(invoice) === 'TESOURARIA';
+  if (invoice.ordenadorDate) return { completed, date: invoice.ordenadorDate, source: 'recorded' };
+  if (completed && invoice.tesourariaDate) return { completed, date: invoice.tesourariaDate, source: 'treasury-reference' };
+  if (completed) return { completed, source: 'treasury-location' };
+  return { completed, source: 'unrecorded' };
+}
+
 export function isInvoiceOperationalRealtime(
   invoice: Pick<Invoice, 'localizacaoAtual' | 'comissaoDate' | 'tesourariaDate'>
 ): boolean {

@@ -64,3 +64,23 @@ test('backup retains OD status/date without dropping other document fields',()=>
  assert.match(backup,/operationalDocRef\(scope, 'invoices', item.id\), invoice/);
  assert.match(read('lib/server/consulta-drive/manualLifecycle.ts'),/localizacaoAtual:old\?\.localizacaoAtual\|\|/);
 });
+
+test('historical Treasury NF resolves OD as complete, reference date never replaces recorded date',()=>{
+ const ref='2026-12-21T15:00:00Z', recorded='2026-12-20T12:00:00Z';
+ const old={...nf('6','TESOURARIA'),tesourariaDate:ref};
+ assert.deepEqual(history.getInvoiceOdHistory(old),{completed:true,date:ref,source:'treasury-reference'});
+ assert.equal(Object.hasOwn(old,'ordenadorDate'),false);
+ assert.deepEqual(history.getInvoiceOdHistory({...old,ordenadorDate:recorded}),{completed:true,date:recorded,source:'recorded'});
+ assert.deepEqual(history.getInvoiceOdHistory({tesourariaDate:ref}),{completed:true,date:ref,source:'treasury-reference'});
+ assert.deepEqual(history.getInvoiceOdHistory(nf('7','TESOURARIA')),{completed:true,source:'treasury-location'});
+ assert.deepEqual(history.getInvoiceOdHistory({...old,localizacaoAtual:'COMISSAO'}),{completed:false,source:'unrecorded'});
+ assert.deepEqual(history.getInvoiceOdHistory({...old,localizacaoAtual:'ORDENADOR_DESPESAS',ordenadorDate:recorded}),{completed:false,date:recorded,source:'recorded'});
+ assert.deepEqual(history.getInvoiceOdHistory(nf('8','APROVISIONAMENTO')),{completed:false,source:'unrecorded'});
+ const view=readFileSync('features/notas-fiscais/components/NotasFiscaisView.tsx','utf8');
+ const report=readFileSync('features/relatorios/hooks/useDocumentActions.ts','utf8');
+ assert.match(view,/founderOdEnabled \? getInvoiceOdHistory\(inv\) : null/);
+ assert.match(view,/odHistory.completed \? 'Etapa concluída'/);
+ assert.match(view,/referência Tesouraria/);
+ assert.match(report,/context.founderOdEnabled \? getInvoiceOdHistory\(inv\) : null/);
+ assert.match(report,/ref\. Tes\./);
+});

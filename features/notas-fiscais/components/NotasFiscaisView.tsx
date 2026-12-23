@@ -17,7 +17,7 @@ import { EmprovexBorderBeam } from '../../../components/visual/EmprovexBorderBea
 import type { Comissao, ComissaoVistoResponsavel, Empenho, Invoice } from '../../../lib/types';
 import { classRequiresTermoRecebimento, type EmpenhoClassDefinition } from '../../../lib/empenhoClasses';
 import { loadAllInvoicesHistory, loadAllInvoicesHistoryForDisplay, loadInvoiceCollectionSummaryCounts } from '../../../lib/historicalInvoiceQueries';
-import { mergeInvoiceCollections } from '../../../lib/invoiceHotHistory';
+import { getInvoiceOdHistory, mergeInvoiceCollections } from '../../../lib/invoiceHotHistory';
 import { useVisualMode } from '../../../components/visual-mode/VisualModeProvider';
 
 export interface NotasFiscaisViewContext {
@@ -666,6 +666,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                           empenhoClasses
                         );
                         const currentLocation = invoiceMeta?.currentLocation ?? getInvoiceLocation(inv);
+                        const odHistory = founderOdEnabled ? getInvoiceOdHistory(inv) : null;
 
                         return (
                         <div key={getInvoiceRecordKey(inv)} data-testid={'invoice-record-'+getInvoiceRecordKey(inv)} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all">
@@ -852,12 +853,13 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               )}
                             </div>
 
-                            {founderOdEnabled && <div className="bg-blue-50/50 p-3 rounded-xl border border-blue-100 flex items-start gap-3">
+                            {founderOdEnabled && odHistory && <div className="bg-blue-50/50 p-3 rounded-xl border border-blue-100 flex items-start gap-3">
                               <div className="p-2 rounded-lg bg-blue-100 text-blue-700"><UserCheck className="w-5 h-5" /></div>
                               <div className="min-w-0">
                                 <span className="text-[10px] font-bold uppercase text-blue-800 block">Ordenador de Despesas</span>
-                                <span className="text-xs font-semibold text-blue-900 block">{currentLocation === 'ORDENADOR_DESPESAS' ? 'Aguardando despacho autorizativo' : inv.ordenadorDate ? 'Encaminhamento registrado' : currentLocation === 'TESOURARIA' ? 'Sem registro histórico' : 'Aguardando envio'}</span>
-                                {inv.ordenadorDate && <span className="text-[10px] text-blue-700">{formatDateTime(inv.ordenadorDate)}</span>}
+                                <span className="text-xs font-semibold text-blue-900 block">{odHistory.completed ? 'Etapa concluída' : currentLocation === 'ORDENADOR_DESPESAS' ? 'Aguardando despacho autorizativo' : 'Aguardando envio'}</span>
+                                {odHistory.date && <span className="text-[10px] text-blue-700 block">{formatDateTime(odHistory.date)}{odHistory.source === 'treasury-reference' ? ' · referência Tesouraria' : ' · envio registrado'}</span>}
+                                {odHistory.source === 'treasury-location' && <span className="text-[10px] text-blue-700">Passagem presumida · sem data histórica</span>}
                               </div>
                             </div>}
                             {/* 3. SETOR DE TESOURARIA */}
