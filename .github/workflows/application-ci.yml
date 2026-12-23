@@ -53,7 +53,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
 
       - name: Install dependencies
         run: npm ci
@@ -141,6 +141,13 @@ jobs:
 
       - name: Multi-tenant Firestore security tests
         run: npm run test:security:multitenant
+
+      - name: Recebimentos — Firestore privado, atomicidade e PDFs
+        env:
+          PRISMA_FISCAL_EMULATOR: '1'
+          EMPROVEX_E2E_SERVER_AUTH: '1'
+          NEXT_PUBLIC_EMPROVEX_E2E_PROJECT_ID: demo-emprovex-security
+        run: npx --yes firebase-tools emulators:exec --config firebase.security-test.json --only auth,firestore --project demo-emprovex-security "node scripts/receipt-pilot-storage-emulator.mjs"
 
       - name: W5 deterministic profile/candidate-saturation invariants (no timing thresholds)
         run: npm run test:core-lean-r2-w5-profile

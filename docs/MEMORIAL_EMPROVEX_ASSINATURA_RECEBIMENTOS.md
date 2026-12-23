@@ -1,6 +1,8 @@
 # Memorial — Comissões de Recebimento: assinatura eletrônica EMPROVEX
 **Versão 0.4 — 22/12/2026 | HGeSM · Aprovisionamento | PR #607 · feat/comissoes-recebimento-piloto**
 
+Checkpoint retomado: delta recuperado em ca0355e; pasta institucional exclusiva criada e ACL privada confirmada. O piloto permanece inativo até comprovar credencial OAuth dedicada, configuração privada, certificação CI e release controlado. Ver o checkpoint para continuidade.
+
 Decisões vigentes do fundador: Google individual + desenho novo + Passkey WebAuthn real; confirmação Gov.br individual por membro e lote (não coletiva por semana). Substitui v0.2 (Meta/WhatsApp OTP preservado inativo) e v0.3 (relatório de período assinado). Aplicar PRISMA-01.
 
 ## Escopo e não regressão

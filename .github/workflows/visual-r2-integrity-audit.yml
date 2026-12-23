@@ -174,7 +174,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
       - run: npm ci
       - name: "Não usar credenciais ou project ID de produção"
         run: |
@@ -211,7 +211,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
       - run: npm ci
       - name: "Instalar runner Playwright sem alterar lockfile"
         run: npm install --no-save --package-lock=false @playwright/test@1.56.1
@@ -254,7 +254,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
       - name: "Instalar dependências sem executar scripts PowerShell"
         run: npm.cmd ci
         shell: pwsh
