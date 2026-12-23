@@ -1,0 +1,47 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {declarationArchived,declarationPublicStatus,publicVerificationRecord} from '../lib/server/receipt-pilot/domain.mjs';
+const hash='a'.repeat(64);
+const archive={status:'archived',archive:{sha256:hash,id:'private-drive-id'},verification:{cryptographicIntegrity:true,trustVerified:false},validationMethod:'local-cryptographic-integrity',email:'synthetic@example.invalid'};
+test('one upload completes operational archiving without inventing ITI certification, including prior uploads',()=>{
+ assert.equal(declarationArchived(archive),true);
+ assert.equal(declarationPublicStatus(archive),'archived');
+ assert.equal(declarationPublicStatus({...archive,status:'pending-review'}),'archived');
+ assert.equal(declarationPublicStatus({...archive,status:'validated'}),'archived');
+ assert.equal(declarationPublicStatus({...archive,status:'validated',validationMethod:'founder-independent-ITI-review'}),'validated');
+ assert.equal(declarationPublicStatus(archive,true),'pending');
+ assert.equal(declarationArchived({...archive,verification:{cryptographicIntegrity:false}}),false);
+ assert.equal(declarationArchived({...archive,status:'pending'}),false);
+ assert.equal(declarationArchived({...archive,archive:{sha256:'invalid'}}),false);
+});
+test('public verifier exposes a narrow projection by individual code, not the private document or identity credentials',()=>{
+ const evidence={key:hash,version:1,termPdfHash:hash,name:'Synthetic',role:'Member',time:123,outcome:{result:'confirmed',note:'private note'},uid:'private uid',email:'private email',drawing:'private drawing',token:'private token',batchId:'private batch'};
+ const pub=publicVerificationRecord(evidence,{synthetic:true,documents:[{pdf:'private'}]},{},archive);
+ assert.deepEqual(Object.keys(pub).sort(),['archiveHash','code','govStatus','method','name','outcome','revoked','role','superseded','synthetic','termHash','time','validationMethod','version'].sort());
+ assert.equal(pub.archiveHash,hash);
+ assert.equal(pub.govStatus,'archived');
+ assert.equal(pub.synthetic,true);
+ assert.doesNotMatch(JSON.stringify(pub),/private|example.invalid|drawing|token|email|uid|note/);
+ const revoked=publicVerificationRecord(evidence,{synthetic:true,supersededBy:'other'},{revokedAt:1},archive);
+ assert.equal(revoked.revoked,true);assert.equal(revoked.superseded,true);assert.equal(revoked.archiveHash,null);
+});
+test('member upload rechecks its own live invitation; operator can independently upload; anonymous access is limited to projection',()=>{
+ const service=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
+ const page=readFileSync('app/assinar-recebimentos/page.tsx','utf8');
+ const ui=readFileSync('features/receipt-pilot/ReceiptAdmin.tsx','utf8');
+ const client=readFileSync('features/receipt-pilot/client.ts','utf8');
+ const route=readFileSync('app/api/comissoes-recebimento/route.ts','utf8');
+ assert.match(service,/requireFiscal\(!body.token\|\|body.action==='declaration-upload'/);
+ assert.match(service,/if\(checked\)await checked\(tx\)/);
+ assert.match(service,/uploadOrigin:body.token\?'member':'operator',status:'archived'/);
+ assert.ok(service.indexOf('await verifyArchiveIntegrity(original,signed)')<service.indexOf("status:'archived'"));
+ assert.match(service,/if\(publicOnly\)return publicVerificationRecord/);
+ assert.match(service,/if\(body.action==='verify-declaration'\)/);
+ assert.match(route,/enforceBestEffortBurstLimit\(context,context.clientKey,30\)/);
+ assert.match(client,/JSON.stringify\(\{action:'verify-public',code\}\)/);
+ assert.match(page,/action:'declaration-upload',token,base64:await readUpload\(file\)/);
+ assert.match(ui,/action:'declaration-upload',\.\.\.base,base64:await readUpload\(file\)/);
+ assert.doesNotMatch(ui,/VALIDAR ITI|declaration-validate/);
+ assert.match(page,/Verificação de assinatura/);
+});

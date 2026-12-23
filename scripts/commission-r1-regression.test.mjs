@@ -81,3 +81,5 @@ test('Acompanhar e Cadastrar NFs: blocos JSX exatamente iguais ao HEAD 600cf70, 
 import './receipt-pilot-lot-members.test.mjs';
 
 import './receipt-pilot-release.test.mjs';
+
+import './receipt-pilot-simplified-flow.test.mjs';

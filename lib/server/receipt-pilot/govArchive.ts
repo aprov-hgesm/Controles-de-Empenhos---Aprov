@@ -1,5 +1,6 @@
 // Cryptographic integrity precheck only. Gov.br/ICP-Brasil identity/trust and
-// permitted incremental changes must be independently verified in VALIDAR ITI.
+// permitted incremental changes are not a certification of trust. Archive status
+// confirms receipt and this local check, not a claim of validation by ITI.
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
@@ -27,7 +28,7 @@ export async function verifyArchiveIntegrity(original:Buffer,signed:Buffer) {
 }
 
 // Exact normalized name, allowing only a trailing CPF commonly encoded in a
-// Brazilian certificate CN. The ITI review independently checks identity/trust.
+// Brazilian certificate CN. This is a name correspondence check, not identity/trust certification.
 export function matchesCertificateName(cert:string,expected:string){
  const normalized=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
  const received=normalized(cert).replace(/[: ]+\d{3}\.?\d{3}\.?\d{3}-?\d{2}$/,'').trim();
