@@ -5,7 +5,7 @@ import {generateKeyPair,SignJWT} from 'jose';
 import {allowPilotBatch,receiptGmailFrom} from '../lib/server/receipt-pilot/domain.mjs';
 import {verifyReceiptDeploymentToken,PREFLIGHT_DEPLOYER,PREFLIGHT_AUDIENCE} from '../lib/server/receipt-pilot/preflight-auth.mjs';
 
-test('founder-only release does not permit real-NF batches; future institutional flag remains explicit',()=>{
+test('founder-only release does not permit official batches; future institutional flag remains explicit',()=>{
  assert.equal(allowPilotBatch(true,{designated:false}),true);
  assert.equal(allowPilotBatch(false,{designated:false}),false);
  assert.equal(allowPilotBatch('true',{designated:false}),false);
@@ -13,7 +13,7 @@ test('founder-only release does not permit real-NF batches; future institutional
  const service=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
  assert.match(service,/requireFiscal\(allowPilotBatch\(synthetic,readPilotPolicy\(\)\),403/);
  const view=readFileSync('features/receipt-pilot/ReceiptAdmin.tsx','utf8');
- assert.match(view,/disabled=\{busy\|\|!designatedEnabled\|\|!commission\|\|!selected\.length\}/);
+ assert.match(view,/disabled=\{busy\|\|!designatedEnabled\|\|!commission\|\|!selected\.length\|\|!selectedValid\}/);
 });
 
 test('Gmail sender from the approved founder grant is restricted to synthetic lots',()=>{
