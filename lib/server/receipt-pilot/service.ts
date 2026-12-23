@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FiscalFirestore,FiscalTransaction,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
 import { verifyReceiptPilotFounder,verifyReceiptPilotGoogle,bindReceiptPilotSigner } from './identity';
-import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, assertChallengeBinding, termSignatureKey, PILOT_MEMBER_ID, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom } from './domain.mjs';
+import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, assertChallengeBinding, termSignatureKey, PILOT_MEMBER_ID, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicVerificationRecord } from './domain.mjs';
 import { assertRequestOrigin, registrationChallenge, registrationOptions, verifyRegistration, signingChallenge, signingOptions, verifySigning } from './passkey.mjs';
 import { generateTerm,consolidateTerm,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
 import { receiptDrive,type DriveRef } from './drive';
@@ -270,9 +270,9 @@ export async function finishPasskey(req:Request,body:Data){
 }
 // One immutable declaration per member, independent of other members' completion.
 async function accessBatch(req:Request,body:Data){
- if(body.token){const s=await signer(req,body.token);return {db:s.db,b:s.batch,path:s.batchPath,memberId:s.identity.memberId};}
- const {db}=await admin(req),path=lookup(db,'receiptPilotBatches',body.batchId);
- return {db,b:verifyBatch((await db.get(path))?.data),path,memberId:typeof body.memberId==='string'?body.memberId:undefined};
+ if(body.token){const s=await signer(req,body.token);return {db:s.db,b:s.batch,path:s.batchPath,memberId:s.identity.memberId,actor:s.identity,checked:s.checked};}
+ const {db,identity}=await admin(req),path=lookup(db,'receiptPilotBatches',body.batchId);
+ return {db,b:verifyBatch((await db.get(path))?.data),path,memberId:typeof body.memberId==='string'?body.memberId:undefined,actor:identity,checked:undefined};
 }
 async function loadSignature(db:FiscalFirestore,b:Data,id:string){
  const sig=(await db.get(memberPath(db,b,id)))?.data;
@@ -294,7 +294,7 @@ async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:st
  });
 }
 async function declarations(req:Request,body:Data){
- const {db,b,path,memberId}=await accessBatch(req,body);
+ const {db,b,path,memberId,actor,checked}=await accessBatch(req,body);
  requireFiscal(memberId&&membersOf(b).some(m=>m.memberId===memberId),404,'Membro indisponível.');
  const dp=declarationPath(db,b,memberId);
  if(body.action==='declaration-generate'){await makeDeclaration(db,b,path,memberId);return {ready:true};}
@@ -302,40 +302,44 @@ async function declarations(req:Request,body:Data){
  const d=record.data;
  requireFiscal(d.batchId===b.manifest.batchId&&d.version===b.manifest.version&&d.memberId===memberId&&d.manifestHash===b.manifestHash&&d.signatureHash===memberState(b,memberId).signatureHash,409,'Declaração divergente.');
  if(body.action==='declaration-download'){
-   // A member cannot download an unvalidated returned file; founder may inspect candidate.
-   const ref=body.candidate===true&&!body.token?d.archive:body.archived===true?d.status==='validated'&&d.archive:d.file;
+   // The signed bytes are immutable and available to the member or founder.
+   const ref=body.candidate===true&&!body.token?d.archive:body.archived===true?declarationArchived(d)&&d.archive:d.file;
    requireFiscal(ref,404,'Arquivo não disponível.');
    return pdfResponse(await (await receiptDrive()).read(ref),'Declaracao_'+d.id+(body.archived||body.candidate?'_assinada':'')+'.pdf');
  }
- requireFiscal(!body.token&&!b.supersededBy&&!memberState(b,memberId).revokedAt,403,'Somente o fundador pode conferir a declaração ativa.');
- const {identity}=await admin(req);
+ requireFiscal(!b.supersededBy&&!memberState(b,memberId).revokedAt,403,'Declaração ativa indisponível.');
+ requireFiscal(!body.token||body.action==='declaration-upload',403,'Ação reservada ao operador.');
+ const identity=actor;
  if(body.action==='declaration-sped'){
    const nup=text(body.nup,30),joinedAt=text(body.joinedAt,10);
-   requireFiscal(!b.synthetic&&d.status==='validated'&&!d.nup&&/^\d{5}\.\d{6}\/\d{4}-\d{2}$/.test(nup)&&/^\d{4}-\d{2}-\d{2}$/.test(joinedAt)&&!Number.isNaN(Date.parse(joinedAt)),422,'Referência ou declaração inválida.');
+   requireFiscal(!b.synthetic&&declarationArchived(d)&&!d.nup&&/^\d{5}\.\d{6}\/\d{4}-\d{2}$/.test(nup)&&/^\d{4}-\d{2}-\d{2}$/.test(joinedAt)&&!Number.isNaN(Date.parse(joinedAt)),422,'Referência ou declaração inválida.');
    await db.transaction(async tx=>{const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');tx.put(dp,{...d,nup,joinedAt,spedRecordedBy:identity.uid,spedRecordedAt:Date.now()});tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),nup,joinedAt}}});});
    return {recorded:true};
  }
  if(body.action==='declaration-upload'){
    requireFiscal(d.status==='pending'&&!d.archive,409,'Declaração já devolvida.');
    requireFiscal(typeof body.base64==='string'&&/^[A-Za-z0-9+/]+={0,2}$/.test(body.base64),422,'Arquivo inválido.');
-   const signed=Buffer.from(body.base64,'base64'),drive=await receiptDrive(),original=await drive.read(d.file);
+   const signed=Buffer.from(body.base64,'base64');
+   requireFiscal(signed.length<=20*1024*1024&&signed.subarray(0,5).toString()==='%PDF-',422,'Envie um PDF de até 20 MiB.');
+   const drive=await receiptDrive(),original=await drive.read(d.file);
    const verification=await verifyArchiveIntegrity(original,signed);
    requireFiscal(verification.signatureCount===1,422,'A declaração requer uma única assinatura Gov.br do membro.');
    requireFiscal(matchesCertificateName(verification.signerNames[0],d.legalName),422,'Nome do certificado não corresponde ao membro da declaração. Confira a identidade antes de reenviar.');
    const archive=await drive.write(hash(d.id+':returned'),signed);
    await db.transaction(async tx=>{
+     if(checked)await checked(tx);
      const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);
-     requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');
-     tx.put(dp,{...d,archive,verification,uploadedAt:Date.now(),status:'pending-review'});
-     tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending-review',archiveHash:archive.sha256}}});
-   });return {status:'pending-review'};
+     requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt&&memberState(latest,memberId).signatureHash===d.signatureHash,409,'Declaração alterada.');
+     tx.put(dp,{...d,archive,verification,uploadedAt:Date.now(),uploadedBy:identity.uid,uploadOrigin:body.token?'member':'operator',status:'archived',validationMethod:'local-cryptographic-integrity'});
+     tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'archived',archiveHash:archive.sha256}}});
+   });return {status:'archived'};
  }
  if(body.action==='declaration-reject'){
-   const reason=text(body.reason,300);requireFiscal(d.status==='pending-review'&&d.archive,409,'PDF não está em conferência.');
+   const reason=text(body.reason,300);requireFiscal(['pending-review','archived'].includes(d.status)&&declarationArchived(d)&&!d.nup,409,'PDF não pode ser substituído.');
    await db.transaction(async tx=>{const [live,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(live?.data);
      requireFiscal(prior?.updateTime===record.updateTime&&!latest.supersededBy&&!memberState(latest,memberId).revokedAt,409,'Declaração alterada.');
-     const {archive,verification,uploadedAt,...rest}=d;
-     tx.put(dp,{...rest,status:'pending',rejectedArchives:[...(d.rejectedArchives||[]),{archive,verification,uploadedAt,reason,rejectedAt:Date.now(),rejectedBy:identity.uid}]});
+     const {archive,verification,uploadedAt,uploadedBy,uploadOrigin,validationMethod,...rest}=d;
+     tx.put(dp,{...rest,status:'pending',rejectedArchives:[...(d.rejectedArchives||[]),{archive,verification,uploadedAt,uploadedBy:uploadedBy||null,uploadOrigin:uploadOrigin||null,validationMethod:validationMethod||null,reason,rejectedAt:Date.now(),rejectedBy:identity.uid}]});
      tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending',archiveHash:null}}});
    });return {status:'pending'};
  }
@@ -408,24 +412,28 @@ async function getPdf(req:Request,body:Data){
 }
 async function verifyEvidence(req:Request,body:Data){
  requireFiscal(typeof body.code==='string'&&/^[a-f0-9]{64}$/.test(body.code),404,'Código indisponível.');
+ const publicOnly=body.action==='verify-public';
  let db:FiscalFirestore,authorizedFounder=false,google:any;
- try{({db}=await admin(req));authorizedFounder=true;}
- catch{google=await verifyReceiptPilotGoogle(req);db=await FiscalFirestore.open(scope(google.uid));await activeScope(db);}
+ if(publicOnly){db=await FiscalFirestore.open(scope(process.env.PRISMA_FUNDADOR_UID!));await activeScope(db);}
+ else {try{({db}=await admin(req));authorizedFounder=true;}
+ catch{google=await verifyReceiptPilotGoogle(req);db=await FiscalFirestore.open(scope(google.uid));await activeScope(db);}}
  const record=await db.get(db.path('receiptPilotEvidence',body.code)),e=record?.data;
  requireFiscal(e&&e.key===body.code,404,'Registro indisponível.');
  const b=verifyBatch((await db.get(lookup(db,'receiptPilotBatches',e.batchId)))?.data),state=memberState(b,e.memberId);
- requireFiscal(authorizedFounder||(!state.revokedAt&&e.uid===google.uid&&e.email===google.email),404,'Registro indisponível.');
+ requireFiscal(publicOnly||authorizedFounder||(!state.revokedAt&&e.uid===google.uid&&e.email===google.email),404,'Registro indisponível.');
  requireFiscal(e.version===b.manifest.version&&e.manifestHash===b.manifestHash&&e.key===termSignatureKey({batchId:e.batchId,version:e.version,memberId:e.memberId,termId:e.termId})&&e.declarationId===declarationKey({batchId:e.batchId,version:e.version,memberId:e.memberId}),409,'Registro divergente.');
  const term=b.manifest.documents.find((d:Data)=>d.termId===e.termId);requireFiscal(term?.termPdfHash===e.termPdfHash&&term.originalPdfHash===e.originalPdfHash,409,'Termo divergente.');
  const sig=await loadSignature(db,b,e.memberId),d=(await db.get(declarationPath(db,b,e.memberId)))?.data;
  const termIndex=b.manifest.documents.findIndex((doc:Data)=>doc.termId===e.termId);
  requireFiscal(e.signatureHash===state.signatureHash&&sig.keys[termIndex]===e.key&&canonicalJson(sig.decisions[termIndex])===canonicalJson(e.outcome)&&sig.name===e.name&&sig.role===e.role&&sig.time===e.time&&(!d||d.id===e.declarationId&&d.keys.includes(e.key)&&d.signatureHash===state.signatureHash),409,'Vínculo da declaração divergente.');
- const validated=d?.status==='validated'&&!state.revokedAt;
+ if(declarationArchived(d))requireFiscal(d?.archive?.sha256===state.archiveHash,409,'Declaração arquivada divergente.');
+ if(publicOnly)return publicVerificationRecord(e,b,state,d);
+ const archived=declarationArchived(d)&&!state.revokedAt;
  if(body.action==='verify-declaration'){
-   requireFiscal(validated&&d.archive,404,'Confirmação Gov.br pendente ou revogada.');
+   requireFiscal(archived&&d?.archive,404,'Declaração pendente ou revogada.');
    return pdfResponse(await (await receiptDrive()).read(d.archive),'Declaracao_'+d.id+'_assinada.pdf');
  }
- return {code:e.key,batchId:e.batchId,version:e.version,termId:e.termId,termHash:e.termPdfHash,manifestHash:e.manifestHash,declarationId:e.declarationId,name:e.name,role:e.role,time:e.time,method:'Google + WebAuthn (Passkey)',outcome:e.outcome.result,superseded:!!b.supersededBy,revoked:!!state.revokedAt,govStatus:validated?'validated':'pending',archiveHash:validated?d.archive.sha256:null,validationMethod:validated?d.validationMethod:null};
+ return {...publicVerificationRecord(e,b,state,d),batchId:e.batchId,termId:e.termId,manifestHash:e.manifestHash,declarationId:e.declarationId};
 }
 async function revokeMember(req:Request,body:Data){
  const {db,b,path,memberId}=await accessBatch(req,body);
@@ -453,7 +461,7 @@ async function reports(req:Request,body:Data){
    b.manifest.documents.forEach((d:Data,i:number)=>{
      const decisions=signatures.map(s=>s?.decisions[i]?.result||'pending');
      const result=decisions.includes('returned')?'returned':decisions.includes('reservation')?'reservation':decisions.includes('pending')?'pending':'confirmed';
-     const note=membersOf(b).map((m,j)=>m.name+' — '+decisions[j]+' / Gov.br '+(memberState(b,m.memberId).govStatus==='validated'?'validada':'pendente')).join('\n');
+     const note=membersOf(b).map((m,j)=>m.name+' — '+decisions[j]+' / Gov.br '+(memberState(b,m.memberId).govStatus==='validated'?'validada': ['archived','pending-review'].includes(memberState(b,m.memberId).govStatus)?'declaração recebida':'pendente')).join('\n');
      rows.push({batchId:b.manifest.batchId,version:b.manifest.version,termId:d.termId,snapshot:d.snapshot,outcome:{termId:d.termId,result,note}});
    });
  }
@@ -496,7 +504,7 @@ export async function execute(req:Request,body:Data){
     case 'pdf':return getPdf(req,body);
     case 'report-list':case 'report-create':case 'report-download':return reports(req,body);
     case 'declaration-generate':case 'declaration-download':case 'declaration-upload':case 'declaration-validate':case 'declaration-reject':case 'declaration-sped':return declarations(req,body);
-    case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
+    case 'verify-public':case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
     case 'revoke':return revokeMember(req,body);
     default:requireFiscal(false,400,'Ação desconhecida.');
   }

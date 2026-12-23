@@ -31,3 +31,11 @@ export async function finishConsolidatedPdfs(user:User,context:Record<string,unk
  for(let i=0;i<=count;i++){const r=await requestPilot(user,{action:'finalize-pdfs',...context});if(r.ready)return;progress('Atualizando consolidados: '+(i+1)+' de '+count);}
  throw new Error('Há vias pendentes por alteração simultânea. Atualize para continuar.');
 }
+
+
+export async function verifyPublicReceipt(code:string){
+ const res=await fetch('/api/comissoes-recebimento',{method:'POST',cache:'no-store',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'verify-public',code})});
+ if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||'Registro indisponível.');}
+ return res.json();
+}

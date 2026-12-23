@@ -1,6 +1,7 @@
 import { execute } from '@/lib/server/receipt-pilot/service';
 import { FiscalError } from '@/lib/server/consulta-drive/fiscalFirestore';
 import { FounderAuthError } from '@/lib/server/firebaseFounderAuth';
+import { ApiSecurityError, createRequestSecurityContext, enforceBestEffortBurstLimit } from '@/lib/server/requestSecurity';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
@@ -17,10 +18,16 @@ async function boundedJson(req:Request){
 }
 export async function POST(req:Request){
   try{
-    const result=await execute(req,await boundedJson(req));
+    const body=await boundedJson(req);
+    if(body.action==='verify-public'){
+      if(Object.keys(body).length!==2||typeof body.code!=='string'||!/^[a-f0-9]{64}$/.test(body.code))throw new FiscalError(404,'Registro indisponível.');
+      const context=createRequestSecurityContext(req,'receipt-public-verification');
+      enforceBestEffortBurstLimit(context,context.clientKey,30);
+    }
+    const result=await execute(req,body);
     return result instanceof Response?result:Response.json(result,{headers});
   }catch(e){
-    const status=e instanceof FiscalError||e instanceof FounderAuthError?e.status:400;
-    return Response.json({erro:e instanceof FiscalError?e.message:'Operação de homologação não autorizada ou não concluída.'},{status,headers});
+    const status=e instanceof ApiSecurityError?e.httpStatus:e instanceof FiscalError||e instanceof FounderAuthError?e.status:400;
+    return Response.json({erro:e instanceof FiscalError||e instanceof ApiSecurityError?e.message:'Operação de homologação não autorizada ou não concluída.'},{status,headers});
   }
 }

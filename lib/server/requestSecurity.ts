@@ -7,6 +7,7 @@ export const SECURITY_BURST_BUCKET_LIMIT = 512;
 export type AdminSecurityOperation =
   | 'sector-provision'
   | 'public-access-request'
+  | 'receipt-public-verification'
   | 'sector-delete'
   | 'sector-password-reset'
   | 'sector-lifecycle'
