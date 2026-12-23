@@ -14,6 +14,8 @@ import { POST as downloadInvoice } from '../../../app/api/notas-fiscais/baixar-p
 import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
 import { receiptSourceFingerprint, deriveInvoiceReceiptStatus } from './invoiceDocumentIdentity.mjs';
 import { receiptLinksIssued, planReceiptDispatch } from './dispatch.mjs';
+import {designationRevision,designationKey,designationMembers,readDesignationEmails} from './designations.mjs';
+import {designationStore} from './designationStore';
 import { verifyArchiveIntegrity, matchesCertificateName } from './govArchive';
 import { sendAdminDigestViaGmail, verifyAdminDigestGmailSender } from '../adminDigestGmail';
 
@@ -37,7 +39,7 @@ const publicBatch=(b:Data,memberId?:string)=>({id:b.manifest.batchId,supersededB
   members:membersOf(b).map(m=>{const state=memberState(b,m.memberId);return {memberId:m.memberId,name:m.name,role:m.role,...(!memberId?{email:m.email,inviteEmail:state.inviteEmail,inviteExpiresAt:state.inviteExpiresAt}:{}),time:state.time,govStatus:state.govStatus,receiptStatus:state.receiptStatus,declarationReady:state.declarationReady,archiveHash:!memberId?state.archiveHash:undefined,nup:!memberId?state.nup:undefined,joinedAt:!memberId?state.joinedAt:undefined,revokedAt:state.revokedAt};}),
   ...(memberId?{memberId,signature:memberState(b,memberId).time?{time:memberState(b,memberId).time,govStatus:memberState(b,memberId).govStatus,receiptStatus:memberState(b,memberId).receiptStatus,declarationReady:memberState(b,memberId).declarationReady,pdfStatus:completePdfs(b)?'ready':'pending'}:null}:{}),
   pdfStatus:completePdfs(b)?'ready':'pending',synthetic:b.synthetic,realInvoiceTest:b.manifest.realInvoiceTest===true,cancelledAt:b.cancelledAt||null});
-function designationRevision(c:Comissao){return hash(canonicalJson({mes:c.mesReferencia,bi:c.boletimNumero,data:c.boletimData,presidente:c.presidente,auxiliares:c.auxiliares}));}
+
 function checkFirestoreSize(value:Data){requireFiscal(Buffer.byteLength(canonicalJson(value))<850000,422,'Metadados excedem a capacidade de um documento Firestore; reduza o volume de dados ou solicite particionamento.');}
 function verifyBatch(b:Data|null|undefined){
   requireFiscal(b&&b.manifest?.workspaceId===PILOT_WORKSPACE_ID&&b.manifest.ug===PILOT_UG&&b.manifest.purpose==='HOMOLOGACAO_SEM_EFEITO_OFICIAL'&&
@@ -175,9 +177,11 @@ export async function createBatch(req:Request,body:Data) {
       catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Contas de teste inválidas.');}
     }
     else {
-      const metadata=await db.get(db.path('receiptPilotDesignations',hash(c.id+':'+revision)));
-      if(metadata)pin(metadata.path,metadata.updateTime);
-      members=sealMembers([c.presidente,...c.auxiliares].map((m,i)=>({memberId:hash(c.id+':'+revision+':'+i),name:text(m.postoGraduacao+' '+m.nomeCompleto,120),legalName:text(m.nomeCompleto,120),role:i===0?'Presidente':'Auxiliar',email:metadata?.data.emails?.[i]||''})));
+      const metadataPath=db.path('receiptPilotDesignations',designationKey(c));
+      const metadata=await db.get(metadataPath);pin(metadataPath,metadata?.updateTime);
+      const addresses=readDesignationEmails(c,metadata?.data);
+      requireFiscal(addresses.every(Boolean),422,'Salve o e-mail Google individual de todos os membros em Designações antes de preparar a remessa oficial.');
+      members=sealMembers(designationMembers(c).map((m:any,i:number)=>({memberId:hash(c.id+':'+revision+':'+i),name:text(m.postoGraduacao+' '+m.nomeCompleto,120),legalName:text(m.nomeCompleto,120),role:i===0?'Presidente':'Auxiliar',email:addresses[i]})));
       requireFiscal(members.every(m=>!m.email||!readPilotPolicy().emails.includes(m.email)),422,'Contas pessoais de homologação não podem representar designações oficiais.');
     }
     const classesPath=db.path('settings','empenhoClasses'),classConfig=await db.get(classesPath);
@@ -537,18 +541,7 @@ async function reports(req:Request,body:Data){
 
 async function designationEmails(req:Request,body:Data){
   const {db}=await admin(req);
-  const path=lookup(db,'comissoes',body.commissionId),commission=await db.get(path);
-  requireFiscal(commission,404,'Designação não localizada.');
-  const c=commission.data as Comissao, count=1+c.auxiliares.length;
-  // Snapshot hash intentionally excludes unrelated operational data.
-  const revision=designationRevision(c);
-  const metadata=db.path('receiptPilotDesignations',hash(c.id+':'+revision));
-  if(body.action==='designation-emails')return {revision,emails:(await db.get(metadata))?.data.emails||Array(count).fill('')};
-  requireFiscal(body.revision===revision&&Array.isArray(body.emails)&&body.emails.length===count,409,'Designação alterada.');
-  const emails=body.emails.map((email:unknown)=>{requireFiscal(typeof email==='string'&&email.length<=254,422,'E-mail inválido.');const normalized=email.trim().toLowerCase();requireFiscal(!normalized||/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(normalized),422,'E-mail inválido.');return normalized;});
-  requireFiscal(new Set(emails.filter(Boolean)).size===emails.filter(Boolean).length,422,'Cada membro deve ter uma conta individual.');
-  await db.transaction(async tx=>{const [live]=await tx.getMany([path,metadata]);requireFiscal(live?.updateTime===commission.updateTime,409,'Designação alterada.');tx.put(metadata,{commissionId:c.id,revision,emails,updatedAt:Date.now()});});
-  return {saved:true};
+  return designationStore(db,body);
 }
 
 async function cancelRealInvoiceTest(req:Request,body:Data){

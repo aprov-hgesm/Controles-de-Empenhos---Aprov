@@ -30,6 +30,25 @@ assert(matchesCertificateName('TESTE FICTICIO:12345678900','Teste Fictício'));
 assert(!matchesCertificateName('OUTRO TESTE','Teste Fictício'));
 assert.equal(parsePdfsig('Signature #1:\n - Signer Certificate Common Name: TESTE FICTICIO\n - Signature Validation: Signature is Valid.\n - Total document signed\n').signatureCount,1);
 const db=await FiscalFirestore.open({uid:'synthetic-owner',workspace:'receipt-pilot-demo',ug:'000001'});
+// Real Firestore adapter: save and reload using the same designation store as the API.
+const {designationStore}=await import('../lib/server/receipt-pilot/designationStore.ts');
+const {designationKey}=await import('../lib/server/receipt-pilot/designations.mjs');
+const commission={id:'com-'+randomUUID(),mesReferencia:'2026-12',boletimNumero:'BI 220',boletimData:'2026-11-30',presidente:{postoGraduacao:'Tenente',nomeCompleto:'Pessoa Um'},auxiliares:[{postoGraduacao:'Sargento',nomeCompleto:'Pessoa Dois'},{postoGraduacao:'Sargento',nomeCompleto:'Pessoa Três'}]};
+const cp=db.path('comissoes',commission.id);
+await db.transaction(async tx=>{await tx.getMany([cp]);tx.put(cp,commission);});
+const get=()=>designationStore(db,{action:'designation-emails',commissionId:commission.id});
+const save=(state,emails)=>designationStore(db,{action:'designation-save',commissionId:commission.id,revision:state.revision,version:state.version,emails});
+const initial=await get();assert.deepEqual(initial.emails,['','','']);
+const complete=await save(initial,[' PERSON1@example.com ','','person3@example.com']);
+assert.deepEqual(complete.emails,['person1@example.com','','person3@example.com']);assert.equal(complete.saved,true);
+assert.deepEqual((await get()).emails,complete.emails);
+await assert.rejects(save(initial,['new@example.com','','']),/outra sessão/);
+await assert.rejects(save(complete,['same@example.com','same@example.com','']),/individual/);
+const modified={...commission,boletimNumero:'BI 221',auxiliares:[commission.auxiliares[1],{postoGraduacao:'Sargento',nomeCompleto:'Pessoa Quatro'}],historicoAlteracoes:[{dados:{boletimNumero:commission.boletimNumero,boletimData:commission.boletimData,presidente:commission.presidente,auxiliares:commission.auxiliares}}]};
+await db.transaction(async tx=>{await tx.getMany([cp]);tx.put(cp,modified);});
+const recovered=await get();assert.equal(recovered.needsSave,true);assert.deepEqual(recovered.emails,['person1@example.com','person3@example.com','']);
+const final=await save(recovered,['person1@example.com','person3@example.com','person4@example.com']);
+assert.deepEqual((await get()).emails,final.emails);assert.deepEqual((await db.get(db.path('receiptPilotDesignations',designationKey(commission)))).data.emails,complete.emails);
 const id=randomUUID(),p=db.path('receiptPilotBatches',id),e=db.path('receiptPilotEvidence',id),c=db.path('receiptPilotChallenges',id);
 const fixture={nf:'FAKE',ne:'FAKE-NE',supplier:'Synthetic only',date:'2026-12-22',total:12,commission:'Test',bi:'No BI',items:[{description:'Synthetic',unit:'UN',quantity:2,unitPrice:6,total:12}]};
 const pdf=generateTerm(fixture,id,id,1),file=prepareFile(db,id+'-term',pdf);
@@ -58,7 +77,7 @@ const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-key',au
 const auth=getAuth(app);connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});await signInAnonymously(auth);
 const client=getFirestore(app);connectFirestoreEmulator(client,'127.0.0.1',8080);
 try{
- for(const path of [p,e,c,file.chunks[0].path,db.path('receiptPilotMemberSignatures',id),db.path('receiptPilotDeclarations',id),db.path('receiptPilotPdfRevisions',id)]){
+ for(const path of [p,e,c,file.chunks[0].path,db.path('receiptPilotMemberSignatures',id),db.path('receiptPilotDeclarations',id),db.path('receiptPilotPdfRevisions',id),db.path('receiptPilotDesignations',designationKey(modified))]){
   await assert.rejects(getDoc(doc(client,path)),error=>error.code==='permission-denied');
   await assert.rejects(setDoc(doc(client,path),{forged:true}),error=>error.code==='permission-denied');
  }

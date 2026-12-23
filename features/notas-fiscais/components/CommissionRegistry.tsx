@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useState,type ReactNode} from 'react';
 import {Calendar,Check,Edit,Loader2,Save,Trash2,UserCheck,Users,X} from 'lucide-react';
 import {removeComissao} from '../../../lib/firebaseSync';
 import {MILITARY_RANKS} from '../../empenhos/domain/empenhoHelpers';
@@ -7,7 +7,7 @@ import type {Comissao,ComissaoVistoResponsavel} from '../../../lib/types';
 import type {NotasFiscaisViewContext} from './NotasFiscaisView';
 
 // Exact legacy registry extracted without altering its state, fields, actions or data.
-export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewContext,'comissaoAux1Nome' | 'comissaoAux1Posto' | 'comissaoAux2Nome' | 'comissaoAux2Posto' | 'comissaoAux3Nome' | 'comissaoAux3Posto' | 'comissaoBoletimDate' | 'comissaoBoletimNum' | 'comissaoMes' | 'comissaoPresNome' | 'comissaoPresPosto' | 'comissoes' | 'organizationShortName' | 'handleDeleteAllComissoes' | 'handleSaveComissao' | 'setComissaoAux1Nome' | 'setComissaoAux1Posto' | 'setComissaoAux2Nome' | 'setComissaoAux2Posto' | 'setComissaoAux3Nome' | 'setComissaoAux3Posto' | 'setComissaoBoletimDate' | 'setComissaoBoletimNum' | 'setComissaoMes' | 'setComissaoPresNome' | 'setComissaoPresPosto' | 'setComissoes' | 'showToast' | 'user'>}){
+export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEmails?:(commission:Comissao)=>ReactNode;context:Pick<NotasFiscaisViewContext,'comissaoAux1Nome' | 'comissaoAux1Posto' | 'comissaoAux2Nome' | 'comissaoAux2Posto' | 'comissaoAux3Nome' | 'comissaoAux3Posto' | 'comissaoBoletimDate' | 'comissaoBoletimNum' | 'comissaoMes' | 'comissaoPresNome' | 'comissaoPresPosto' | 'comissoes' | 'organizationShortName' | 'handleDeleteAllComissoes' | 'handleSaveComissao' | 'setComissaoAux1Nome' | 'setComissaoAux1Posto' | 'setComissaoAux2Nome' | 'setComissaoAux2Posto' | 'setComissaoAux3Nome' | 'setComissaoAux3Posto' | 'setComissaoBoletimDate' | 'setComissaoBoletimNum' | 'setComissaoMes' | 'setComissaoPresNome' | 'setComissaoPresPosto' | 'setComissoes' | 'showToast' | 'user'>}){
   const {comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, organizationShortName, handleDeleteAllComissoes, handleSaveComissao, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, showToast, user}=context;
   const [isSavingComissao, setIsSavingComissao] = useState(false);
   const [editingComissaoId, setEditingComissaoId] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
   };
 
   return (
-                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 pb-24">
+                <div className={"grid grid-cols-1 xl:grid-cols-12 gap-6 "+(renderMemberEmails?"":"pb-24")}>
                   {/* Left Column: Register New Committee */}
                   <div className="xl:col-span-6 bg-white p-5 sm:p-6 rounded-2xl border border-gray-100 shadow-sm space-y-6">
                     <div>
@@ -257,7 +257,7 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
                         onClick={saveComissaoWithFeedback}
                         disabled={isSavingComissao}
                         aria-busy={isSavingComissao}
-                        className="w-full h-11 bg-[#00288e] text-white rounded-xl font-bold text-xs hover:bg-[#1e40af] transition-all flex items-center justify-center gap-2 shadow-md active:scale-95 disabled:opacity-60 disabled:cursor-wait"
+                        className="w-full h-11 bg-[#00288e] text-white rounded-xl font-bold text-xs hover:bg-[#1e40af] transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-95 disabled:opacity-60 disabled:cursor-wait"
                       >
                         {isSavingComissao ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                         {isSavingComissao ? 'Salvando Comissão…' : editingComissaoId ? 'Salvar Alterações da Comissão' : 'Salvar Comissão de Recebimento'}
@@ -290,7 +290,7 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
                       </div>
                     </div>
 
-                    <div className="space-y-4 overflow-y-auto max-h-[700px] pr-1">
+                    <div className={renderMemberEmails?"space-y-4":"space-y-4 overflow-y-auto max-h-[700px] pr-1"}>
                       {comissoes.length === 0 ? (
                         <div className="bg-white p-8 rounded-2xl border border-gray-100 shadow-sm text-center">
                           <Users className="w-10 h-10 text-gray-300 mx-auto mb-2" />
@@ -307,7 +307,7 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
 
                           return (
                             <div key={com.id} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm space-y-4 hover:border-blue-100 transition-all relative group">
-                              <div className="flex justify-between items-start gap-4">
+                              <div className="flex flex-wrap justify-between items-start gap-4">
                                 <div>
                                   <h4 className="text-base font-extrabold text-[#00288e]">
                                     {monthName} de {year}
@@ -316,15 +316,15 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
                                     Mês de Referência: <span className="font-bold text-gray-600">{com.mesReferencia}</span>
                                   </p>
                                 </div>
-                                <div className="flex items-center gap-1">
+                                <div className="flex flex-wrap items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={() => startComissaoEditing(com)}
                                     disabled={isSavingComissao}
-                                    className="text-gray-500 hover:text-blue-700 p-1.5 rounded-lg hover:bg-blue-50 transition-all disabled:opacity-50"
+                                    className={renderMemberEmails?"inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-[#00288e] hover:bg-blue-50 cursor-pointer transition-all active:scale-95 disabled:opacity-50":"text-gray-500 hover:text-blue-700 p-1.5 rounded-lg hover:bg-blue-50 transition-all disabled:opacity-50"}
                                     title="Editar Comissão"
                                   >
-                                    <Edit className="w-4 h-4" />
+                                    <Edit className="w-4 h-4" />{renderMemberEmails&&"Editar"}
                                   </button>
                                 <button
                                   onClick={async () => {
@@ -342,10 +342,10 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
                                       showToast('Comissão excluída com sucesso!', 'info');
                                     }
                                   }}
-                                  className="text-gray-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-all duration-200"
+                                  className={renderMemberEmails?"inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 cursor-pointer transition-all active:scale-95":"text-gray-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-all duration-200"}
                                   title="Excluir Comissão"
                                 >
-                                  <Trash2 className="w-4 h-4" />
+                                  <Trash2 className="w-4 h-4" />{renderMemberEmails&&"Excluir"}
                                 </button>
                                 </div>
                               </div>
@@ -399,6 +399,7 @@ export function CommissionRegistry({context}:{context:Pick<NotasFiscaisViewConte
                                 </div>
                               </div>
 
+                              {renderMemberEmails?.(com)}
                             </div>
                           );
                         })
