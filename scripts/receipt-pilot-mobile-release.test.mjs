@@ -21,15 +21,14 @@ test('device registry preserves primary and second passkey, never accepts anothe
  assert.equal(register.authenticatorSelection.userVerification,'required');
  assert.deepEqual(register.excludeCredentials.map(c=>c.id),[primary.id,second.id]);
 });
-test('new device enrollment only synthetic founder, recent verified Google login, bounded credentials',()=>{
+test('historical enrollment rules remain testable but no new Passkey ceremonies are exposed',()=>{
  assert.equal(mayEnrollAdditionalDevice(enrollment),true);
  for(const change of [{synthetic:false},{memberIsPilot:false},{email:'other'},{authTime:now/1000-301},{credentialCount:5},{credentialCount:0}])
   assert.equal(mayEnrollAdditionalDevice({...enrollment,...change}),false);
  const service=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
- assert.match(service,/record.additionalDevice===true&&additionalDeviceAllowed/);
- assert.match(service,/credentialIds:registered.map/);
- assert.match(service,/verifySigning\(\{record,credential:selected/);
- assert.match(service,/credentialId:selected.id,credentialPublicKey:selected.publicKey/);
+ assert.match(service,/case 'begin': case 'finish':requireFiscal\(false,409/);
+ assert.doesNotMatch(service,/verifySigning\(|verifyRegistration\(|beginPasskey\(|finishPasskey\(/);
+ assert.match(service,/case 'sign-google':return signGoogle/);
 });
 test('canonical signer HTML is dynamic and private no-store at Next and Hosting; static assets unchanged',()=>{
  const layout=readFileSync('app/assinar-recebimentos/layout.tsx','utf8');

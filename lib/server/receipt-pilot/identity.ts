@@ -45,6 +45,14 @@ export async function verifyReceiptPilotFounder(request: Request) {
   return { uid: identity.uid, email: identity.email };
 }
 
+// Authentication is not authorization: caller must bind the verified identity to a
+// live invitation and the sealed member slot, or to its own evidence record.
+export async function verifyReceiptPilotGoogleIdentity(request: Request) {
+  readPilotPolicy();
+  const identity=await verifyLiveIdentity(request);
+  if(identity.signInProvider!=='google.com')throw new FounderAuthError('Conta Google não autorizada.',403);
+  return identity;
+}
 export async function verifyReceiptPilotGoogle(request: Request) {
   const policy = readPilotPolicy();
   const identity = await verifyLiveIdentity(request);
@@ -52,9 +60,9 @@ export async function verifyReceiptPilotGoogle(request: Request) {
   return identity;
 }
 
-export function bindReceiptPilotSigner(identity:VerifiedFirebaseRequest, invitation:PilotInvitation) {
+export function bindReceiptPilotSigner(identity:VerifiedFirebaseRequest, invitation:PilotInvitation, authorizedTestEmail?:string) {
   try {
-    return {...requirePilotSigner(identity, readPilotPolicy(), invitation),authTime:Number(identity.claims.auth_time)};
+    return {...requirePilotSigner(identity, readPilotPolicy(), invitation, authorizedTestEmail),authTime:Number(identity.claims.auth_time)};
   } catch {
     throw new FounderAuthError('Convite não autorizado para esta identidade.', 403);
   }

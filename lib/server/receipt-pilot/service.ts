@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FiscalFirestore,FiscalTransaction,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
-import { verifyReceiptPilotFounder,verifyReceiptPilotGoogle,bindReceiptPilotSigner } from './identity';
-import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, assertChallengeBinding, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicVerificationRecord } from './domain.mjs';
-import { assertRequestOrigin, registrationChallenge, registrationOptions, verifyRegistration, signingChallenge, signingOptions, verifySigning, credentialsForIdentity, mayEnrollAdditionalDevice } from './passkey.mjs';
+import { verifyReceiptPilotFounder,verifyReceiptPilotGoogleIdentity,bindReceiptPilotSigner } from './identity';
+import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicVerificationRecord } from './domain.mjs';
+import { assertRequestOrigin, normalizeDrawing, normalizeDecisions } from './passkey.mjs';
 import { generateTerm,consolidateTerm,buildTestConsolidatedBase,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
 import { receiptDrive,type DriveRef } from './drive';
 import type { Invoice, Empenho, Comissao, InvoicePdfDocument } from '../../types';
@@ -74,18 +74,21 @@ async function admin(req:Request){
 async function signer(req:Request,token:unknown) {
   requireFiscal(typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token),403,'Convite inválido.');
   // Only hashes are persisted/used as lookup keys; the invitation alone never authorizes access.
-  const google=await verifyReceiptPilotGoogle(req);
+  const google=await verifyReceiptPilotGoogleIdentity(req);
   const tokenHash=hash(token),db=await FiscalFirestore.open(scope(google.uid));
   await activeScope(db);
   const invPath=db.path('receiptPilotInvitations',tokenHash);
   const invitation=(await db.get(invPath))?.data;
   requireFiscal(invitation,403,'Convite inválido.');
-  const identity=bindReceiptPilotSigner(google,invitation as any);
   const batchPath=lookup(db,'receiptPilotBatches',invitation.batchId);
   const batch=verifyBatch((await db.get(batchPath))?.data);
+  const target=membersOf(batch).find(m=>m.memberId===invitation.memberId);
+  requireFiscal(target,403,'Membro indisponível.');
+  const testEmail=batch.synthetic===true&&batch.manifest.realInvoiceTest===true&&isPilotMemberId(target.memberId)&&target.email?target.email:undefined;
+  const identity=bindReceiptPilotSigner(google,invitation as any,testEmail);
   const check=(i:Data,b:Data)=>{
     assertInvitation({token,invitation:i,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,now:Date.now()});
-    requireFiscal(!b.supersededBy&&memberState(b,identity.memberId).inviteHash===tokenHash&&!memberState(b,identity.memberId).revokedAt&&membersOf(b).some(m=>m.memberId===identity.memberId)&&i.email===identity.email&&(!i.uid||i.uid===identity.uid),403,'Convite substituído ou não autorizado.');
+    requireFiscal(!b.supersededBy&&memberState(b,identity.memberId).inviteHash===tokenHash&&!memberState(b,identity.memberId).revokedAt&&membersOf(b).some(m=>m.memberId===identity.memberId)&&i.email===identity.email&&(!i.uid||i.uid===identity.uid)&&(!b.synthetic||testMemberEmailAllowed(b,membersOf(b).find(m=>m.memberId===identity.memberId),identity.email,readPilotPolicy())),403,'Convite substituído ou não autorizado.');
   };
   check(invitation,batch);
   const checked=async(tx:FiscalTransaction)=>{
@@ -166,7 +169,10 @@ export async function createBatch(req:Request,body:Data) {
     const c=commission.data as Comissao;
     pin(commissionPath,commission.updateTime);
     const revision=designationRevision(c);
-    if(realInvoiceTest)members=makeRealTestMembers(text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120),1+c.auxiliares.length);
+    if(realInvoiceTest){
+      try{members=makeRealTestMembers(text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120),1+c.auxiliares.length,body.testEmails===undefined?[]:body.testEmails);}
+      catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Contas de teste inválidas.');}
+    }
     else {
       const metadata=await db.get(db.path('receiptPilotDesignations',hash(c.id+':'+revision)));
       if(metadata)pin(metadata.path,metadata.updateTime);
@@ -227,105 +233,60 @@ export async function issueInvite(req:Request,body:Data){
     const [batch,existing]=await tx.getMany([batchPath,newPath]);const b=verifyBatch(batch?.data);
     const m=membersOf(b).find(m=>m.memberId===body.memberId);
     requireFiscal(m&&!b.supersededBy&&!memberState(b,m.memberId).time&&!existing,409,'Membro/lote indisponível.');
-    requireFiscal(b.synthetic?isPilotMemberId(m.memberId)&&policy.emails.includes(email):policy.designated&&m.email===email,403,'Convite fora da fase autorizada ou e-mail divergente.');
+    requireFiscal(b.synthetic?testMemberEmailAllowed(b,m,email,policy):policy.designated&&m.email===email,403,'Convite fora da fase autorizada ou e-mail divergente.');
     const state=memberState(b,m.memberId);
     tx.put(newPath,{tokenHash,expiresAt,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,memberId:m.memberId,email});
     tx.put(batchPath,{...b,memberStates:{...b.memberStates,[m.memberId]:{...state,inviteHash:tokenHash,inviteEmail:email,inviteExpiresAt:expiresAt,revokedAt:null}}});
   });
-  return {url:'https://emprovex.com.br/assinar-recebimentos?ui=20261223v07#'+token,expiresAt};
+  return {url:'https://emprovex.com.br/assinar-recebimentos?ui=20261223v09#'+token,expiresAt};
 }
-function credentials(db:FiscalFirestore,uid:string){return db.path('receiptPilotCredentials',hash(uid));}
-function challenges(db:FiscalFirestore,batchId:string,uid:string){return db.path('receiptPilotChallenges',hash(batchId+':'+uid));}
-function additionalDeviceAllowed(b:Data,identity:{uid:string;email:string;memberId:string;authTime:number},count:number){
- return mayEnrollAdditionalDevice({synthetic:b.synthetic,memberIsPilot:isPilotMemberId(identity.memberId),email:identity.email,allowedEmails:readPilotPolicy().emails,authTime:identity.authTime,now:Date.now(),credentialCount:count});
-}
-
-export async function beginPasskey(req:Request,body:Data){
-  const s=await signer(req,body.token),{db,identity,batch}=s;
-  const credPath=credentials(db,identity.uid),chPath=challenges(db,batch.manifest.batchId,identity.uid);
-  const result=await db.transaction(async tx=>{
-    const {b}=await s.checked(tx);
-    requireFiscal(!memberState(b,identity.memberId).time,409,'Este membro já assinou o lote.');
-    const [cred,prev]=await tx.getMany([credPath,chPath]);
-    requireFiscal(!prev||Date.now()-prev.data.issuedAt>=1500,429,'Aguarde um instante.');
-    const context={signer:identity,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,now:Date.now()};
-    const registered=credentialsForIdentity(cred?.data,identity);
-    const additional=!!cred&&body.enrollDevice===true;
-    requireFiscal(!additional||additionalDeviceAllowed(b,identity,registered.length),403,'Para cadastrar outra Passkey, entre novamente com Google usando a conta de homologação.');
-    if(!cred)requireFiscal(Date.now()/1000-identity.authTime<300,403,'Entre novamente com Google para cadastrar a Passkey.');
-    const registering=!cred||additional;
-    const record=registering?registrationChallenge(context):signingChallenge({...context,manifest:b.manifest,declarationAccepted:body.declarationAccepted,drawing:body.drawing,decisions:body.decisions});
-    const options=registering?await registrationOptions(record,registered):await signingOptions(record,registered);
-    // Firestore forbids nested arrays; canonical JSON preserves the exact normalized strokes.
-    const {strokes,...stored}=record as any;
-    tx.put(chPath,{...stored,...(strokes?{drawingJson:canonicalJson(strokes)}:{}),...(registering?{additionalDevice:additional}:{credentialIds:registered.map(c=>c.id)}),inviteHash:s.tokenHash,issuedAt:Date.now()});
-    return {kind:registering?'register':'sign',options};
-  });
-  return result;
-}
-export async function finishPasskey(req:Request,body:Data){
-  const s=await signer(req,body.token),{db,identity,batch}=s;
-  const credPath=credentials(db,identity.uid),chPath=challenges(db,batch.manifest.batchId,identity.uid);
-  // Persist the verified response and all per-term records in one transaction.
-  // No success or e-mail before the commit is confirmed.
-  const result=await db.transaction(async tx=>{
-    const {b,inv}=await s.checked(tx);
-    requireFiscal(!memberState(b,identity.memberId).time,409,'Este membro já assinou o lote.');
-    const [cred,ch]=await tx.getMany([credPath,chPath]);
-    requireFiscal(ch?.data.inviteHash===s.tokenHash,409,'Desafio indisponível.');
-    const record={...ch.data,...(ch.data.drawingJson?{strokes:JSON.parse(ch.data.drawingJson)}:{})} as any, context={signer:identity,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,now:Date.now()};
-    assertChallengeBinding({record,...context});
-    if(record.type==='register'){
-      const registered=credentialsForIdentity(cred?.data,identity);
-      requireFiscal(Date.now()/1000-identity.authTime<300&&(!cred?!record.additionalDevice:record.additionalDevice===true&&additionalDeviceAllowed(b,identity,registered.length)),409,'Entre novamente com Google para cadastrar uma Passkey.');
-      let credential;
-      try{credential=await verifyRegistration({record,response:body.response,...context});}
-      catch{tx.put(chPath,{...ch.data,consumedAt:Date.now(),rejected:true});return {kind:'rejected'};}
-      const lock=db.path('receiptPilotCredentialLocks',hash(credential.id));
-      requireFiscal(!(await tx.getMany([lock]))[0],409,'Passkey já vinculada.');
-      tx.put(lock,{uid:identity.uid});
-      const registeredCredential={...credential,uid:identity.uid,email:identity.email,createdAt:Date.now()};
-      if(cred)tx.put(credPath,{...cred.data,additionalCredentials:{...(cred.data.additionalCredentials||{}),[hash(credential.id)]:registeredCredential}});
-      else tx.put(credPath,registeredCredential);
-      tx.put(chPath,{...ch.data,consumedAt:Date.now()});
-      tx.put(s.invPath,{...inv,uid:identity.uid});
-      return {kind:'registered'};
-    }
-    requireFiscal(cred,403,'Passkey ausente.');
-    const selected=credentialsForIdentity(cred.data,identity).find(c=>c.id===body.response?.id);
-    requireFiscal(selected&&((record.credentialIds||[cred.data.id]) as string[]).includes(selected.id),403,'Passkey não vinculada a este desafio.');
-    let verified;
-    try{verified=await verifySigning({record,credential:selected,response:body.response,manifest:b.manifest,...context});}
-    catch{tx.put(chPath,{...ch.data,consumedAt:Date.now(),rejected:true});return {kind:'rejected'};}
-    const time=Date.now(),member=membersOf(b).find(m=>m.memberId===identity.memberId)!;
-    const declarationId=declarationKey({batchId:context.batchId,version:context.version,memberId:identity.memberId});
-    const sigPath=memberPath(db,b,identity.memberId);
-    const keys=b.manifest.documents.map((d:Data)=>termSignatureKey({...context,memberId:identity.memberId,termId:d.termId}));
-    const evidencePaths=keys.map((key:string)=>db.path('receiptPilotEvidence',key));
-    requireFiscal((await tx.getMany([sigPath,...evidencePaths])).every(x=>!x),409,'Assinatura duplicada.');
-    const credentialUpdate={counter:verified.newCounter,backedUp:verified.backedUp,deviceType:verified.deviceType,lastUsedAt:time};
-    if(selected.id===cred.data.id)tx.put(credPath,{...cred.data,...credentialUpdate});
-    else tx.put(credPath,{...cred.data,additionalCredentials:{...cred.data.additionalCredentials,[hash(selected.id)]:{...selected,...credentialUpdate}}});
-    tx.put(chPath,{...ch.data,consumedAt:time});
-    tx.put(s.invPath,{...inv,uid:identity.uid});
-    const signature={time,uid:identity.uid,email:identity.email,name:member.name,role:member.role,memberId:identity.memberId,drawingJson:record.drawingJson,drawingHash:record.drawingHash,decisions:record.decisions,keys,manifestHash:b.manifestHash,declarationId,
-      declarationHash:record.declarationHash,decisionsHash:record.decisionsHash,credentialId:selected.id,credentialPublicKey:selected.publicKey,priorCounter:selected.counter,newCounter:verified.newCounter,challenge:record.challenge,nonce:record.nonce,challengeExpiresAt:record.expiresAt,authResponse:body.response,method:'webauthn',userVerified:true};
-    checkFirestoreSize(signature);
-    const signatureHash=hash(canonicalJson(signature));
-    for(let i=0;i<keys.length;i++){
-      const d=b.manifest.documents[i];
-      tx.put(evidencePaths[i],{key:keys[i],batchId:context.batchId,version:context.version,termId:d.termId,invoiceId:d.invoiceId,uid:identity.uid,memberId:identity.memberId,email:identity.email,
-        name:member.name,role:member.role,declarationId,time,manifestHash:b.manifestHash,originalPdfHash:d.originalPdfHash,termPdfHash:d.termPdfHash,declarationHash:record.declarationHash,
-        drawingHash:record.drawingHash,decisionsHash:record.decisionsHash,outcome:record.decisions[i],signatureHash,method:'webauthn',userVerified:true});
-    }
-    tx.put(sigPath,signature);
-    // Commitment is immutable; per-term verification keys are also persisted atomically.
-    const state={...memberState(b,identity.memberId),uid:identity.uid,time,signatureHash,receiptStatus:'pending',govStatus:'pending',declarationId};
-    tx.put(s.batchPath,{...b,memberStates:{...b.memberStates,[identity.memberId]:state}});requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
-    return {kind:'signed',time};
-  },{retryContention:true});
-  requireFiscal(result.kind!=='rejected',403,'Passkey não verificada. Solicite nova confirmação.');
-  return result;
+// The founder chose Google identity + explicit consent/drawing in homologation.
+// Gov.br confirmation is a separate subsequent document. No device credential,
+// biometric claim or WebAuthn verification is fabricated for this method.
+export async function signGoogle(req:Request,body:Data){
+ const s=await signer(req,body.token),{db,identity}=s;
+ requireFiscal(body.declarationAccepted===true&&typeof body.manifestHash==='string',422,'Confirme a declaração e confira os documentos.');
+ return db.transaction(async tx=>{
+  const {b,inv}=await s.checked(tx);
+  requireFiscal(b.synthetic===true&&testMemberEmailAllowed(b,membersOf(b).find(m=>m.memberId===identity.memberId),identity.email,readPilotPolicy()),403,'Registro Google restrito à homologação do fundador.');
+  requireFiscal(body.manifestHash===b.manifestHash,409,'A remessa mudou. Reabra e confira os documentos.');
+  const context={batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash};
+  const member=membersOf(b).find(m=>m.memberId===identity.memberId);
+  requireFiscal(member,403,'Membro indisponível.');
+  const state=memberState(b,identity.memberId),sigPath=memberPath(db,b,identity.memberId);
+  const declarationId=declarationKey({...context,memberId:identity.memberId});
+  const keys=b.manifest.documents.map((d:Data)=>termSignatureKey({...context,memberId:identity.memberId,termId:d.termId}));
+  const evidencePaths=keys.map((key:string)=>db.path('receiptPilotEvidence',key));
+  let drawing,outcomes;
+  try{drawing=normalizeDrawing(body.drawing);outcomes=normalizeDecisions(body.decisions,b.manifest);}
+  catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Desenho ou concordância inválidos.');}
+  const [existing,...existingEvidence]=await tx.getMany([sigPath,...evidencePaths]);
+  if(state.time){
+   // The exact same authenticated request after an uncertain network response is idempotent.
+   requireFiscal(existing&&state.signatureHash===hash(canonicalJson(existing.data))&&existing.data.uid===identity.uid&&existing.data.email===identity.email&&existing.data.manifestHash===b.manifestHash,409,'Registro de assinatura divergente.');
+   requireFiscal(existing.data.method==='google-declaration'&&existing.data.drawingHash===drawing.drawingHash&&existing.data.decisionsHash===outcomes.decisionsHash,409,'Este membro já assinou. Consulte o registro existente.');
+   requireFiscal(existingEvidence.every((r,i)=>r?.data.key===keys[i]&&r?.data.signatureHash===state.signatureHash),409,'Evidências de assinatura divergentes.');
+   return {kind:'signed',time:state.time,alreadyRegistered:true};
+  }
+  requireFiscal(!existing&&existingEvidence.every(r=>!r),409,'Assinatura duplicada.');
+  const time=Date.now(),declarationHash=hash(b.manifest.declaration);
+  const signature={time,uid:identity.uid,email:identity.email,name:member.name,role:member.role,memberId:identity.memberId,
+   drawingJson:canonicalJson(drawing.strokes),drawingHash:drawing.drawingHash,decisions:outcomes.decisions,keys,manifestHash:b.manifestHash,declarationId,
+   declarationHash,decisionsHash:outcomes.decisionsHash,method:'google-declaration',googleVerified:true,googleAuthTime:identity.authTime,userVerified:false};
+  checkFirestoreSize(signature);
+  const signatureHash=hash(canonicalJson(signature));
+  for(let i=0;i<keys.length;i++){
+   const d=b.manifest.documents[i];
+   tx.put(evidencePaths[i],{key:keys[i],batchId:context.batchId,version:context.version,termId:d.termId,invoiceId:d.invoiceId,uid:identity.uid,memberId:identity.memberId,email:identity.email,
+    name:member.name,role:member.role,declarationId,time,manifestHash:b.manifestHash,originalPdfHash:d.originalPdfHash,termPdfHash:d.termPdfHash,declarationHash,
+    drawingHash:drawing.drawingHash,decisionsHash:outcomes.decisionsHash,outcome:outcomes.decisions[i],signatureHash,method:'google-declaration',googleVerified:true,userVerified:false});
+  }
+  tx.put(sigPath,signature);
+  tx.put(s.invPath,{...inv,uid:identity.uid});
+  tx.put(s.batchPath,{...b,memberStates:{...b.memberStates,[identity.memberId]:{...state,uid:identity.uid,time,signatureHash,receiptStatus:'pending',govStatus:'pending',declarationId}}});
+  requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
+  return {kind:'signed',time};
+ },{retryContention:true});
 }
 // One immutable declaration per member, independent of other members' completion.
 async function accessBatch(req:Request,body:Data){
@@ -426,7 +387,7 @@ async function finalizePdfs(req:Request,body:Data){
  const evidence:Record<string,TermEvidence>={};
  for(const member of membersOf(b))if(memberState(b,member.memberId).time){
    const s=await loadSignature(db,b,member.memberId),i=b.manifest.documents.findIndex((d:Data)=>d.termId===target.termId);
-   evidence[member.memberId]={name:s.name,role:s.role,time:s.time,key:s.keys[i],strokes:JSON.parse(s.drawingJson),outcome:s.decisions[i],manifestHash:b.manifestHash,drawingHash:s.drawingHash,revoked:!!memberState(b,member.memberId).revokedAt};
+   evidence[member.memberId]={name:s.name,role:s.role,time:s.time,key:s.keys[i],strokes:JSON.parse(s.drawingJson),outcome:s.decisions[i],manifestHash:b.manifestHash,drawingHash:s.drawingHash,method:s.method,revoked:!!memberState(b,member.memberId).revokedAt};
  }
  const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash},membersOf(b) as any,evidence);
  const file=await drive.write(hash(b.manifest.batchId+':'+target.termId+':'+revision),bytes),rp=db.path('receiptPilotPdfRevisions',hash(b.manifest.batchId+':'+target.termId+':'+revision));
@@ -475,7 +436,7 @@ async function verifyEvidence(req:Request,body:Data){
  let db:FiscalFirestore,authorizedFounder=false,google:any;
  if(publicOnly){db=await FiscalFirestore.open(scope(process.env.PRISMA_FUNDADOR_UID!));await activeScope(db);}
  else {try{({db}=await admin(req));authorizedFounder=true;}
- catch{google=await verifyReceiptPilotGoogle(req);db=await FiscalFirestore.open(scope(google.uid));await activeScope(db);}}
+ catch{google=await verifyReceiptPilotGoogleIdentity(req);db=await FiscalFirestore.open(scope(google.uid));await activeScope(db);}}
  const record=await db.get(db.path('receiptPilotEvidence',body.code)),e=record?.data;
  requireFiscal(e&&e.key===body.code,404,'Registro indisponível.');
  const b=verifyBatch((await db.get(lookup(db,'receiptPilotBatches',e.batchId)))?.data),state=memberState(b,e.memberId);
@@ -484,7 +445,7 @@ async function verifyEvidence(req:Request,body:Data){
  const term=b.manifest.documents.find((d:Data)=>d.termId===e.termId);requireFiscal(term?.termPdfHash===e.termPdfHash&&term.originalPdfHash===e.originalPdfHash,409,'Termo divergente.');
  const sig=await loadSignature(db,b,e.memberId),d=(await db.get(declarationPath(db,b,e.memberId)))?.data;
  const termIndex=b.manifest.documents.findIndex((doc:Data)=>doc.termId===e.termId);
- requireFiscal(e.signatureHash===state.signatureHash&&sig.keys[termIndex]===e.key&&canonicalJson(sig.decisions[termIndex])===canonicalJson(e.outcome)&&sig.name===e.name&&sig.role===e.role&&sig.time===e.time&&(!d||d.id===e.declarationId&&d.keys.includes(e.key)&&d.signatureHash===state.signatureHash),409,'Vínculo da declaração divergente.');
+ requireFiscal(e.signatureHash===state.signatureHash&&sig.keys[termIndex]===e.key&&canonicalJson(sig.decisions[termIndex])===canonicalJson(e.outcome)&&sig.name===e.name&&sig.role===e.role&&sig.time===e.time&&sig.method===e.method&&sig.declarationHash===e.declarationHash&&sig.drawingHash===e.drawingHash&&sig.decisionsHash===e.decisionsHash&&(!d||d.id===e.declarationId&&d.keys.includes(e.key)&&d.signatureHash===state.signatureHash),409,'Vínculo da declaração divergente.');
  if(declarationArchived(d))requireFiscal(d?.archive?.sha256===state.archiveHash,409,'Declaração arquivada divergente.');
  if(publicOnly)return publicVerificationRecord(e,b,state,d);
  const archived=declarationArchived(d)&&!state.revokedAt;
@@ -630,9 +591,9 @@ export async function execute(req:Request,body:Data){
     case 'invoice-lock-status':{const {db}=await admin(req);return {active:!!await activeInvoiceReceipt(db,body.invoiceId)};}
     case 'invoice-current-pdf':return currentInvoicePdf(req,body);
     case 'invite': return issueInvite(req,body);
-    case 'view':{const s=await signer(req,body.token),view=publicBatch(s.batch,s.identity.memberId);if(view.signature){const sig=await loadSignature(s.db,s.batch,s.identity.memberId);Object.assign(view.signature,{decisions:sig.decisions,keys:sig.keys});}const passkeyCount=credentialsForIdentity((await s.db.get(credentials(s.db,s.identity.uid)))?.data,s.identity).length;return {...view,hasPasskey:passkeyCount>0,passkeyCount};}
-    case 'begin': return beginPasskey(req,body);
-    case 'finish': return finishPasskey(req,body);
+    case 'view':{const s=await signer(req,body.token),view=publicBatch(s.batch,s.identity.memberId);if(view.signature){const sig=await loadSignature(s.db,s.batch,s.identity.memberId);Object.assign(view.signature,{decisions:sig.decisions,keys:sig.keys,method:sig.method});}return {...view,signingMethod:'google-declaration'};}
+    case 'begin': case 'finish':requireFiscal(false,409,'O método de assinatura foi atualizado. Reabra o link atualizado da remessa.');
+    case 'sign-google':return signGoogle(req,body);
     case 'finalize-pdfs':return finalizePdfs(req,body);
     case 'send-receipt':return sendReceipt(req,body);
     case 'pdf':return getPdf(req,body);

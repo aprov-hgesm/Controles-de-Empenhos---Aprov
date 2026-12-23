@@ -23,7 +23,7 @@ export async function openPdf(user:User,body:Record<string,unknown>,filename='do
 export async function viewPdf(user:User,body:Record<string,unknown>){
  const tab=window.open('about:blank','_blank');
  if(tab)tab.opener=null;
- try{const blob=await requestPilot(user,body,true),url=URL.createObjectURL(blob);
+ try{const blob=await requestPilot(user,body,true,false,60000),url=URL.createObjectURL(blob);
  if(tab)tab.location.href=url;else{const link=document.createElement('a');link.href=url;link.download='consolidado.pdf';link.click();}
  setTimeout(()=>URL.revokeObjectURL(url),120000);
  }catch(e){tab?.close();throw e;}
