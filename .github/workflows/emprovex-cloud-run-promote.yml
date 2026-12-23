@@ -152,8 +152,43 @@ jobs:
           echo "PREVIOUS_REVISION=${current}" >> "${GITHUB_ENV}"
           echo "VALIDATED_IMAGE=${expected_image}" >> "${GITHUB_ENV}"
 
+          receipt="$(jq -r '[.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_ENABLED") | .value][0] // "0"' "${RUNNER_TEMP}/candidate.json")"
+          [[ "$receipt" == "0" || "$receipt" == "1" ]] || exit 1
+          echo "RECEIPT_PILOT_ACTIVE=$receipt" >> "${GITHUB_ENV}"
+          if [[ "$receipt" == "1" ]]; then
+            preview="$(jq -r --arg rev "${REQUESTED_REVISION}" '[.status.traffic[]? | select(.revisionName==$rev and .tag!=null) | .url][0] // empty' "${RUNNER_TEMP}/before.json")"
+            [[ "$preview" == https://* ]] || exit 1
+            echo "RECEIPT_PREVIEW_URL=$preview" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Obtain short-lived receipt release ID token
+        if: env.RECEIPT_PILOT_ACTIVE == '1'
+        id: receipt-oidc
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.PROJECT }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+          token_format: id_token
+          id_token_audience: https://emprovex.com.br/api/ops/receipt-pilot-preflight
+          id_token_include_email: true
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Require receipt candidate readiness before any traffic mutation
+        if: env.RECEIPT_PILOT_ACTIVE == '1'
+        shell: bash
+        env:
+          RECEIPT_ID_TOKEN: ${{ steps.receipt-oidc.outputs.id_token }}
+        run: |
+          set -euo pipefail
+          curl -fSs --max-time 90 -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "${RECEIPT_PREVIEW_URL}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-ready.json"
+          jq -e --arg revision "$REQUESTED_REVISION" '.ready==true and .scope=="founder-synthetic-only" and .drive=="private" and .gmail=="verified" and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
+
       - name: Promote traffic, verify live health, and roll back on ANY failure
         shell: bash
+        env:
+          RECEIPT_ID_TOKEN: ${{ steps.receipt-oidc.outputs.id_token }}
         run: |
           set -euo pipefail
           finished=0
@@ -214,6 +249,11 @@ jobs:
 
           # Fresh URL avoids legacy CDN objects; verify actual credit client code before committing promotion.
           node scripts/verify-credit-public-release.mjs "https://${DOMAIN}" "${REQUESTED_SHA}" fresh
+          if [[ "${RECEIPT_PILOT_ACTIVE:-0}" == "1" ]]; then
+            [[ "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://${DOMAIN}/api/ops/receipt-pilot-preflight")" == 401 ]]
+            curl -fSs --max-time 90 --resolve "${DOMAIN}:443:${HOSTING_IP}" -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "https://${DOMAIN}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-live.json"
+            jq -e --arg revision "$REQUESTED_REVISION" '.ready==true and .scope=="founder-synthetic-only" and .drive=="private" and .gmail=="verified" and .revision==$revision' "${RUNNER_TEMP}/receipt-live.json" >/dev/null
+          fi
           finished=1
           trap - EXIT
           {

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FiscalFirestore,FiscalTransaction,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
 import { verifyReceiptPilotFounder,verifyReceiptPilotGoogle,bindReceiptPilotSigner } from './identity';
-import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, assertChallengeBinding, termSignatureKey, PILOT_MEMBER_ID, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers } from './domain.mjs';
+import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, assertChallengeBinding, termSignatureKey, PILOT_MEMBER_ID, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom } from './domain.mjs';
 import { assertRequestOrigin, registrationChallenge, registrationOptions, verifyRegistration, signingChallenge, signingOptions, verifySigning } from './passkey.mjs';
 import { generateTerm,consolidateTerm,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
 import { receiptDrive,type DriveRef } from './drive';
@@ -9,7 +9,7 @@ import type { Invoice, Empenho, Comissao } from '../../types';
 import { POST as downloadInvoice } from '../../../app/api/notas-fiscais/baixar-pdf/route';
 import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
 import { verifyArchiveIntegrity, matchesCertificateName } from './govArchive';
-import { sendAdminDigestViaGmail } from '../adminDigestGmail';
+import { sendAdminDigestViaGmail, verifyAdminDigestGmailSender } from '../adminDigestGmail';
 
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
 const safeId=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
@@ -45,6 +45,21 @@ async function activeScope(db:FiscalFirestore){
   const a=db.doc(await ar.json(),db.prefix+'/platformAccounts/'+HGESM_SECTOR_EMAIL).data;
   requireFiscal(w.id===PILOT_WORKSPACE_ID&&w.ug===PILOT_UG&&w.status==='active'&&w.authorizedEmail===HGESM_SECTOR_EMAIL&&
     a.email===HGESM_SECTOR_EMAIL&&a.workspaceId===PILOT_WORKSPACE_ID&&a.ug===PILOT_UG&&a.status==='active'&&a.firebaseUid===process.env.PRISMA_FUNDADOR_UID,403,'Escopo institucional inativo ou divergente.');
+}
+// Deployment-only readiness proof. The caller must first authenticate the pinned
+// Google deployment service account. This function never accepts scope or IDs
+// from the request and never writes to Firestore, Drive or Gmail.
+export async function receiptPilotPreflight(){
+  const policy=readPilotPolicy(),uid=process.env.PRISMA_FUNDADOR_UID;
+  requireFiscal(!!uid&&!policy.designated&&process.env.EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED==='0'&&
+    process.env.EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED==='0'&&
+    process.env.PRISMA_WORKSPACE===PILOT_WORKSPACE_ID&&process.env.PRISMA_UG===PILOT_UG,403,'Escopo de homologação inválido.');
+  text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120);
+  await activeScope(await FiscalFirestore.open(scope(uid)));
+  await receiptDrive();
+  requireFiscal(process.env.EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED==='1',503,'Comprovante Gmail não habilitado.');
+  await verifyAdminDigestGmailSender(receiptGmailFrom({synthetic:true,policy,configured:process.env.EMPROVEX_ADMIN_DIGEST_GMAIL_FROM,institutional:HGESM_SECTOR_EMAIL}));
+  return {ready:true,scope:'founder-synthetic-only',drive:'private',gmail:'verified',revision:process.env.K_REVISION};
 }
 async function admin(req:Request){
   const identity=await verifyReceiptPilotFounder(req);
@@ -88,6 +103,7 @@ async function sourcePdf(req:Request,key:string){
 export async function createBatch(req:Request,body:Data) {
   const {db,identity}=await admin(req);
   const batchId=randomUUID(),synthetic=body.synthetic===true;
+  requireFiscal(allowPilotBatch(synthetic,readPilotPolicy()),403,'Somente lotes fictícios são permitidos antes da homologação institucional.');
   const previousPath=body.supersedes?lookup(db,'receiptPilotBatches',body.supersedes):null;
   const previous=previousPath?verifyBatch((await db.get(previousPath))?.data):null;
   requireFiscal(!previous||(!previous.supersededBy&&!previous.synthetic&&!synthetic),409,'Versão anterior indisponível para substituição.');
@@ -370,9 +386,10 @@ async function sendReceipt(req:Request,body:Data){
  // Gmail adapter's message ceiling is not a batch limit: exceptionally large
  // manifests are downloadable in the declaration, with a summary in email.
  const all=lines.join('\n'),message=all.length<=20000?all:lines.slice(0,4).join('\n')+'\n'+b.manifest.documents.length+' NFs; consulte a declaração individual para a relação completa.';
+ const from=receiptGmailFrom({synthetic:b.synthetic===true,policy:readPilotPolicy(),configured:process.env.EMPROVEX_ADMIN_DIGEST_GMAIL_FROM,institutional:HGESM_SECTOR_EMAIL});
  await s.db.transaction(async tx=>{const {b:current}=await s.checked(tx),state=memberState(current,id);requireFiscal(state.receiptStatus==='pending',409,'Envio já solicitado.');tx.put(s.batchPath,{...current,memberStates:{...current.memberStates,[id]:{...state,receiptStatus:'sending'}}});});
  try{
-   const messageId=await sendAdminDigestViaGmail({from:HGESM_SECTOR_EMAIL,to:s.identity.email,subject:'EMPROVEX — comprovante de homologação',text:message});
+   const messageId=await sendAdminDigestViaGmail({from,to:s.identity.email,subject:'EMPROVEX — comprovante de homologação',text:message});
    await s.db.transaction(async tx=>{const {b:current}=await s.checked(tx);const state=memberState(current,id);requireFiscal(state.receiptStatus==='sending',409,'Estado alterado.');tx.put(s.batchPath,{...current,memberStates:{...current.memberStates,[id]:{...state,receiptStatus:'sent',messageId}}});});return {sent:true};
  }catch{
    await s.db.transaction(async tx=>{const {b:current}=await s.checked(tx),state=memberState(current,id);if(state.receiptStatus==='sending')tx.put(s.batchPath,{...current,memberStates:{...current.memberStates,[id]:{...state,receiptStatus:'review'}}});}).catch(()=>undefined);throw new Error('Envio não confirmado.');

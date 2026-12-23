@@ -53,9 +53,8 @@ export function makeGmailMessage(input: { from: string; to: string; subject: str
   return Buffer.from(mime, 'utf8').toString('base64url');
 }
 
-export async function sendAdminDigestViaGmail(input: { from: string; to: string; subject: string; text: string }) {
-  const from = validEmail(input.from);
-  const raw = makeGmailMessage(input);
+async function authorizeGmailSender(from: string) {
+  from = validEmail(from);
   const refreshed = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -80,6 +79,17 @@ export async function sendAdminDigestViaGmail(input: { from: string; to: string;
   if (!identity.email || validEmail(identity.email) !== from || identity.email_verified !== true) {
     throw new Error('ADMIN_DIGEST_GMAIL_SENDER_MISMATCH');
   }
+  return headers;
+}
+
+// Non-mutating preflight: verifies the current grant and actual sender, no e-mail.
+export async function verifyAdminDigestGmailSender(from: string) {
+  await authorizeGmailSender(from);
+}
+
+export async function sendAdminDigestViaGmail(input: { from: string; to: string; subject: string; text: string }) {
+  const raw = makeGmailMessage(input);
+  const headers = await authorizeGmailSender(input.from);
   const sent = await fetch(SEND_URL, {
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },

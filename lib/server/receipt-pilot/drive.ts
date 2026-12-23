@@ -18,7 +18,7 @@ export async function receiptDrive(){
  const folder=env('FOLDER_ID');requireFiscal(validId(folder),503,'Pasta de comissões inválida.');
  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:env('CLIENT_ID'),client_secret:env('CLIENT_SECRET'),refresh_token:env('REFRESH_TOKEN'),grant_type:'refresh_token'}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  requireFiscal(response.ok,503,'Autorização do Drive de comissões indisponível.');
- const token=(await response.json()).access_token;requireFiscal(typeof token==='string'&&token.length>10,503,'Token Drive indisponível.');
+ const grant=await response.json(),token=grant.access_token;requireFiscal(typeof token==='string'&&token.length>10&&(!grant.scope||grant.scope==='https://www.googleapis.com/auth/drive.file'),503,'Token ou escopo Drive indisponível.');
  const request=async(url:string,init:RequestInit={})=>{
    const u=new URL(url);requireFiscal(u.origin===host&&(u.pathname.startsWith('/drive/v3/')||u.pathname.startsWith('/upload/drive/v3/')),403,'Destino Drive inválido.');
    return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});

@@ -1,7 +1,7 @@
 # Memorial — Comissões de Recebimento: assinatura eletrônica EMPROVEX
 **Versão 0.4 — 22/12/2026 | HGeSM · Aprovisionamento | PR #607 · feat/comissoes-recebimento-piloto**
 
-Checkpoint retomado: delta recuperado em ca0355e; pasta institucional exclusiva criada e ACL privada confirmada. O piloto permanece inativo até comprovar credencial OAuth dedicada, configuração privada, certificação CI e release controlado. Ver o checkpoint para continuidade.
+Checkpoint retomado: delta recuperado em ca0355e; em 23/12 o fundador concedeu OAuth offline dedicado com escopo drive.file, pasta institucional exclusiva e ACL privada confirmadas. Seis secrets criados privadamente pelo fundador. Publicação exige certificação no SHA, preflight autorizado do runtime e revisão zero tráfego. Até aceite institucional, inclusive o fundador pode criar somente lotes fictícios; integrantes designados seguem bloqueados. Ver o checkpoint para continuidade.
 
 Decisões vigentes do fundador: Google individual + desenho novo + Passkey WebAuthn real; confirmação Gov.br individual por membro e lote (não coletiva por semana). Substitui v0.2 (Meta/WhatsApp OTP preservado inativo) e v0.3 (relatório de período assinado). Aplicar PRISMA-01.
 
@@ -16,7 +16,7 @@ Para N NFs e M membros designados: N consolidados lógicos individuais, até N �
 ## Interface
 - Comissões: mesmo formulário/histórico/BI existente; e-mail individual Google opcional no cadastro, indispensável para convite. Não duplicar registros.
 - Gestão: selecionar livremente NFs aptas; fechar lote/versão; emitir e copiar links independentes por membro; acompanhar assinatura, pendências, ressalvas e devoluções. Cada membro terá gerar/baixar declaração individual, campo de upload do PDF assinado externamente, estados separados “Assinatura no Emprovex concluída”, “Confirmação Gov.br pendente” e “Confirmação Gov.br validada”. Não esperar outros membros. Permitir recusar candidato mantendo histórico e novo upload, recuperar o original assinado e registrar referência SPED opcional, sem juntada automática.
-- Link: login Google individual autorizado, sem conta Aprov no dispositivo. Visualização somente leitura dos consolidados privados do Drive e originais; declaração desmarcada; resultado por NF, desenho novo touch/mouse por lote, limpar e redesenhar, confirmação pessoal por Passkey. Não capturar biometria, PIN ou chave privada. Comprovante por e-mail após persistência, sem reenvio incerto.
+- Link: login Google individual autorizado, sem conta Aprov no dispositivo. Visualização somente leitura dos consolidados privados do Drive e originais; declaração desmarcada; resultado por NF, desenho novo touch/mouse por lote, limpar e redesenhar, confirmação pessoal por Passkey. Não capturar biometria, PIN ou chave privada. Comprovante por e-mail após persistência, sem reenvio incerto. No lote sintético exclusivamente, com consentimento explícito, admite-se o transporte Gmail existente do fundador, identidade real verificada; membros reais requerem remetente institucional.
 - Cada consolidado de NF tem campos reservados dinamicamente à composição do lote. Desenho de cada membro aplicado exclusivamente no seu campo. Mesmo registro visual institucional estilo EMPROVEX/SPED, na página do respectivo campo: nome, função, hora de Brasília, lote/termo/versão, Google + Passkey, código individual, link clicável de verificação. Não apresentar registro Emprovex como PAdES, Gov.br ou ICP-Brasil individual.
 
 ## Integridade e armazenamento
