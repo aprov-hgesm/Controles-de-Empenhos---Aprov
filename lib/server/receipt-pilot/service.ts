@@ -225,20 +225,36 @@ export async function createBatch(req:Request,body:Data) {
   });
   return {id:batchId};
 }
+// A remessa can issue all requested invitations atomically. No plaintext
+// invitation token is stored, and no existing signature or revocation is reset.
 export async function issueInvite(req:Request,body:Data){
   const {db}=await admin(req),batchPath=lookup(db,'receiptPilotBatches',body.batchId);
-  const email=text(body.email).toLowerCase(),policy=readPilotPolicy();
-  const {token,tokenHash}=createInvitationSecret(),newPath=db.path('receiptPilotInvitations',tokenHash),expiresAt=Date.now()+7*86400000;
-  await db.transaction(async tx=>{
-    const [batch,existing]=await tx.getMany([batchPath,newPath]);const b=verifyBatch(batch?.data);
-    const m=membersOf(b).find(m=>m.memberId===body.memberId);
-    requireFiscal(m&&!b.supersededBy&&!memberState(b,m.memberId).time&&!existing,409,'Membro/lote indisponível.');
-    requireFiscal(b.synthetic?testMemberEmailAllowed(b,m,email,policy):policy.designated&&m.email===email,403,'Convite fora da fase autorizada ou e-mail divergente.');
-    const state=memberState(b,m.memberId);
-    tx.put(newPath,{tokenHash,expiresAt,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,memberId:m.memberId,email});
-    tx.put(batchPath,{...b,memberStates:{...b.memberStates,[m.memberId]:{...state,inviteHash:tokenHash,inviteEmail:email,inviteExpiresAt:expiresAt,revokedAt:null}}});
+  const bulk=body.action==='invite-all',policy=readPilotPolicy();
+  const entries:Data[]=bulk?body.members:[{memberId:body.memberId,email:body.email}];
+  requireFiscal(Array.isArray(entries)&&entries.length>0&&entries.length<=100,422,'Selecione os membros da remessa.');
+  const expiresAt=Date.now()+7*86400000;
+  const invites=entries.map((entry:Data)=>{
+    requireFiscal(safeId(entry?.memberId),422,'Membro inválido.');
+    const email=text(entry.email).toLowerCase(),{token,tokenHash}=createInvitationSecret();
+    return {memberId:entry.memberId,email,token,tokenHash,path:db.path('receiptPilotInvitations',tokenHash)};
   });
-  return {url:'https://emprovex.com.br/assinar-recebimentos?ui=20261223v09#'+token,expiresAt};
+  requireFiscal(new Set(invites.map(i=>i.memberId)).size===invites.length,422,'Membro repetido.');
+  await db.transaction(async tx=>{
+    const [batch,...existing]=await tx.getMany([batchPath,...invites.map(i=>i.path)]);
+    const b=verifyBatch(batch?.data);
+    requireFiscal(!b.supersededBy&&existing.every(d=>!d),409,'Remessa indisponível.');
+    const nextStates={...b.memberStates};
+    for(const i of invites){
+      const m=membersOf(b).find(m=>m.memberId===i.memberId),state=memberState(b,i.memberId),email=i.email;
+      requireFiscal(m&&!state.time&&!state.revokedAt,409,'Membro indisponível.');
+      requireFiscal(b.synthetic?testMemberEmailAllowed(b,m,email,policy):policy.designated&&m.email===email,403,'Convite fora da fase autorizada ou e-mail divergente.');
+      tx.put(i.path,{tokenHash:i.tokenHash,expiresAt,batchId:b.manifest.batchId,version:b.manifest.version,manifestHash:b.manifestHash,memberId:m.memberId,email:i.email});
+      nextStates[m.memberId]={...state,inviteHash:i.tokenHash,inviteEmail:i.email,inviteExpiresAt:expiresAt,revokedAt:null};
+    }
+    tx.put(batchPath,{...b,memberStates:nextStates});
+  });
+  const results=invites.map(i=>({memberId:i.memberId,email:i.email,url:'https://emprovex.com.br/assinar-recebimentos?ui=20261223v09#'+i.token,expiresAt}));
+  return bulk?{links:results}:{url:results[0].url,expiresAt};
 }
 // The founder chose Google identity + explicit consent/drawing in homologation.
 // Gov.br confirmation is a separate subsequent document. No device credential,
@@ -590,7 +606,7 @@ export async function execute(req:Request,body:Data){
     case 'invoice-index':return invoiceReceiptIndex(req);
     case 'invoice-lock-status':{const {db}=await admin(req);return {active:!!await activeInvoiceReceipt(db,body.invoiceId)};}
     case 'invoice-current-pdf':return currentInvoicePdf(req,body);
-    case 'invite': return issueInvite(req,body);
+    case 'invite': case 'invite-all': return issueInvite(req,body);
     case 'view':{const s=await signer(req,body.token),view=publicBatch(s.batch,s.identity.memberId);if(view.signature){const sig=await loadSignature(s.db,s.batch,s.identity.memberId);Object.assign(view.signature,{decisions:sig.decisions,keys:sig.keys,method:sig.method});}return {...view,signingMethod:'google-declaration'};}
     case 'begin': case 'finish':requireFiscal(false,409,'O método de assinatura foi atualizado. Reabra o link atualizado da remessa.');
     case 'sign-google':return signGoogle(req,body);
