@@ -5,7 +5,7 @@ import type {User} from 'firebase/auth';
 import type {Invoice} from '../../lib/types';
 import {getInvoiceRecordKey} from '../../lib/invoiceIdentity';
 
-export type InvoiceReceiptEntry={invoiceId:string;batchId:string;termId:string;synthetic:boolean;signed:number;totalMembers:number;pdfReady:boolean;govArchived:number;allSigned:boolean;allConfirmed:boolean;hasException:boolean;lastSignedAt:number;allDeclarations:boolean};
+export type InvoiceReceiptEntry={invoiceId:string;batchId:string;termId:string;synthetic:boolean;linksIssued:boolean;signed:number;totalMembers:number;pdfReady:boolean;govArchived:number;allSigned:boolean;allConfirmed:boolean;hasException:boolean;lastSignedAt:number;allDeclarations:boolean};
 type Action='signed-view'|'signed-download';
 const primary='inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#00288e] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#001e6a] active:scale-95 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed';
 const secondary='inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-xs font-bold text-[#00288e] hover:bg-blue-100 active:scale-95 cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed';
@@ -27,7 +27,7 @@ export function InvoiceReceiptCard({invoice,receipt,user,onNotify,onRefresh}:{in
   finally{setBusy(null);}
  };
  const complete=receipt.allSigned&&receipt.allConfirmed;
- const status=receipt.hasException?'Atenção: ressalva ou devolução':complete?(receipt.synthetic?'Homologação completa':'Comissão completa'):'Aguardando assinaturas';
+ const status=receipt.hasException?'Atenção: ressalva ou devolução':complete?(receipt.synthetic?'Homologação completa':'Comissão completa'):receipt.linksIssued?'Aguardando assinaturas':'Remessa preparada · links pendentes';
  const icon=(action:Action,Icon:typeof Eye)=>busy===action?<Loader2 className="h-4 w-4 animate-spin"/>:<Icon className="h-4 w-4"/>;
  return <section data-testid="nf-remessa-signatures" className="mt-2 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
   <div className="min-w-0 space-y-1">

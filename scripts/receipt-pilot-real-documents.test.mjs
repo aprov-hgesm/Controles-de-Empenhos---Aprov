@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {receiptLinksIssued,planReceiptDispatch} from '../lib/server/receipt-pilot/dispatch.mjs';
 import {makeRealTestMembers,sealMembers,requirePilotSigner,termSignatureKey,sealHashedManifest,allowPilotBatch} from '../lib/server/receipt-pilot/domain.mjs';
 test('four distinct test fields all belong to the founder, never designated officers',()=>{
  const members=sealMembers(makeRealTestMembers('Founder Fixture',4));
@@ -24,10 +25,40 @@ test('four distinct test fields all belong to the founder, never designated offi
 });
 test('real document homologation never writes fiscal location and closes the reservation',()=>{
  const source=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
- assert.match(source,/if\(!synthetic&&location==='APROVISIONAMENTO'\)sendPaths.set/);
- assert.match(source,/for\(const \[invoicePath,invoice\] of sendPaths\)tx.put/);
+ const prepare=source.slice(source.indexOf('export async function createBatch'),source.indexOf('export async function issueInvite'));
+ const invite=source.slice(source.indexOf('export async function issueInvite'),source.indexOf('export async function signGoogle'));
+ assert.doesNotMatch(prepare,/localizacaoAtual:'COMISSAO'|comissaoDate:new Date/);
+ assert.match(invite,/if\(!alreadyIssued&&\(!b.synthetic\|\|b.manifest.realInvoiceTest\)\)/);
+ assert.match(invite,/if\(dispatch==='move'\)sendPaths.set/);
+ assert.match(invite,/for\(const \[invoicePath,invoice\] of sendPaths\)tx.put/);
+ assert.match(invite,/firstInvitedAt:issuedAt/);
+ assert.match(invite,/receiptSourceFingerprint\(invoice,ne\)===docs\[i\].snapshot.sourceFingerprint/);
+ assert.match(invite,/await db.transaction/);
+ assert.match(source,/linksIssued:receiptLinksIssued\(b\)/);
  assert.match(source,/for\(const lock of locks\)tx.delete\(lock\)/);
  assert.match(source,/supersededBy:'homologacao-encerrada'/);
  assert.match(source,/b.synthetic===true&&b.manifest.realInvoiceTest===true/);
  assert.match(readFileSync('lib/server/receipt-pilot/pdf.ts','utf8'),/HOMOLOGACAO - SEM EFEITO OFICIAL/);
+});
+
+test('links are the dispatch trigger; prior status and historic invites remain intact',()=>{
+ const prepared={memberStates:{}};
+ assert.equal(receiptLinksIssued(prepared),false);
+ assert.equal(receiptLinksIssued({firstInvitedAt:42,memberStates:{}}),true);
+ assert.equal(receiptLinksIssued({memberStates:{m:{inviteHash:'hash',revokedAt:44}}}),true);
+ assert.equal(receiptLinksIssued({memberStates:{m:{time:40}}}),true);
+ const test={synthetic:true,realInvoiceTest:true,alreadyIssued:false};
+ assert.equal(planReceiptDispatch({...test,location:'APROVISIONAMENTO'}),'overlay');
+ assert.equal(planReceiptDispatch({...test,location:'COMISSAO'}),'invalid');
+ assert.equal(planReceiptDispatch({...test,realInvoiceTest:false,location:'APROVISIONAMENTO'}),'none');
+ const real={synthetic:false,realInvoiceTest:false,alreadyIssued:false};
+ assert.equal(planReceiptDispatch({...real,location:'APROVISIONAMENTO'}),'move');
+ assert.equal(planReceiptDispatch({...real,location:'COMISSAO'}),'preserve');
+ assert.equal(planReceiptDispatch({...real,location:'ORDENADOR_DESPESAS'}),'invalid');
+ assert.equal(planReceiptDispatch({...real,location:'TESOURARIA'}),'invalid');
+ for(const location of ['APROVISIONAMENTO','COMISSAO','ORDENADOR_DESPESAS','TESOURARIA'])
+  assert.equal(planReceiptDispatch({...real,alreadyIssued:true,location}),'none');
+ const ui=readFileSync('features/notas-fiscais/components/NotasFiscaisView.tsx','utf8');
+ assert.match(ui,/receipt\?\.synthetic && receipt.linksIssued/);
+ assert.match(ui,/testRemessa && storedLocation==='APROVISIONAMENTO' \? 'COMISSAO'/);
 });

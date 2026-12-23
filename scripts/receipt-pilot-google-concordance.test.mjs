@@ -33,6 +33,12 @@ test('three actual NFs in one active real test remessa and one fake remessa coun
  const result=receiptMetrics([real,fictitious,closed]);
  assert.equal(result.activeNFCount,3);assert.equal(result.realRemittanceCount,1);assert.equal(result.fictionCount,1);assert.equal(result.signed,2);assert.equal(result.archived,1);
  assert.deepEqual([...result.reserved],['1','2','3']);
+ assert.deepEqual([...result.issued],['1','2','3']);
+ const prepared={...real,linksIssued:false,members:[{},{},{},{}]};
+ const prep=receiptMetrics([prepared]);
+ assert.equal(prep.reserved.size,3);assert.equal(prep.issued.size,0);
+ const issued=receiptMetrics([{...prepared,linksIssued:true}]);
+ assert.equal(issued.issued.size,3);
 });
 test('new public evidence describes Google concordance and never calls it WebAuthn or Gov.br validated',()=>{
  const e={name:'Founder',role:'Test',termPdfHash:'a'.repeat(64),key:'b'.repeat(64),version:1,time:10,outcome:{result:'confirmed'}};

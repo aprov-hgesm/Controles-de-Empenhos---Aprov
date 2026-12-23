@@ -233,7 +233,8 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
         empenhoClasses
       );
       const storedLocation = getInvoiceLocation(invoice);
-      const testRemessa = receiptIndex[getInvoiceRecordKey(invoice)]?.synthetic;
+      const receipt=receiptIndex[getInvoiceRecordKey(invoice)];
+      const testRemessa = receipt?.synthetic && receipt.linksIssued;
       const currentLocation = testRemessa && storedLocation==='APROVISIONAMENTO' ? 'COMISSAO' : storedLocation;
 
       byKey.set(getInvoiceRecordKey(invoice), {
@@ -385,7 +386,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                 <p className="text-sm text-gray-500 font-medium font-semibold">Cadastre novas Notas Fiscais ou acompanhe a tramitação das notas já cadastradas</p>
               </div>
 
-              {commissionMigrated && Object.values(receiptIndex).some(e=>e.synthetic) && <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-xs font-semibold text-amber-900">Homologação ativa: notas da remessa de teste aparecem na Comissão nos filtros desta tela, sem alterar a localização fiscal real.</p>}
+              {commissionMigrated && Object.values(receiptIndex).some(e=>e.synthetic) && <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-xs font-semibold text-amber-900">Homologação: notas com links emitidos aparecem na Comissão, sem alterar a localização fiscal real. Remessas preparadas permanecem no Aprovisionamento.</p>}
               {/* Sub-Tabs Toggle */}
               <EmprovexBorderBeam theme="light" variant="focus" intensity="low" borderRadius={12} testId="invoices-tabs-border-beam">
               <div className="flex border-b border-gray-200 gap-6 flex-wrap">
