@@ -111,7 +111,7 @@ export async function buildTestConsolidatedBase(term:Uint8Array,sources:Uint8Arr
   }
   return doc.save();
 }
-export async function signedTerm(original:Uint8Array, evidence:{name:string;role:string;time:number;key:string;strokes:number[][][];outcome:Outcome;manifestHash:string;drawingHash:string}) {
+export async function signedTerm(original:Uint8Array, evidence:{name:string;role:string;time:number;key:string;strokes:number[][][];outcome:Outcome;manifestHash:string;drawingHash:string;method?:string}) {
   const doc=await PDFDocument.load(original);
   const page=doc.addPage([595,842]); const font=await doc.embedFont(StandardFonts.Helvetica);
   const bold=await doc.embedFont(StandardFonts.HelveticaBold);
@@ -133,7 +133,7 @@ export async function signedTerm(original:Uint8Array, evidence:{name:string;role
     const pos=(p:number[])=>({x:50+p[0]*.310,y:238-p[1]*.106});
     page.drawLine({start:pos(stroke[i-1]),end:pos(stroke[i]),thickness:1.2,color:rgb(.05,.13,.25)});
   }
-  page.drawText('Assinatura eletrônica registrada no Emprovex (Google + Passkey).',{x:38,y:100,size:10,font});
+  page.drawText(evidence.method==='google-declaration'?'Concordância registrada por conta Google verificada.':'Registro histórico de assinatura eletrônica (Google + Passkey).',{x:38,y:100,size:10,font});
   page.drawText('Não é assinatura individual Gov.br, ICP-Brasil ou PAdES.',{x:38,y:82,size:10,font});
   return doc.save();
 }
@@ -166,8 +166,8 @@ export function generateReport(period:{from:string;to:string;kind:'weekly'|'fort
 }
 
 export type MemberField={memberId:string;name:string;role:string};
-export type TermEvidence={name:string;role:string;time:number;key:string;strokes:number[][][];outcome:Outcome;manifestHash:string;drawingHash:string;revoked?:boolean};
-export function verificationUrl(key:string){return 'https://emprovex.com.br/assinar-recebimentos?ui=20261223v07#verify='+key;}
+export type TermEvidence={name:string;role:string;time:number;key:string;strokes:number[][][];outcome:Outcome;manifestHash:string;drawingHash:string;method?:string;revoked?:boolean};
+export function verificationUrl(key:string){return 'https://emprovex.com.br/assinar-recebimentos?ui=20261223v09#verify='+key;}
 // A single shared signature section (two columns, as the operational TR).
 // Evidence is rendered below the names, SPED-style, with public verification links.
 // The sealed base is never mutated in Drive: each rendering is a derivative.
@@ -243,7 +243,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  for(const m of members){
   const e=evidence[m.memberId];if(!e)continue;
   const parts=[{text:m.name+' | '+m.role,weight:bold,size:9,color:INK},
-   {text:'Assinatura eletrônica Emprovex (Google + Passkey), '+labelDate(e.time)+' - horário de Brasília.',weight:font,size:8,color:INK},
+   {text:(e.method==='google-declaration'?'Concordância registrada por conta Google verificada, ':'Registro histórico de assinatura Emprovex (Google + Passkey), ')+labelDate(e.time)+' - horário de Brasília.',weight:font,size:8,color:INK},
    {text:'Resultado: '+resultLabel(e.outcome.result)+(e.revoked?' | REGISTRO REVOGADO':'')+(e.outcome.note?' | Ressalva/motivo: '+e.outcome.note:''),weight:font,size:8,color:e.revoked?RED:INK},
    {text:'Código de verificação: '+e.key,weight:font,size:7.7,color:MUTED},
    {text:'SHA-256 do desenho: '+e.drawingHash,weight:font,size:7.3,color:MUTED}];

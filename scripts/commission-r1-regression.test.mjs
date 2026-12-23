@@ -95,3 +95,5 @@ import './receipt-pilot-pdf-layout.test.mjs';
 import './receipt-pilot-signer-ui.test.mjs';
 
 import './receipt-pilot-invoice-card.test.mjs';
+
+import './receipt-pilot-google-concordance.test.mjs';
