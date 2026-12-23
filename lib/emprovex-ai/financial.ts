@@ -295,9 +295,9 @@ async function pendingOperationalInvoices(access:AiAccess,p:Record<string,unknow
   const pending=q.rows.flatMap(row=>{
     const d=row.data;
     const location=d.localizacaoAtual;
-    let stage:'APROVISIONAMENTO'|'COMISSAO'|'TESOURARIA'|null=null;
+    let stage:'APROVISIONAMENTO'|'COMISSAO'|'ORDENADOR_DESPESAS'|'TESOURARIA'|null=null;
     let inferredRow=false;
-    if(location==='APROVISIONAMENTO'||location==='COMISSAO'||location==='TESOURARIA'){
+    if(location==='APROVISIONAMENTO'||location==='COMISSAO'||location==='ORDENADOR_DESPESAS'||location==='TESOURARIA'){
       stage=location;
     }else if(location===undefined||location===null||location===''){
       // UI legacy fallback: status is inferred, not a verified timestamp.
@@ -324,7 +324,7 @@ async function pendingOperationalInvoices(access:AiAccess,p:Record<string,unknow
     coverage:limited?'incomplete':'complete',
     truncated:q.truncated||over,
     limitations:[
-      'Pendência significa tramitação da NF no Aprovisionamento ou Comissão; não comprova pagamento pendente, liquidação ou vencimento.',
+      'Pendência significa tramitação da NF no Aprovisionamento, Comissão ou Ordenador de Despesas; não comprova pagamento pendente, liquidação ou vencimento.',
       ...(inferred?['Há notas legadas cuja etapa foi inferida a partir das datas de tramitação.']:[]),
       ...(unrecognized?['Algumas notas têm etapas não reconhecidas e foram omitidas; cobertura incompleta.']:[]),
       ...(q.truncated?['Varredura limitada a 200 notas fiscais do workspace; outras pendências podem existir.']:[]),

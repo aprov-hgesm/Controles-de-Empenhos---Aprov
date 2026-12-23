@@ -142,12 +142,13 @@ export interface Invoice {
   registeredAt?: string; // Data de cadastramento da nota fiscal
   termoEmissaoDate?: string; // Data de emissão do termo de recebimento
   comissaoDate?: string; // Data de envio para a comissão de recebimento
+  ordenadorDate?: string; // Data de encaminhamento ao Ordenador de Despesas
   tesourariaDate?: string; // Data de envio para a tesouraria
   termoNumero?: number; // Número do termo de recebimento QR
   numeroNS?: string; // Número identificador do comprovante de liquidação (Nota de Sistema)
   nsUg?: string; // UG emitente da NS, normalizada em 6 dígitos; compõe a identidade canônica da NS
   spedNup?: string; // NUP opcional do processo digital no SPED, ex.: 64594.015046/2026-11
-  localizacaoAtual?: 'APROVISIONAMENTO' | 'COMISSAO' | 'TESOURARIA'; // Localização operacional atual da NF; datas históricas são preservadas
+  localizacaoAtual?: 'APROVISIONAMENTO' | 'COMISSAO' | 'ORDENADOR_DESPESAS' | 'TESOURARIA'; // Localização operacional atual da NF; datas históricas são preservadas
   notaFiscalPdf?: InvoicePdfDocument;
   notaFiscalPdfVersions?: InvoicePdfDocument[];
   /** Espelho da Nota Fiscal: anexo opcional usado no consolidado de liquidação. */

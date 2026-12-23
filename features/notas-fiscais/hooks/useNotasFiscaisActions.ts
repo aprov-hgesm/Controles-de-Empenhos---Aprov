@@ -25,6 +25,7 @@ type ToastType = 'success' | 'error' | 'info';
 type NfSubTab = 'acompanhar' | 'cadastrar' | 'comissao';
 interface NotasActionsContext {
   user: User | null;
+  founderOdEnabled?: boolean;
   empenhos: Empenho[]; setEmpenhos: React.Dispatch<React.SetStateAction<Empenho[]>>;
   alerts: Alert[]; setAlerts: React.Dispatch<React.SetStateAction<Alert[]>>;
   invoices: Invoice[]; setInvoices: React.Dispatch<React.SetStateAction<Invoice[]>>;
@@ -197,6 +198,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       localizacaoAtual: editingInvoice?.localizacaoAtual || (editingInvoice?.tesourariaDate ? 'TESOURARIA' : editingInvoice?.comissaoDate ? 'COMISSAO' : 'APROVISIONAMENTO'),
       ...(editingInvoice?.termoEmissaoDate ? { termoEmissaoDate: editingInvoice.termoEmissaoDate } : {}),
       ...(editingInvoice?.comissaoDate ? { comissaoDate: editingInvoice.comissaoDate } : {}),
+      ...(editingInvoice?.ordenadorDate ? { ordenadorDate: editingInvoice.ordenadorDate } : {}),
       ...(editingInvoice?.tesourariaDate ? { tesourariaDate: editingInvoice.tesourariaDate } : {}),
       ...(editingInvoice?.termoNumero ? { termoNumero: editingInvoice.termoNumero } : {}),
       ...(editingInvoice?.numeroNS ? { numeroNS: editingInvoice.numeroNS } : {}),
@@ -701,17 +703,24 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
     showToast(`Nota Fiscal ${invoiceLabel} enviada para a Comissão de Recebimento!`);
   };
 
-  const handleMarkTesouraria = async (
+  const handleMarkDestination = async (
     invoiceRecordKey: string,
-    spedNupValue = ''
+    spedNupValue: string,
+    destination: 'ORDENADOR_DESPESAS' | 'TESOURARIA'
   ): Promise<Invoice | null> => {
     const targetInvoice = invoices.find(
       (invoice) => getInvoiceRecordKey(invoice) === invoiceRecordKey
     );
     const invoiceLabel = targetInvoice?.id || invoiceRecordKey;
+    const toOd = destination === 'ORDENADOR_DESPESAS';
+    const label = toOd ? 'Ordenador de Despesas' : 'Tesouraria';
+    if (toOd && !context.founderOdEnabled) {
+      showToast('Etapa disponível somente na conta fundadora.', 'error');
+      return null;
+    }
 
     if (!targetInvoice) {
-      showToast('Nota Fiscal não encontrada para envio à Tesouraria.', 'error');
+      showToast(`Nota Fiscal não encontrada para envio ao setor: ${label}.`, 'error');
       return null;
     }
 
@@ -726,8 +735,8 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
     const normalizedSpedNup = normalizeSpedNup(spedNupValue);
     const updatedTargetInvoice: Invoice = {
       ...targetInvoice,
-      tesourariaDate: new Date().toISOString(),
-      localizacaoAtual: 'TESOURARIA',
+      ...(toOd ? { ordenadorDate: new Date().toISOString() } : { tesourariaDate: new Date().toISOString() }),
+      localizacaoAtual: destination,
       ...(normalizedSpedNup
         ? { spedNup: normalizedSpedNup }
         : targetInvoice.spedNup
@@ -752,12 +761,19 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       )
     );
     showToast(
-      normalizedSpedNup
+      context.founderOdEnabled ? (normalizedSpedNup
+        ? `Nota Fiscal ${invoiceLabel} encaminhada: ${label}, NUP ${normalizedSpedNup}.`
+        : `Nota Fiscal ${invoiceLabel} encaminhada: ${label}.`) : (normalizedSpedNup
         ? `Nota Fiscal ${invoiceLabel} enviada para a Tesouraria com NUP ${normalizedSpedNup}.`
-        : `Nota Fiscal ${invoiceLabel} finalizada e enviada para o Setor de Tesouraria!`
+        : `Nota Fiscal ${invoiceLabel} finalizada e enviada para o Setor de Tesouraria!`)
     );
     return updatedTargetInvoice;
   };
+
+  const handleMarkTesouraria = async (invoiceRecordKey: string, spedNupValue = '') =>
+    handleMarkDestination(invoiceRecordKey, spedNupValue, 'TESOURARIA');
+  const handleMarkOrdenador = async (invoiceRecordKey: string, spedNupValue = '') =>
+    handleMarkDestination(invoiceRecordKey, spedNupValue, 'ORDENADOR_DESPESAS');
 
   const handleSaveSpedNup = async (
     invoiceRecordKey: string,
@@ -818,13 +834,19 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
       return;
     }
 
-    const updatedInvoice: Invoice = { ...targetInvoice, localizacaoAtual };
+    if (localizacaoAtual === 'ORDENADOR_DESPESAS' && !context.founderOdEnabled) {
+      showToast('Etapa disponível somente na conta fundadora.', 'error');
+      return;
+    }
+    const updatedInvoice: Invoice = { ...targetInvoice, localizacaoAtual,
+      ...(localizacaoAtual === 'ORDENADOR_DESPESAS' && !targetInvoice.ordenadorDate ? { ordenadorDate: new Date().toISOString() } : {}) };
     try {
       if (user) await saveInvoice(user.uid, updatedInvoice);
       setInvoices((current) => current.map((invoice) => getInvoiceRecordKey(invoice) === invoiceRecordKey ? updatedInvoice : invoice));
       const labels = {
         APROVISIONAMENTO: 'Setor de Aprovisionamento',
         COMISSAO: 'Comissão de Recebimento',
+        ORDENADOR_DESPESAS: 'Ordenador de Despesas',
         TESOURARIA: 'Tesouraria',
       } as const;
       showToast(`Localização da NF ${targetInvoice.id} alterada para ${labels[localizacaoAtual]}.`, 'success');
@@ -1049,6 +1071,7 @@ export function useNotasFiscaisActions(context: NotasActionsContext) {
     handleDeleteAllInvoices,
     handleDeleteAllComissoes,
     handleMarkComissao,
+    handleMarkOrdenador,
     handleMarkTesouraria,
     handleSaveSpedNup,
     handleUpdateInvoiceLocation,

@@ -1,3 +1,4 @@
+import { HGESM_WORKSPACE_ID, HGESM_UG } from '../../../lib/hgesmWorkspace';
 import type { Alert, Empenho, Invoice } from '../../../lib/types';
 import {
   buildDefaultInvoicePendingClassDefinitions,
@@ -203,8 +204,9 @@ function selectSnapshotEmpenhos(
 
   const pendingWeight: Record<InvoiceOperationalPendingStage, number> = {
     commission: 0,
-    treasury: 1,
-    none: 2,
+    ordenador: 1,
+    treasury: 2,
+    none: 3,
   };
 
   const active = empenhos
@@ -250,7 +252,7 @@ export function buildInicioOperationalSnapshot({
   const invoicePendingByEmpenho = new Map(
     empenhos.map((empenho) => [
       empenho.id,
-      summarizeEmpenhoInvoicePending(empenho, invoices, classDefinitions),
+      summarizeEmpenhoInvoicePending(empenho, invoices, classDefinitions, workspaceId === HGESM_WORKSPACE_ID && ug === HGESM_UG),
     ])
   );
 

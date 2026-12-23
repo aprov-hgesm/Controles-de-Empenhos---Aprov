@@ -445,6 +445,7 @@ export default function Home() {
               <Suspense fallback={<OperationalSurfaceLoading />}>
               <InicioView
                 snapshot={inicioSnapshot}
+                founderOdEnabled={calendarEnabled}
                 userDisplayName={user?.displayName || 'Operador EMPROVEX'}
                 onSelectEmpenho={(empenhoId) => {
                   setSelectedEmpenhoDetailId(empenhoId);
@@ -479,6 +480,7 @@ export default function Home() {
                 showToast={showToast}
                 surfaceReady={activeOperationalDataReady}
                 receiptsEnabled={receiptsEnabled}
+                founderOdEnabled={calendarEnabled}
               />
               ) : null}
             </Suspense>

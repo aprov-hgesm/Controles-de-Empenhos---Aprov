@@ -70,15 +70,17 @@ test('W3 — pending NFs use only operational stages and never infer unpaid stat
           {id:'nf-A',data:{id:'101',localizacaoAtual:'APROVISIONAMENTO',empenhoId:'2026NE0066'}},
           {id:'nf-B',data:{id:'102',localizacaoAtual:'COMISSAO'}},
           {id:'nf-C',data:{id:'103',localizacaoAtual:'TESOURARIA'}},
-        ],truncated:false,examined:3};
+          {id:'nf-D',data:{id:'104',localizacaoAtual:'ORDENADOR_DESPESAS'}},
+        ],truncated:false,examined:4};
       }
     }
   });
   const result=await finance.executeFinancial(access,{intent:'invoice_operational_pending_list',
     version:'emprovex.ai.query.v1',params:{stage:'pending_operational',pageSize:20}});
   assert.equal(result.status,'ok');
-  assert.deepEqual(result.data.map(x=>x.recordKey),['nf-A','nf-B']);
-  assert.equal(result.evidence.length,2);
+  assert.deepEqual(result.data.map(x=>x.recordKey),['nf-A','nf-B','nf-D']);
+  assert.equal(result.evidence.length,3);
+  assert.equal(result.data[2].stage,'ORDENADOR_DESPESAS');
   assert.match(result.limitations.join(' '),/não comprova pagamento pendente/);
 });
 

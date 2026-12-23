@@ -41,6 +41,7 @@ function formatDate(value?: string): string {
 function invoiceLocationLabel(invoice: Invoice): string {
   if (invoice.localizacaoAtual === 'TESOURARIA') return 'Tesouraria';
   if (invoice.localizacaoAtual === 'COMISSAO') return 'Comissão';
+  if (invoice.localizacaoAtual === 'ORDENADOR_DESPESAS') return 'Ordenador de Despesas';
   return 'Aprovisionamento';
 }
 

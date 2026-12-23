@@ -65,7 +65,7 @@ function render(intent:AiIntent,data:unknown):string {
    'NF '+(text(x.number)||text(x.recordKey))+' cadastrada em '+formatDate(x.registeredAt)).join('; ');
  case 'invoice_operational_pending_list':return list(data).map(x=>
    'NF '+(text(x.number)||text(x.recordKey))+' — '+
-   (x.stage==='COMISSAO'?'na Comissão, aguardando envio à Tesouraria':
+   (x.stage==='ORDENADOR_DESPESAS'?'no Ordenador de Despesas, aguardando despacho':x.stage==='COMISSAO'?'na Comissão, aguardando envio à Tesouraria':
      'no Aprovisionamento, aguardando encaminhamento')+
    (text(x.commitmentId)?'; empenho '+text(x.commitmentId):'')+
    (x.stageInferred===true?' (etapa inferida)':'')

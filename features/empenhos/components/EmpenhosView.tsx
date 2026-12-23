@@ -113,10 +113,10 @@ interface EmpenhosViewContext {
   user: User | null;
 }
 
-interface EmpenhosViewProps { context: EmpenhosViewContext; }
+interface EmpenhosViewProps { context: EmpenhosViewContext; founderOdEnabled?: boolean; }
 
 /** Tela de cadastro e detalhe de empenhos extraída sem alterar comportamento. */
-export function EmpenhosView({ context }: EmpenhosViewProps) {
+export function EmpenhosView({ context, founderOdEnabled = false }: EmpenhosViewProps) {
   const shouldReduceMotion = useReducedMotion();
   const { alerts, addEmpenhoClass, empenhoClasses, empenhos, empenhosClassFilter, empenhosFilter, empenhosPregaoFilter, empenhosSearch, empenhosYearFilter, formatDateOnly, handleAddItemToEmpenho, handleCreateEmpenho, handleDeleteItemFromEmpenho, handleDownloadTermoRecebimento, handleEmpenhoDocumentUploaded, handleUpdateEmpenhoClassification, handleUpdateEmpenhoItemDetails, handleUpdateEmpenhoPregao, handleUpdateEmpenhoDescription, handleUpdateEmpenhoNotaCredito, handleUpdateEmpenhoSupplierCnpj, handleGenerateEmpenhoReportPDF, handleProcessEmpenhoPdf, handleSaveReviewEmpenho, handleSelectEmpenhoForCronograma, invoices, jsonError, newEmpenhoForm, newEmpenhoMode, newItemForm, reviewEmpenho, savingClassConfig, selectedEmpenhoDetailId, setActiveTab, setEditingEmpenhoId, setEditingInvoice, setEmpenhosClassFilter, setEmpenhosFilter, setEmpenhosPregaoFilter, setEmpenhosSearch, setEmpenhosYearFilter, setEmpenhoToDelete, setJsonError, setNewEmpenhoForm, setNewEmpenhoMode, setNewItemForm, setNfSubTab, setReviewEmpenho, setSelectedEmpenhoDetailId, setSelectedNFCommitmentId, setSelectedReportInvoice, setShowAddItemFormInDetail, setShowConfirmSaveModal, setShowNewEmpenhoModal, showAddItemFormInDetail, showConfirmSaveModal, showNewEmpenhoModal, showToast, uniqueEmpenhoYears, uniquePregaos, updateEmpenhoClass, user } = context;
   const [editingPregaoEmpenhoId, setEditingPregaoEmpenhoId] = React.useState<string | null>(null);
@@ -768,7 +768,8 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                   const invoicePendingSummary = summarizeEmpenhoInvoicePending(
                     targetEmp,
                     targetInvoices,
-                    empenhoClasses
+                    empenhoClasses,
+                    founderOdEnabled
                   );
                   const activeEmpenhoNotices = alerts
                     .filter((alert) => alert.empenhoId === targetEmp.id && isNoticeVisibleInActiveQueue(alert))
@@ -1190,7 +1191,7 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                           className={`rounded-xl border px-3.5 py-3 shadow-sm ${
                             invoicePendingSummary.stage === 'commission'
                               ? 'border-rose-200 bg-rose-50/85 text-rose-800'
-                              : 'border-amber-200 bg-amber-50/85 text-amber-900'
+                              : invoicePendingSummary.stage === 'ordenador' ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-amber-200 bg-amber-50/85 text-amber-900'
                           }`}
                         >
                           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -1215,9 +1216,14 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                     Comissão: {invoicePendingSummary.commissionInvoiceIds.map((id) => `NF #${id}`).join(', ')}
                                   </span>
                                 )}
+                                {invoicePendingSummary.ordenadorInvoiceIds.length > 0 && (
+                                  <span className="rounded-lg border border-blue-200 bg-white/70 px-2 py-1 text-[10px] font-extrabold text-blue-700">
+                                    No OD: {invoicePendingSummary.ordenadorInvoiceIds.map((id) => `NF #${id}`).join(', ')}
+                                  </span>
+                                )}
                                 {invoicePendingSummary.treasuryInvoiceIds.length > 0 && (
                                   <span className="rounded-lg border border-amber-200 bg-white/70 px-2 py-1 text-[10px] font-extrabold text-amber-800">
-                                    Tesouraria: {invoicePendingSummary.treasuryInvoiceIds.map((id) => `NF #${id}`).join(', ')}
+                                    {founderOdEnabled ? 'Para OD' : 'Tesouraria'}: {invoicePendingSummary.treasuryInvoiceIds.map((id) => `NF #${id}`).join(', ')}
                                   </span>
                                 )}
                               </div>
@@ -1842,17 +1848,21 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                                           );
                                         }
 
+                                        if (pendingStage === 'ordenador') {
+                                          return <span className="inline-flex rounded-full border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-extrabold text-blue-700">No Ordenador de Despesas</span>;
+                                        }
+
                                         if (pendingStage === 'treasury') {
                                           return (
                                             <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-extrabold text-amber-800">
-                                              Aguardando Tesouraria
+                                              {founderOdEnabled ? 'Aguardando envio ao OD' : 'Aguardando Tesouraria'}
                                             </span>
                                           );
                                         }
 
                                         return (
                                           <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-emerald-700">
-                                            Concluída
+                                            {founderOdEnabled ? 'Na Tesouraria' : 'Concluída'}
                                           </span>
                                         );
                                       })()}
@@ -2066,7 +2076,7 @@ export function EmpenhosView({ context }: EmpenhosViewProps) {
                             <span>
                               <span className="block text-xs font-extrabold text-[#00288e]">Exige Termo de Recebimento (TR)</span>
                               <span className="mt-0.5 block text-[11px] font-medium text-gray-500">
-                                Desmarque quando as NFs desta classe puderem seguir direto para liquidação/Tesouraria, sem Comissão de Recebimento e sem TR.
+                                {founderOdEnabled ? 'Desmarque quando as NFs desta classe puderem seguir para o OD sem Comissão de Recebimento e sem TR.' : 'Desmarque quando as NFs desta classe puderem seguir direto para liquidação/Tesouraria, sem Comissão de Recebimento e sem TR.'}
                               </span>
                             </span>
                           </label>

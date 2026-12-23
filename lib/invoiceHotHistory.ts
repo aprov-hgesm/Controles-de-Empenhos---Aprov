@@ -3,7 +3,7 @@ import { getInvoiceRecordKey } from './invoiceIdentity';
 
 export const INVOICE_HOT_HISTORY_MARKER_ID = 'perf-r3-invoice-hot-history';
 export const INVOICE_HOT_HISTORY_SCHEMA_VERSION = 'perf_r3_invoice_hot_history_v1';
-export const INVOICE_OPERATIONAL_LOCATIONS = ['APROVISIONAMENTO', 'COMISSAO'] as const;
+export const INVOICE_OPERATIONAL_LOCATIONS = ['APROVISIONAMENTO', 'COMISSAO', 'ORDENADOR_DESPESAS'] as const;
 
 export type InvoiceOperationalLocation = NonNullable<Invoice['localizacaoAtual']>;
 
