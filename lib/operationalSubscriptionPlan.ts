@@ -100,7 +100,7 @@ const PLAN_BY_TAB: Record<OperationalActiveTab, OperationalSubscriptionPlan> = {
     cronogramas: false,
   },
   comissoes_recebimento: {
-    empenhos: false, alerts: false, invoices: true, comissoes: true, cronogramas: false,
+    empenhos: true, alerts: false, invoices: true, comissoes: true, cronogramas: false,
   },
   calendario_eventos: {
     empenhos: false, alerts: false, invoices: false, comissoes: false, cronogramas: false,

@@ -142,6 +142,20 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
   const [historyTruncated, setHistoryTruncated] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [summaryCounts, setSummaryCounts] = useState<{ total: number; completed: number | null; hotHistoryReady: boolean } | null>(null);
+  const [receiptIndex,setReceiptIndex] = useState<Record<string,{invoiceId:string;batchId:string;termId:string;synthetic:boolean;signed:number;totalMembers:number;pdfReady:boolean}>>({});
+  React.useEffect(() => {
+    if (!commissionMigrated || !founderOdEnabled || !user || nfSubTab !== 'acompanhar') { setReceiptIndex({}); return; }
+    let active=true;
+    const refresh=async()=>{try{
+      const {requestPilot}=await import('../../receipt-pilot/client');
+      const entries=await requestPilot(user,{action:'invoice-index'});
+      if(active)setReceiptIndex(Object.fromEntries(entries.map((e:any)=>[e.invoiceId,e])));
+    }catch{if(active)setReceiptIndex({});}};
+    void refresh();
+    const onFocus=()=>void refresh();
+    window.addEventListener('focus',onFocus);
+    return ()=>{active=false;window.removeEventListener('focus',onFocus);};
+  },[commissionMigrated,founderOdEnabled,user,nfSubTab]);
 
   const loadCompleteHistory = React.useCallback(async () => {
     if (historyLoaded || historyLoading) return;
@@ -214,7 +228,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
         targetEmpenho?.classification,
         empenhoClasses
       );
-      const currentLocation = getInvoiceLocation(invoice);
+      const storedLocation = getInvoiceLocation(invoice);
+      const testRemessa = receiptIndex[getInvoiceRecordKey(invoice)]?.synthetic;
+      const currentLocation = testRemessa && storedLocation==='APROVISIONAMENTO' ? 'COMISSAO' : storedLocation;
 
       byKey.set(getInvoiceRecordKey(invoice), {
         currentLocation,
@@ -233,7 +249,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
     }
 
     return { byKey, faltaComissao, faltaOrdenador, faltaTesouraria, concluidas };
-  }, [empenhoClasses, empenhosById, invoices, founderOdEnabled]);
+  }, [empenhoClasses, empenhosById, invoices, founderOdEnabled, receiptIndex]);
 
   const totalInvoiceCount = summaryCounts?.total
     ?? (historyLoaded && !historyTruncated ? invoices.length : null);
@@ -365,6 +381,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                 <p className="text-sm text-gray-500 font-medium font-semibold">Cadastre novas Notas Fiscais ou acompanhe a tramitação das notas já cadastradas</p>
               </div>
 
+              {commissionMigrated && Object.values(receiptIndex).some(e=>e.synthetic) && <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-xs font-semibold text-amber-900">Homologação ativa: notas da remessa de teste aparecem na Comissão nos filtros desta tela, sem alterar a localização fiscal real.</p>}
               {/* Sub-Tabs Toggle */}
               <EmprovexBorderBeam theme="light" variant="focus" intensity="low" borderRadius={12} testId="invoices-tabs-border-beam">
               <div className="flex border-b border-gray-200 gap-6 flex-wrap">
@@ -666,10 +683,12 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                           empenhoClasses
                         );
                         const currentLocation = invoiceMeta?.currentLocation ?? getInvoiceLocation(inv);
+                        const receiptRemessa=receiptIndex[getInvoiceRecordKey(inv)];
+                        const testRemessa=!!receiptRemessa?.synthetic;
                         const odHistory = founderOdEnabled ? getInvoiceOdHistory(inv) : null;
                         const spedPlacement = getInvoiceSpedPlacement(currentLocation, requiresTR, founderOdEnabled);
                         const renderSpedControls = (action: InvoiceSpedAction | null, showNup: boolean) => {
-                          if (!action) return null;
+                          if (!action || testRemessa) return null;
                           const recordKey = getInvoiceRecordKey(inv);
                           const draftValue = spedNupDrafts[recordKey] ?? inv.spedNup ?? '';
                           const normalizedDraft = normalizeSpedNup(draftValue);
@@ -850,9 +869,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                               </p>
                             </div>
                             <select
-                              value={getInvoiceLocation(inv)}
+                              value={currentLocation}
                               onChange={(event) => runInvoiceTransition(getInvoiceRecordKey(inv), () => handleUpdateInvoiceLocation(getInvoiceRecordKey(inv), event.target.value))}
-                              disabled={processingInvoiceId !== null}
+                              disabled={testRemessa || processingInvoiceId !== null}
                               aria-busy={processingInvoiceId === getInvoiceRecordKey(inv)}
                               className="h-10 px-3 rounded-xl border border-sky-200 bg-white text-xs font-extrabold text-sky-900 outline-none focus:ring-1 focus:ring-sky-500 min-w-[220px] disabled:opacity-60 disabled:cursor-wait"
                             >
@@ -907,7 +926,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                                 </div>
                               </div>
                               
-                              {requiresTR && currentLocation === 'APROVISIONAMENTO' && (
+                              {requiresTR && !testRemessa && currentLocation === 'APROVISIONAMENTO' && (
                                 <button
                                   onClick={() => runInvoiceTransition(getInvoiceRecordKey(inv), () => handleMarkComissao(getInvoiceRecordKey(inv)))}
                                   disabled={processingInvoiceId !== null}
@@ -976,6 +995,19 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                             </div>
                           </div>
 
+                          {receiptRemessa && <section data-testid="nf-remessa-signatures" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3">
+                            <div><p className="text-xs font-black text-amber-900 uppercase">{testRemessa ? 'Na Comissão de Recebimento — homologação' : 'Remessa de recebimento'}</p>
+                              <p className="text-xs font-semibold text-amber-800">{receiptRemessa.signed}/{receiptRemessa.totalMembers} campos de assinatura registrados{testRemessa ? ' · sem efeito oficial. Localidade real preservada.' : ''}</p>
+                              {testRemessa && <p className="text-xs text-amber-700">Encerre a homologação nas Comissões para liberar a nota ao fluxo administrativo.</p>}
+                            </div>
+                            <button type="button" className="px-4 py-2 rounded-xl bg-[#00288e] text-white text-xs font-bold disabled:opacity-50" disabled={consolidatingInvoiceId!==null} onClick={async()=>{
+                              setConsolidatingInvoiceId(inv.id);
+                              try{const {openPdf}=await import('../../receipt-pilot/client');
+                                if(receiptRemessa.signed&&!receiptRemessa.pdfReady)throw new Error('Atualize os consolidados na aba Comissões de Recebimento.');
+                                await openPdf(user,{action:'pdf',batchId:receiptRemessa.batchId,termId:receiptRemessa.termId,kind:receiptRemessa.signed?'signed':'term'},'HOMOLOGACAO_NF_'+inv.id+'.pdf');
+                              }catch(e){showToast(e instanceof Error?e.message:'PDF indisponível.','error');}finally{setConsolidatingInvoiceId(null);}
+                            }}><FileDown className="w-4 h-4 inline mr-2"/>{testRemessa?'Baixar consolidado de homologação':'Baixar consolidado da remessa'}</button>
+                          </section>}
                           <div className="mt-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-blue-50/80 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                             <div>
                               <p className="text-xs font-black text-[#001453] uppercase tracking-wider">Documento de Liquidação Consolidada</p>

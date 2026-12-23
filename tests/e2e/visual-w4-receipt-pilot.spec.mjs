@@ -16,7 +16,7 @@ for(const width of [390,1280])test('receipt screens are responsive and public co
  await page.goto('/dev/receipt-v05-preview');
  await expect(page.getByText('Declaração assinada arquivada',{exact:true})).toBeVisible();
  await expect(page.getByText('VALIDAR ITI',{exact:true})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Criar lote de teste sem NF real'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Criar remessa fictícia'})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  await page.goto('/assinar-recebimentos#verify='+code);
  await expect(page.getByTestId('public-receipt-verification')).toBeVisible();
