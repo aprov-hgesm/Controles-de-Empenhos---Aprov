@@ -391,6 +391,7 @@ export function OperationalWorkspace({
   } = useDocumentActions({
     user,
     founderOdEnabled,
+    receiptPilotEnabled: receiptsEnabled && founderOdEnabled,
     invoices,
     setInvoices,
     comissoes,

@@ -68,10 +68,10 @@ import './receipt-pilot-whatsapp-otp.test.mjs';
 
 import './receipt-pilot-passkey.test.mjs';
 
-test('Acompanhar NFs: snapshot autorizado OD e homologação de remessas; Cadastrar permanece idêntico ao HEAD 600cf70',()=>{
+test('Acompanhar NFs: snapshot autorizado OD e cartão único da remessa; Cadastrar permanece idêntico ao HEAD 600cf70',()=>{
  const extract=(from,to)=>view.slice(view.indexOf(from),view.indexOf(to));
  const digest=s=>createHash('sha256').update(s).digest('hex');
- assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'b2cf67a01d53a5f445365d4b9343eb386aa8228d4f577dc284a3c01d8a006281');
+ assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'274a1cc6f98d50187fd3afdeaf4194a029e97634b243172262fddbce0f6b8c97');
  assert.equal(digest(extract('              {/* Sub-Tab 2:','              {/* Sub-Tab 3:')),'6e09914814cf4ad6f67210c0a0c061c254224a6712f33afb7c53a206b96498b1');
  assert.match(view,/!commissionMigrated && nfSubTab === 'comissao'/);
  assert.match(workspace,/commissionMigrated=\{receiptsEnabled\}/);
@@ -93,3 +93,5 @@ import './receipt-pilot-mobile-release.test.mjs';
 import './receipt-pilot-pdf-layout.test.mjs';
 
 import './receipt-pilot-signer-ui.test.mjs';
+
+import './receipt-pilot-invoice-card.test.mjs';
