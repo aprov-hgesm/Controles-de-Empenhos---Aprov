@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+import {existsSync,readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {initializeApp,deleteApp} from 'firebase/app';
+import {getAuth,connectAuthEmulator,signInAnonymously} from 'firebase/auth';
+import {getFirestore,connectFirestoreEmulator,doc,getDoc,setDoc,terminate} from 'firebase/firestore';
+import {randomUUID} from 'node:crypto';
+assert.equal(process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT,'demo-emprovex-security');
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
+assert.equal(process.env.PRISMA_FISCAL_EMULATOR,'1');
+registerHooks({
+ resolve(id,ctx,next){
+  if(id.startsWith('.')&&ctx.parentURL?.startsWith('file:')){
+   const u=new URL(id,ctx.parentURL);
+   if(!/\.(?:ts|mjs|js|json)$/.test(u.pathname)&&existsSync(fileURLToPath(u)+'.ts'))return next(u.href+'.ts',ctx);
+   if(id.endsWith('firebase-applet-config.json'))return {url:u.href,shortCircuit:true,format:'module'};
+  }return next(id,ctx);
+ },
+ load(url,ctx,next){if(url.endsWith('/firebase-applet-config.json'))return {format:'module',shortCircuit:true,source:'export default '+readFileSync(fileURLToPath(url),'utf8')};return next(url,ctx);}
+});
+const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
+const {prepareFile,checkNewFiles,writeFiles,readFile}=await import('../lib/server/receipt-pilot/storage.ts');
+const {generateTerm,signedTerm,generateReport}=await import('../lib/server/receipt-pilot/pdf.ts');
+const {verifyArchiveIntegrity}=await import('../lib/server/receipt-pilot/govArchive.ts');
+const db=await FiscalFirestore.open({uid:'synthetic-owner',workspace:'receipt-pilot-demo',ug:'000001'});
+const id=randomUUID(),p=db.path('receiptPilotBatches',id),e=db.path('receiptPilotEvidence',id),c=db.path('receiptPilotChallenges',id);
+const fixture={nf:'FAKE',ne:'FAKE-NE',supplier:'Synthetic only',date:'2026-12-22',total:12,commission:'Test',bi:'No BI',items:[{description:'Synthetic',unit:'UN',quantity:2,unitPrice:6,total:12}]};
+const pdf=generateTerm(fixture,id,id,1),file=prepareFile(db,id+'-term',pdf);
+await db.transaction(async tx=>{await tx.getMany([p,c]);await checkNewFiles(tx,[file]);writeFiles(tx,[file]);tx.put(p,{file:file.ref});tx.put(c,{challenge:'fixture'});});
+assert.deepEqual(await readFile(db,file.ref),Buffer.from(pdf));
+const consume=()=>db.transaction(async tx=>{const [challenge,evidence]=await tx.getMany([c,e]);assert(!challenge.data.consumedAt&&!evidence);tx.put(c,{...challenge.data,consumedAt:1});tx.put(e,{fixture:true});});
+const results=await Promise.allSettled([consume(),consume()]);
+assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+assert.equal((await db.get(c)).data.consumedAt,1);
+assert.equal((await db.get(e)).data.fixture,true);
+assert.throws(()=>prepareFile(db,id,Buffer.from('invalid')));
+await assert.rejects(readFile(db,{...file.ref,sha256:'a'.repeat(64)}));
+const output=await signedTerm(pdf,{name:'Synthetic test',role:'Test only',time:Date.now(),key:'fixture',strokes:[[[0,0],[100,100]]],outcome:{termId:id,result:'reservation',note:'synthetic'},manifestHash:'a'.repeat(64),drawingHash:'b'.repeat(64)});
+assert(output.length>pdf.length);
+const report=generateReport({from:'2026-12-20',to:'2026-12-26',kind:'weekly'},[{batchId:id,version:1,termId:id,snapshot:fixture,outcome:{termId:id,result:'reservation',note:'test'}}],id);
+assert.equal(Buffer.from(report.slice(0,5)).toString(),'%PDF-');
+await assert.rejects(verifyArchiveIntegrity(Buffer.from(report),Buffer.concat([Buffer.from(report),Buffer.from('/ByteRange [0 1]')])));
+const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-key',authDomain:'demo-emprovex-security.firebaseapp.com'},'receipt-security-test');
+const auth=getAuth(app);connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});await signInAnonymously(auth);
+const client=getFirestore(app);connectFirestoreEmulator(client,'127.0.0.1',8080);
+try{
+ for(const path of [p,e,c,file.chunks[0].path]){
+  await assert.rejects(getDoc(doc(client,path)),error=>error.code==='permission-denied');
+  await assert.rejects(setDoc(doc(client,path),{forged:true}),error=>error.code==='permission-denied');
+ }
+}finally{await terminate(client);await deleteApp(app);}
+console.log('PASS: private storage, PDF generation, forged archive rejection, atomic competition, direct-client denial.');

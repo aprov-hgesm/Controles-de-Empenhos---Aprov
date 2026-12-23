@@ -40,7 +40,7 @@ test('Meta payload contains only the authentication template and OTP', () => {
 });
 
 test('Meta transport requires configuration and confirms acceptance, not delivery', async () => {
-  const env = { EMPROVEX_RECEIPT_PILOT_ENABLED: '1', EMPROVEX_META_GRAPH_VERSION: 'v27.0', EMPROVEX_META_PHONE_NUMBER_ID: '123', EMPROVEX_META_ACCESS_TOKEN: 'fake-token', EMPROVEX_META_OTP_TEMPLATE: 'emprovex_otp' };
+  const env = { EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED: '1', EMPROVEX_META_GRAPH_VERSION: 'v27.0', EMPROVEX_META_PHONE_NUMBER_ID: '123', EMPROVEX_META_ACCESS_TOKEN: 'fake-token', EMPROVEX_META_OTP_TEMPLATE: 'emprovex_otp' };
   let called = false;
   const result = await sendMetaOtp({ phone, code: '012345', env, transport: async (url, init) => {
     called = true;

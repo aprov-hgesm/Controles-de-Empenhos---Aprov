@@ -51,7 +51,7 @@ export class FiscalFirestore {
     this.root=(emulator?'http://127.0.0.1:8080':'https://firestore.googleapis.com')+'/v1/'+this.prefix;
   }
   static async open(scope:FiscalScope){const emulator=fiscalEmulator();return new FiscalFirestore(scope,emulator?'owner':await getCloudRunAccessToken(),emulator);}
-  path(collection:'invoices'|'empenhos'|'cronogramas'|'fiscalQueue'|'fiscalNumberLocks'|'fiscalPdfLocks'|'fiscalPdfStaging'|'integrationRequests'|'settings'|'fiscalTestPdf'|'auditEvents',id:string){
+  path(collection:'invoices'|'empenhos'|'cronogramas'|'fiscalQueue'|'fiscalNumberLocks'|'fiscalPdfLocks'|'fiscalPdfStaging'|'integrationRequests'|'settings'|'fiscalTestPdf'|'auditEvents'|'receiptPilotBatches'|'receiptPilotInvitations'|'receiptPilotCredentials'|'receiptPilotCredentialLocks'|'receiptPilotChallenges'|'receiptPilotEvidence'|'receiptPilotFiles'|'receiptPilotInvoiceLocks'|'receiptPilotReports'|'receiptPilotDesignations'|'comissoes',id:string){
     requireFiscal(pathId.test(id)&&id!=='.'&&id!=='..',422,'Identificador inválido.');
     requireFiscal(collection!=='fiscalTestPdf'||fiscalEmulator(),403,'Armazenamento de teste não permitido.');
     return this.parent+'/'+collection+'/'+id;
@@ -111,7 +111,7 @@ export class FiscalTransaction {
       requireFiscal(seen.size===expected.size,503,'Leitura incompleta.');
     }return paths.map(p=>this.read.get(p)||null);
   }
-  async list(collection:'invoices'|'empenhos'|'fiscalQueue',limit=3000):Promise<Stored[]>{
+  async list(collection:'invoices'|'empenhos'|'fiscalQueue'|'receiptPilotBatches'|'receiptPilotReports'|'comissoes',limit=3000):Promise<Stored[]>{
     requireFiscal(!this.writes.length,503,'Consulta após gravação.');
     const prefix=this.db.prefix+'/'+this.db.parent+'/'+collection+'/';
     const result:Stored[]=[];let last='';

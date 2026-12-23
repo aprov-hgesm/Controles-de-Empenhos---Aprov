@@ -1,5 +1,26 @@
 # EMPROVEX — Memorial Oficial
 
+## DIRETRIZ VIGENTE — INST-GRAT-01: transição institucional gratuita (21/12/2026)
+
+**Decisão do responsável:** abandonar a finalidade lucrativa do EMPROVEX e destiná-lo à futura doação ao Exército Brasileiro. Garantir gratuidade aos usuários atuais. Preservar o módulo de assinaturas comerciais, desabilitando sua operação, sem excluir código, contratos ou histórico. Eventual cobrança deverá limitar-se ao custeio efetivo do Firestore, sem margem de lucro, mediante decisão expressa posterior e instrumento administrativo adequado. Não presumir autorização para cobrar outros serviços, ativar rateio ou realizar cobranças automáticas.
+
+**Precedência:** esta diretriz substitui objetivos comerciais, metas de receita e políticas de contratação, renovação e bloqueio financeiro descritas historicamente neste memorial, como orientação para a próxima implementação. Não reescrever o histórico nem confundir decisão documental com comportamento já implantado.
+
+### Escopo da implementação futura
+
+1. Auditar planos, entitlements, trials, checkout, InfinitePay, webhooks, rotinas recorrentes, avisos, enforcement no servidor e cliente, e eventuais assinaturas ativas. Inventariar efeitos externos antes de desativar cobranças; preservar conciliação e registros históricos.
+2. Implementar modo institucional gratuito centralizado, seguro e reversível, sem depender de pagamentos ou vencimentos para o acesso dos usuários atuais. Preservar permissões por perfil, UG/workspace e controles de segurança. Não conceder privilégios administrativos indevidos.
+3. Desativar novas contratações, renovações comerciais, cobranças automáticas e bloqueios por inadimplência no modo gratuito. Ocultar preços, ofertas e avisos comerciais. Tratar obrigações preexistentes e eventuais pagamentos já realizados separadamente, sem cancelamentos, estornos ou exclusões indiscriminadas.
+4. Preservar integralmente assinaturas digitais das comissões de recebimento, captura fiscal, empenhos, calendário, integrações, backups e demais módulos operacionais.
+5. Medir consumo e custo real do Firestore, privilegiando mecanismos existentes e PRISMA-01. Painel de custos somente se necessário, sem cobrança automática. Outros custos de infraestrutura podem ser monitorados, mas não repassados sem nova autorização. Cadastro gratuito de novas UGs autorizadas é proposta a detalhar, sem abertura indiscriminada.
+6. Adequar apresentação institucional e termos de uso, sem declarar o sistema oficial do Exército nem a doação concluída antes de aceitação formal. Avaliar titularidade, direitos patrimoniais, segurança da informação, proteção de dados, governança e responsabilidades de manutenção. Cessão gratuita de uso como etapa intermediária é proposta, não transferência já autorizada ou consumada.
+7. Aplicar PRISMA-01 e fluxo canônico de release: auditoria do código vigente, implementação isolada, testes de acesso gratuito (inclusive contas vencidas), ausência de cobranças, isolamento de UGs, preservação do histórico e regressões nos módulos operacionais. Validar revisão sem tráfego e exigir autorização explícita para promoção.
+
+**Estado em 21/12/2026:** decisão registrada; implementação, migração de contas, desativação efetiva de cobranças, alterações de infraestrutura e publicação em produção ainda não executadas por esta atualização. Não alterar dados, segredos, configurações de pagamento ou tráfego com base apenas neste registro. Próximo passo: auditoria técnica do módulo comercial e plano de transição.
+
+---
+
+
 ## PRISMA-01 — Diretriz de Engenharia e Governança Tecnológica
 
 **Status:** vigente, aprovada pelo responsável em 26/11/2026. **Sucessora:** GOV-SIMP-01 (Governança Simplificada).

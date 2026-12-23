@@ -55,6 +55,8 @@ const EleonorExperience = lazy(() =>
   }))
 );
 
+const ReceiptPilot = lazy(() => import('../../features/receipt-pilot/ReceiptAdmin').then(module => ({default:module.ReceiptAdmin})));
+
 const CalendarEvents = lazy(() => import('../../features/calendario-eventos/CalendarEvents').then(module => ({default:module.CalendarEvents})));
 
 
@@ -134,6 +136,17 @@ export default function Home() {
     if (founderIntegration && activeTab === 'eleonor') setActiveTab('painel');
   }, [founderIntegration, activeTab, setActiveTab]);
   const calendarEnabled = founderIntegration && workspaceContext.status === 'sector' && workspaceContext.ug === '160416';
+  const [receiptPilotUid,setReceiptPilotUid] = useState<string|null>(null);
+  const receiptsEnabled=calendarEnabled && !!user && receiptPilotUid===user.uid;
+  useEffect(()=>{
+    let active=true;
+    setReceiptPilotUid(null);
+    if(calendarEnabled&&user)void user.getIdToken().then(token=>fetch('/api/comissoes-recebimento',{
+      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'status'}),cache:'no-store'
+    })).then(r=>{if(active&&r.ok)setReceiptPilotUid(user.uid);}).catch(()=>undefined);
+    return ()=>{active=false;};
+  },[calendarEnabled,user]);
+  useEffect(()=>{if(activeTab==='comissoes_recebimento'&&!receiptsEnabled)setActiveTab('painel');},[activeTab,receiptsEnabled,setActiveTab]);
   const currentBillingIdentity = user && !loadingAuth
     ? user.uid + ':' + (workspaceContext.status === 'sector'
         ? workspaceContext.workspaceId + ':' + (workspaceContext.ug ?? '')
@@ -385,6 +398,7 @@ export default function Home() {
           activeTab={activeTab}
           founderIntegration={founderIntegration}
           calendarEnabled={calendarEnabled}
+          receiptsEnabled={receiptsEnabled}
           open={sidebarOpen}
           userDisplayName={user?.displayName || (workspaceContext.status === 'sector' ? workspaceContext.workspaceName : '') || 'Operador EMPROVEX'}
           noticeCount={pendingNoticeCount}
@@ -442,7 +456,7 @@ export default function Home() {
             </OperationalSurfaceTransition>
           )}
 
-          {activeTab !== 'eleonor' && activeTab !== 'calendario_eventos' && (activeTab !== 'inicio' || hasOpenedOperationalSurface) && (
+          {activeTab !== 'eleonor' && activeTab !== 'calendario_eventos' && activeTab !== 'comissoes_recebimento' && (activeTab !== 'inicio' || hasOpenedOperationalSurface) && (
             <Suspense
               key="operational-workspace"
               fallback={activeOperationalDataReady ? <OperationalSurfaceLoading /> : null}
@@ -469,6 +483,9 @@ export default function Home() {
               ) : null}
             </Suspense>
           )}
+          {activeTab === 'comissoes_recebimento' && receiptsEnabled && user && <Suspense fallback={<OperationalSurfaceLoading />}>
+            <ReceiptPilot key={user.uid} user={user} invoices={invoices} comissoes={comissoes} onEditCommission={()=>{viewState.setNfSubTab('comissao');setActiveTab('nova_nf');}}/>
+          </Suspense>}
           {activeTab === 'calendario_eventos' && (calendarEnabled && user
             ? <Suspense fallback={<OperationalSurfaceLoading />}><CalendarEvents key={user.uid} user={user}/></Suspense>
             : <p role="alert" className="rounded-xl bg-white p-4">Calendário reservado ao Aprovisionamento HGeSM.</p>)}

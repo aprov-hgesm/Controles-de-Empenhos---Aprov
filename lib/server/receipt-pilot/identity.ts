@@ -1,5 +1,5 @@
 import config from '../../../firebase-applet-config.json';
-import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
+import { HGESM_SECTOR_EMAIL, HGESM_WORKSPACE_ID, HGESM_UG } from '../../hgesmWorkspace';
 import { isFounderSignInProvider } from '../../platformIdentity';
 import { FounderAuthError, verifyFirebaseRequest, type VerifiedFirebaseRequest } from '../firebaseFounderAuth';
 import { readPilotPolicy, requirePilotSigner } from './domain.mjs';
@@ -37,17 +37,24 @@ async function verifyLiveIdentity(request: Request): Promise<VerifiedFirebaseReq
 export async function verifyReceiptPilotFounder(request: Request) {
   readPilotPolicy();
   const identity = await verifyLiveIdentity(request);
-  if (identity.email !== HGESM_SECTOR_EMAIL || !isFounderSignInProvider(identity.signInProvider)) {
+  if (identity.email !== HGESM_SECTOR_EMAIL || !isFounderSignInProvider(identity.signInProvider)
+      || !process.env.PRISMA_FUNDADOR_UID || identity.uid !== process.env.PRISMA_FUNDADOR_UID
+      || process.env.PRISMA_WORKSPACE !== HGESM_WORKSPACE_ID || process.env.PRISMA_UG !== HGESM_UG) {
     throw new FounderAuthError('Acesso reservado à conta fundadora.', 403);
   }
   return { uid: identity.uid, email: identity.email };
 }
 
-export async function verifyReceiptPilotSigner(request: Request, invitation: PilotInvitation) {
+export async function verifyReceiptPilotGoogle(request: Request) {
   const policy = readPilotPolicy();
   const identity = await verifyLiveIdentity(request);
+  if (identity.signInProvider !== 'google.com' || !policy.emails.includes(identity.email)) throw new FounderAuthError('Conta Google não autorizada.',403);
+  return identity;
+}
+
+export function bindReceiptPilotSigner(identity:VerifiedFirebaseRequest, invitation:PilotInvitation) {
   try {
-    return requirePilotSigner(identity, policy, invitation);
+    return {...requirePilotSigner(identity, readPilotPolicy(), invitation),authTime:Number(identity.claims.auth_time)};
   } catch {
     throw new FounderAuthError('Convite não autorizado para esta identidade.', 403);
   }

@@ -63,3 +63,5 @@ test('substituições preservam a composição e o visto de TRs antigos', () => 
 import './receipt-pilot-domain.test.mjs';
 
 import './receipt-pilot-whatsapp-otp.test.mjs';
+
+import './receipt-pilot-passkey.test.mjs';
