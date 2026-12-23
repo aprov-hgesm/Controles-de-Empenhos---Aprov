@@ -7,6 +7,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { HGESM_SECTOR_EMAIL, HGESM_UG, HGESM_WORKSPACE_ID } from './hgesmWorkspace';
 import { getInvoiceRecordKey } from './invoiceIdentity';
 import { invalidateInvoiceDisplayHistoryCache } from './historicalInvoiceQueries';
 import { Empenho, Alert, Invoice, Comissao, CronogramaEmpenho, CronogramaEmailEnvio, SupplierContact } from './types';
@@ -171,6 +172,9 @@ export async function getInvoices(userId: string): Promise<Invoice[]> {
 
 export async function saveInvoice(userId: string, invoice: Invoice): Promise<void> {
   const scope = getCurrentOperationalScope(userId);
+  if (invoice.localizacaoAtual === 'ORDENADOR_DESPESAS' && (scope.workspaceId !== HGESM_WORKSPACE_ID || scope.ug !== HGESM_UG || !auth.currentUser?.emailVerified || auth.currentUser.email !== HGESM_SECTOR_EMAIL)) {
+    throw new Error('Etapa do Ordenador de Despesas restrita à conta fundadora.');
+  }
   const recordKey = getInvoiceRecordKey(invoice);
   const path = getOperationalDocumentPath(scope, 'invoices', recordKey);
   try {

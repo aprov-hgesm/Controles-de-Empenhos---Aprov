@@ -68,10 +68,10 @@ import './receipt-pilot-whatsapp-otp.test.mjs';
 
 import './receipt-pilot-passkey.test.mjs';
 
-test('Acompanhar e Cadastrar NFs: blocos JSX exatamente iguais ao HEAD 600cf70, sem alterar ações fiscais',()=>{
+test('Acompanhar NFs: snapshot autorizado OD; Cadastrar permanece idêntico ao HEAD 600cf70',()=>{
  const extract=(from,to)=>view.slice(view.indexOf(from),view.indexOf(to));
  const digest=s=>createHash('sha256').update(s).digest('hex');
- assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'51ce36c863be86e4bf5089e1814754b0312a29ee7b45924b1ba230885add382d');
+ assert.equal(digest(extract('              {/* Sub-Tab 1:','              {/* Sub-Tab 2:')),'ad378f6f15afdaadefb033a9e908653606c2f22040186f80a83b5e355d531213');
  assert.equal(digest(extract('              {/* Sub-Tab 2:','              {/* Sub-Tab 3:')),'6e09914814cf4ad6f67210c0a0c061c254224a6712f33afb7c53a206b96498b1');
  assert.match(view,/!commissionMigrated && nfSubTab === 'comissao'/);
  assert.match(workspace,/commissionMigrated=\{receiptsEnabled\}/);
@@ -83,3 +83,5 @@ import './receipt-pilot-lot-members.test.mjs';
 import './receipt-pilot-release.test.mjs';
 
 import './receipt-pilot-simplified-flow.test.mjs';
+
+import './invoice-od-flow.test.mjs';

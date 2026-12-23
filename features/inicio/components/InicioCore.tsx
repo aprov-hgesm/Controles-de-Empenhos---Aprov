@@ -9,6 +9,7 @@ interface InicioCoreProps {
   snapshot: InicioOperationalSnapshot | null;
   performanceMode: 'full' | 'balanced' | 'static';
   ambientPaused: boolean;
+  founderOdEnabled?: boolean;
 }
 
 function isPriority(star: InicioSnapshotStar): boolean {
@@ -17,14 +18,15 @@ function isPriority(star: InicioSnapshotStar): boolean {
     || star.severity === 'critical';
 }
 
-export function InicioCore({ snapshot, performanceMode, ambientPaused }: InicioCoreProps) {
+export function InicioCore({ snapshot, performanceMode, ambientPaused, founderOdEnabled = false }: InicioCoreProps) {
   // Reaproveita o snapshot econômico existente, sem novas consultas.
   const stars = snapshot?.stars ?? [];
   const commission = stars.filter((star) => star.invoicePendingStage === 'commission');
   const treasury = stars.filter((star) => star.invoicePendingStage === 'treasury');
+  const ordenador = stars.filter((star) => star.invoicePendingStage === 'ordenador');
   const highlights = stars.filter(isPriority).slice(0, 3);
   const noticeCount = snapshot?.alerts.total ?? 0;
-  const hasPending = commission.length > 0 || treasury.length > 0 || noticeCount > 0;
+  const hasPending = commission.length > 0 || treasury.length > 0 || ordenador.length > 0 || noticeCount > 0;
   const alertsLabel = snapshot
     ? noticeCount === 0
       ? 'Nenhum aviso pendente'
@@ -87,9 +89,12 @@ export function InicioCore({ snapshot, performanceMode, ambientPaused }: InicioC
               </div>
               <div className={styles.summaryRow}>
                 <i className={styles.blueDot} />
-                <span>NFs para Tesouraria</span>
+                <span>{founderOdEnabled ? 'NFs para OD' : 'NFs para Tesouraria'}</span>
                 <strong>{treasury.length} <small>empenho(s)</small></strong>
               </div>
+              {founderOdEnabled && <div className={styles.summaryRow}>
+                <i className={styles.odDot} /><span>NFs no OD</span><strong>{ordenador.length} <small>empenho(s)</small></strong>
+              </div>}
               <div className={styles.summaryRow}>
                 <i className={styles.alertDot} />
                 <span>Avisos pendentes</span>

@@ -767,3 +767,18 @@
     opacity: 1;
   }
 }
+
+/* Fundador — OD azul e sinais operacionais saturados, sem novas animações. */
+[data-founder-od='true'] .star[data-severity='attention'] .core { color: #ff9800; }
+[data-founder-od='true'] .star[data-severity='critical'] .core { color: #ff3b30; }
+[data-founder-od='true'] .star[data-stage='closed'][data-invoice-pending='none'] .core { color: rgba(153,170,199,0.82); }
+[data-founder-od='true'] .star[data-invoice-pending='commission'] .core { color: #ff3b30; opacity: 1; }
+[data-founder-od='true'] .star[data-invoice-pending='treasury'] .core { color: #ffd600; opacity: 1; }
+[data-founder-od='true'] .star[data-invoice-pending='ordenador'] .core { color: #258bff; opacity: 1; }
+[data-founder-od='true'] .star[data-invoice-pending='ordenador'] { opacity: 1; }
+[data-founder-od='true'] .star[data-invoice-pending='ordenador'] .operationalStarGlyph { filter: drop-shadow(0 0 3px #74b8ff) drop-shadow(0 0 8px #1676ff); }
+[data-founder-od='true'] .star[data-invoice-pending='commission'] .operationalStarGlyph { filter: drop-shadow(0 0 3px #ff574c) drop-shadow(0 0 8px #e32620); }
+[data-founder-od='true'] .star[data-invoice-pending='treasury'] .operationalStarGlyph { filter: drop-shadow(0 0 3px #ffe228) drop-shadow(0 0 8px #ffbd00); }
+[data-founder-od='true'] .tooltipEyebrow i[data-invoice-pending='ordenador'] { background: #258bff; box-shadow: 0 0 8px #258bff; }
+[data-founder-od='true'] .tooltipEyebrow i[data-invoice-pending='commission'] { background: #ff3b30; }
+[data-founder-od='true'] .tooltipEyebrow i[data-invoice-pending='treasury'] { background: #ffd600; }

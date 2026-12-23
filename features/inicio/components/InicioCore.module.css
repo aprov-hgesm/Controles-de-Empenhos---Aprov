@@ -347,3 +347,6 @@
     transition: none;
   }
 }
+[data-founder-od='true'] .goldDot { background: #ff3b30; box-shadow: 0 0 6px #ff3b30; }
+[data-founder-od='true'] .blueDot { background: #ffd600; box-shadow: 0 0 6px #ffd600; }
+.odDot { width: 6px; height: 6px; border-radius: 50%; background: #258bff; box-shadow: 0 0 6px #258bff; }

@@ -252,7 +252,7 @@ async function inspectInvoices() {
       });
       continue;
     }
-    if (!['APROVISIONAMENTO', 'COMISSAO', 'TESOURARIA'].includes(location)) {
+    if (!['APROVISIONAMENTO', 'COMISSAO', 'ORDENADOR_DESPESAS', 'TESOURARIA'].includes(location)) {
       invalid.push({ id: documentId(document), location });
       continue;
     }

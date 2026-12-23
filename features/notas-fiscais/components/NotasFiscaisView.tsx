@@ -54,6 +54,7 @@ export interface NotasFiscaisViewContext {
   handleInvoiceOtherDocumentRemoved: (...args: any[]) => any;
   handleMarkComissao: (...args: any[]) => any;
   handleMarkTesouraria: (...args: any[]) => any;
+  handleMarkOrdenador?: (...args: any[]) => any;
   handleSaveSpedNup: (...args: any[]) => any;
   handleUpdateInvoiceLocation: (...args: any[]) => any;
   handleSaveComissao: (...args: any[]) => any;
@@ -70,7 +71,7 @@ export interface NotasFiscaisViewContext {
   nfSearch: any;
   nfSortOrder: 'recentes' | 'antigas';
   nfSubTab: 'acompanhar' | 'cadastrar' | 'comissao';
-  nfTramitacaoFilter: 'EmTramitacao' | 'Todos' | 'FaltaComissao' | 'FaltaTesouraria' | 'Concluidas';
+  nfTramitacaoFilter: 'EmTramitacao' | 'Todos' | 'FaltaComissao' | 'FaltaOrdenador' | 'FaltaTesouraria' | 'Concluidas';
   selectedNFCommitmentId: any;
   setActiveTab: (...args: any[]) => any;
   setComissaoAux1Nome: (...args: any[]) => any;
@@ -105,6 +106,7 @@ export interface NotasFiscaisViewContext {
 interface NotasFiscaisViewProps {
   context: NotasFiscaisViewContext;
   commissionMigrated?:boolean;
+  founderOdEnabled?:boolean;
 }
 
 const getInvoiceLocation = (invoice: Invoice): NonNullable<Invoice['localizacaoAtual']> =>
@@ -121,9 +123,10 @@ const getInvoiceSortTimestamp = (invoice: Invoice): number => {
   return Number.isNaN(timestamp) ? 0 : timestamp;
 };
 /** Tela de Notas Fiscais extraída sem alterar regras de negócio ou persistência. */
-export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFiscaisViewProps) {
-  const { comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, organizationShortName, editingInvoice, empenhoClasses, empenhos, formatDateOnly, formatDateTime, handleDeleteAllComissoes, handleDeleteAllInvoices, handleDeleteInvoice, handleDownloadTermoRecebimento, handleTermoRecebimentoAction, handleDownloadLiquidacaoConsolidada, handleEditInvoice, handleEmpenhoDocumentUploaded, handleInvoiceDocumentUploaded, handleInvoiceMirrorDocumentUploaded, handleInvoiceAuthenticityUploaded, handleInvoiceOtherDocumentUploaded, handleInvoiceOtherDocumentRemoved, handleMarkComissao, handleMarkTesouraria, handleSaveSpedNup, handleUpdateInvoiceLocation, handleSaveComissao, handleSaveInvoice, invoices, setInvoices, nfDate, nfEmpenhoFilter, nfMonthFilter, nfNumber, nfQuantities, nfPdfFile, setNfPdfFile, nfSearch, nfSortOrder, nfSubTab:storedNfSubTab, nfTramitacaoFilter, selectedNFCommitmentId, setActiveTab, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, setEditingEmpenhoId, setEditingInvoice, setNfDate, setNfEmpenhoFilter, setNfMonthFilter, setNfNumber, setNfQuantities, setNfSearch, setNfSortOrder, setNfSubTab, setNfTramitacaoFilter, setSelectedNFCommitmentId, showToast, uniqueNfMonths, user } = context;
+export function NotasFiscaisView({ context, commissionMigrated=false, founderOdEnabled=false }: NotasFiscaisViewProps) {
+  const { comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, organizationShortName, editingInvoice, empenhoClasses, empenhos, formatDateOnly, formatDateTime, handleDeleteAllComissoes, handleDeleteAllInvoices, handleDeleteInvoice, handleDownloadTermoRecebimento, handleTermoRecebimentoAction, handleDownloadLiquidacaoConsolidada, handleEditInvoice, handleEmpenhoDocumentUploaded, handleInvoiceDocumentUploaded, handleInvoiceMirrorDocumentUploaded, handleInvoiceAuthenticityUploaded, handleInvoiceOtherDocumentUploaded, handleInvoiceOtherDocumentRemoved, handleMarkComissao, handleMarkOrdenador, handleMarkTesouraria, handleSaveSpedNup, handleUpdateInvoiceLocation, handleSaveComissao, handleSaveInvoice, invoices, setInvoices, nfDate, nfEmpenhoFilter, nfMonthFilter, nfNumber, nfQuantities, nfPdfFile, setNfPdfFile, nfSearch, nfSortOrder, nfSubTab:storedNfSubTab, nfTramitacaoFilter, selectedNFCommitmentId, setActiveTab, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, setEditingEmpenhoId, setEditingInvoice, setNfDate, setNfEmpenhoFilter, setNfMonthFilter, setNfNumber, setNfQuantities, setNfSearch, setNfSortOrder, setNfSubTab, setNfTramitacaoFilter, setSelectedNFCommitmentId, showToast, uniqueNfMonths, user } = context;
   const nfSubTab=commissionMigrated&&storedNfSubTab==='comissao'?'acompanhar':storedNfSubTab;
+  React.useEffect(() => { if (!founderOdEnabled && nfTramitacaoFilter === 'FaltaOrdenador') setNfTramitacaoFilter('EmTramitacao'); }, [founderOdEnabled, nfTramitacaoFilter, setNfTramitacaoFilter]);
   const { mode } = useVisualMode();
   const nfPdfInputRef = useRef<HTMLInputElement>(null);
   const [nfSeries, setNfSeries] = useState('');
@@ -202,6 +205,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
     }>();
     let faltaComissao = 0;
     let faltaTesouraria = 0;
+    let faltaOrdenador = 0;
     let concluidas = 0;
 
     for (const invoice of invoices) {
@@ -219,14 +223,17 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
       });
 
       if (requiresTR && currentLocation === 'APROVISIONAMENTO') faltaComissao += 1;
-      if (requiresTR ? currentLocation === 'COMISSAO' : currentLocation !== 'TESOURARIA') {
+      if (founderOdEnabled) {
+        if (currentLocation === 'ORDENADOR_DESPESAS') faltaTesouraria += 1;
+        else if (currentLocation === 'COMISSAO' || (!requiresTR && currentLocation === 'APROVISIONAMENTO')) faltaOrdenador += 1;
+      } else if (requiresTR ? currentLocation === 'COMISSAO' : currentLocation !== 'TESOURARIA') {
         faltaTesouraria += 1;
       }
       if (currentLocation === 'TESOURARIA') concluidas += 1;
     }
 
-    return { byKey, faltaComissao, faltaTesouraria, concluidas };
-  }, [empenhoClasses, empenhosById, invoices]);
+    return { byKey, faltaComissao, faltaOrdenador, faltaTesouraria, concluidas };
+  }, [empenhoClasses, empenhosById, invoices, founderOdEnabled]);
 
   const totalInvoiceCount = summaryCounts?.total
     ?? (historyLoaded && !historyTruncated ? invoices.length : null);
@@ -284,8 +291,10 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
           matchesTramitacao = currentLocation !== 'TESOURARIA';
         } else if (nfTramitacaoFilter === 'FaltaComissao') {
           matchesTramitacao = requiresTR && currentLocation === 'APROVISIONAMENTO';
+        } else if (nfTramitacaoFilter === 'FaltaOrdenador') {
+          matchesTramitacao = founderOdEnabled && (currentLocation === 'COMISSAO' || (!requiresTR && currentLocation === 'APROVISIONAMENTO'));
         } else if (nfTramitacaoFilter === 'FaltaTesouraria') {
-          matchesTramitacao = requiresTR
+          matchesTramitacao = founderOdEnabled ? currentLocation === 'ORDENADOR_DESPESAS' : requiresTR
             ? currentLocation === 'COMISSAO'
             : currentLocation !== 'TESOURARIA';
         } else if (nfTramitacaoFilter === 'Concluidas') {
@@ -316,6 +325,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
     nfMonthFilter,
     nfSortOrder,
     nfTramitacaoFilter,
+    founderOdEnabled,
   ]);
   const visibleInvoices = mode === 'essencial'
     ? filteredInvoices.slice(0, visibleInvoiceCount)
@@ -495,7 +505,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                           <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
                             nfTramitacaoFilter === 'EmTramitacao' ? 'bg-white/20 text-white' : 'bg-blue-100 text-[#00288e]'
                           }`}>
-                            {invoiceDerived.faltaComissao + invoiceDerived.faltaTesouraria}
+                            {invoiceDerived.faltaComissao + invoiceDerived.faltaOrdenador + invoiceDerived.faltaTesouraria}
                           </span>
                         </button>
 
@@ -534,6 +544,11 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                           </span>
                         </button>
 
+                        {founderOdEnabled && <button
+                          type="button"
+                          onClick={() => setNfTramitacaoFilter('FaltaOrdenador')}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${nfTramitacaoFilter === 'FaltaOrdenador' ? 'bg-amber-500 text-white' : 'bg-amber-50 text-amber-900 border border-amber-200'}`}
+                        ><Clock className="w-3.5 h-3.5" /> Falta Enviar p/ OD <span className="font-black">{invoiceDerived.faltaOrdenador}</span></button>}
                         <button
                           type="button"
                           onClick={() => setNfTramitacaoFilter('FaltaTesouraria')}
@@ -544,7 +559,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                           }`}
                         >
                           <Clock className="w-3.5 h-3.5" />
-                          <span>Falta Enviar p/ Tesouraria</span>
+                          <span>{founderOdEnabled ? 'No OD / Falta Tesouraria' : 'Falta Enviar p/ Tesouraria'}</span>
                           <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
                             nfTramitacaoFilter === 'FaltaTesouraria' ? 'bg-white/30 text-white' : 'bg-indigo-200 text-indigo-900'
                           }`}>
@@ -562,7 +577,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                           }`}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Concluídas / Tesouraria</span>
+                          <span>{founderOdEnabled ? 'Na Tesouraria' : 'Concluídas / Tesouraria'}</span>
                           <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
                             nfTramitacaoFilter === 'Concluidas' ? 'bg-white/30 text-white' : 'bg-emerald-200 text-emerald-900'
                           }`}>
@@ -758,7 +773,10 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                             <div>
                               <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700 block">Localização atual da Nota Fiscal</span>
                               <p className="text-xs text-gray-500 font-medium mt-0.5">
-                                {requiresTR
+                                {founderOdEnabled ? (requiresTR
+                                  ? 'Aprovisionamento → Comissão → Ordenador de Despesas → Tesouraria. Altere a localização quando necessário; o histórico é preservado.'
+                                  : 'Comissão dispensada. Aprovisionamento → Ordenador de Despesas → Tesouraria.')
+                                  : requiresTR
                                   ? 'Altere este campo quando a NF retornar da Comissão ou Tesouraria para correção. O histórico de datas permanece preservado.'
                                   : 'Esta classe dispensa Comissão de Recebimento. A NF tramita diretamente entre Aprovisionamento e Tesouraria.'}
                               </p>
@@ -776,11 +794,12 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                                   {requiresTR ? 'Comissão de Recebimento' : 'Comissão de Recebimento (histórico)'}
                                 </option>
                               )}
+                              {founderOdEnabled && <option value="ORDENADOR_DESPESAS">Ordenador de Despesas</option>}
                               <option value="TESOURARIA">Tesouraria</option>
                             </select>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+                          <div className={`grid grid-cols-1 ${founderOdEnabled ? 'md:grid-cols-2 xl:grid-cols-4' : 'md:grid-cols-3'} gap-4 pt-1`}>
                             {/* 1. DATA DE CADASTRAMENTO */}
                             <div className="bg-gray-50/50 p-3 rounded-xl border border-gray-100 flex items-center gap-3">
                               <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
@@ -833,6 +852,14 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                               )}
                             </div>
 
+                            {founderOdEnabled && <div className="bg-blue-50/50 p-3 rounded-xl border border-blue-100 flex items-start gap-3">
+                              <div className="p-2 rounded-lg bg-blue-100 text-blue-700"><UserCheck className="w-5 h-5" /></div>
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold uppercase text-blue-800 block">Ordenador de Despesas</span>
+                                <span className="text-xs font-semibold text-blue-900 block">{currentLocation === 'ORDENADOR_DESPESAS' ? 'Aguardando despacho autorizativo' : inv.ordenadorDate ? 'Encaminhamento registrado' : currentLocation === 'TESOURARIA' ? 'Sem registro histórico' : 'Aguardando envio'}</span>
+                                {inv.ordenadorDate && <span className="text-[10px] text-blue-700">{formatDateTime(inv.ordenadorDate)}</span>}
+                              </div>
+                            </div>}
                             {/* 3. SETOR DE TESOURARIA */}
                             <div className="bg-gray-50/50 p-3 rounded-xl border border-gray-100 flex flex-col justify-between gap-2">
                               <div className="flex items-center gap-3">
@@ -840,10 +867,10 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                                   <Clock className="w-5 h-5" />
                                 </div>
                                 <div className="min-w-0">
-                                  <span className="text-[10px] text-gray-400 font-bold uppercase block">Setor de Tesouraria (Fim)</span>
+                                  <span className="text-[10px] text-gray-400 font-bold uppercase block">{founderOdEnabled ? 'Setor de Tesouraria' : 'Setor de Tesouraria (Fim)'}</span>
                                   {inv.tesourariaDate ? (
                                     <span className="text-xs font-bold text-purple-700">
-                                      Pago/Finalizado: {formatDateTime(inv.tesourariaDate)}
+                                      {founderOdEnabled ? 'Encaminhada:' : 'Pago/Finalizado:'} {formatDateTime(inv.tesourariaDate)}
                                     </span>
                                   ) : (
                                     <span className="text-xs font-semibold text-gray-400 font-medium">Pendente</span>
@@ -856,7 +883,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                                 </div>
                               </div>
 
-                              {(currentLocation === 'COMISSAO' || (!requiresTR && currentLocation === 'APROVISIONAMENTO') || currentLocation === 'TESOURARIA') && (() => {
+                              {(currentLocation === 'COMISSAO' || (!requiresTR && currentLocation === 'APROVISIONAMENTO') || (founderOdEnabled && currentLocation === 'ORDENADOR_DESPESAS') || currentLocation === 'TESOURARIA') && (() => {
                                 const recordKey = getInvoiceRecordKey(inv);
                                 const draftValue = spedNupDrafts[recordKey] ?? inv.spedNup ?? '';
                                 const normalizedDraft = normalizeSpedNup(draftValue);
@@ -924,7 +951,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                                       <button
                                         onClick={() =>
                                           runInvoiceTransition(recordKey, async () => {
-                                            const updated = await handleMarkTesouraria(recordKey, draftValue);
+                                            const updated = founderOdEnabled && currentLocation !== 'ORDENADOR_DESPESAS'
+                                              ? await handleMarkOrdenador?.(recordKey, draftValue)
+                                              : await handleMarkTesouraria(recordKey, draftValue);
                                             if (updated) {
                                               setSpedNupDrafts((current) => ({
                                                 ...current,
@@ -936,10 +965,10 @@ export function NotasFiscaisView({ context, commissionMigrated=false }: NotasFis
                                         disabled={processingInvoiceId !== null || !nupValid}
                                         aria-busy={processingInvoiceId === recordKey}
                                         className="w-full py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 bg-[#00288e] hover:bg-[#1e40af] text-white shadow-sm disabled:opacity-60 disabled:cursor-wait"
-                                        title={requiresTR ? 'Enviar NF recebida pela Comissão para a Tesouraria; NUP do SPED é opcional' : 'Enviar diretamente para a Tesouraria — TR dispensado; NUP do SPED é opcional'}
+                                        title={founderOdEnabled ? (currentLocation === 'ORDENADOR_DESPESAS' ? 'Após despacho do OD, registrar envio à Tesouraria' : 'Registrar envio do processo ao Ordenador de Despesas') : requiresTR ? 'Enviar NF recebida pela Comissão para a Tesouraria; NUP do SPED é opcional' : 'Enviar diretamente para a Tesouraria — TR dispensado; NUP do SPED é opcional'}
                                       >
                                         {processingInvoiceId === recordKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                                        {processingInvoiceId === recordKey ? 'Enviando…' : 'Enviar p/ Tesouraria'}
+                                        {processingInvoiceId === recordKey ? 'Enviando…' : founderOdEnabled && currentLocation !== 'ORDENADOR_DESPESAS' ? 'Enviar p/ OD' : 'Enviar p/ Tesouraria'}
                                       </button>
                                     )}
                                   </div>

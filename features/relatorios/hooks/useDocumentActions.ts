@@ -23,6 +23,7 @@ import {
 type ToastType='success'|'error'|'info';
 interface DocumentActionsContext {
   user: User|null;
+  founderOdEnabled?: boolean;
   invoices: Invoice[];
   setInvoices: React.Dispatch<React.SetStateAction<Invoice[]>>;
   comissoes: Comissao[];
@@ -841,7 +842,7 @@ export function useDocumentActions(context:DocumentActionsContext){
           formattedIssueDate,
           formattedTrDate,
           formattedComissaoDate,
-          formattedTesourariaDate,
+          context.founderOdEnabled ? `OD: ${inv.ordenadorDate ? formatDateOnly(inv.ordenadorDate) : '—'}\nTes.: ${formattedTesourariaDate}\n${inv.localizacaoAtual === 'ORDENADOR_DESPESAS' ? 'No OD' : inv.localizacaoAtual === 'TESOURARIA' ? 'Na Tesouraria' : inv.localizacaoAtual === 'COMISSAO' ? 'Na Comissão' : inv.localizacaoAtual === 'APROVISIONAMENTO' ? 'No Aprovisionamento' : 'Local legado'}` : formattedTesourariaDate,
           formattedNup,
           formattedNS,
           inv.totalValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -850,7 +851,7 @@ export function useDocumentActions(context:DocumentActionsContext){
        autoTable(doc, {
         startY: yPos,
         margin: { left: margin, right: margin },
-        head: [['Número NF', 'Emissão NF', 'Emissão do TR / Cad.', 'Comissão Recebimento', 'Tesouraria', 'NUP SPED', 'Número da NS', 'Valor da NF']],
+        head: [['Número NF', 'Emissão NF', 'Emissão do TR / Cad.', 'Comissão Recebimento', context.founderOdEnabled ? 'OD / Tesouraria' : 'Tesouraria', 'NUP SPED', 'Número da NS', 'Valor da NF']],
         body: invoicesRows,
         theme: 'striped',
         headStyles: {

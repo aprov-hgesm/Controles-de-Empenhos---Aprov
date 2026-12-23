@@ -5,16 +5,18 @@ import {
   type EmpenhoClassDefinition,
 } from '../../../lib/empenhoClasses';
 
-export type InvoiceOperationalPendingStage = 'none' | 'commission' | 'treasury';
+export type InvoiceOperationalPendingStage = 'none' | 'commission' | 'ordenador' | 'treasury';
 
 export interface EmpenhoInvoicePendingSummary {
   stage: InvoiceOperationalPendingStage;
   count: number;
   commissionCount: number;
   treasuryCount: number;
+  ordenadorCount: number;
   invoiceIds: string[];
   commissionInvoiceIds: string[];
   treasuryInvoiceIds: string[];
+  ordenadorInvoiceIds: string[];
   message: string;
 }
 
@@ -32,6 +34,10 @@ export function getInvoiceOperationalPendingStage(
   // como histórico e servem apenas de fallback para registros legados.
   if (invoice.localizacaoAtual === 'TESOURARIA') {
     return 'none';
+  }
+
+  if (invoice.localizacaoAtual === 'ORDENADOR_DESPESAS') {
+    return 'ordenador';
   }
 
   if (invoice.localizacaoAtual === 'COMISSAO') {
@@ -62,65 +68,36 @@ function formatInvoiceReference(invoiceIds: string[]): string {
 export function summarizeEmpenhoInvoicePending(
   empenho: Empenho,
   invoices: Invoice[],
-  classDefinitions: EmpenhoClassDefinition[]
+  classDefinitions: EmpenhoClassDefinition[],
+  founderOdEnabled = false
 ): EmpenhoInvoicePendingSummary {
-  const linked = invoices.filter((invoice) => invoice.empenhoId === empenho.id);
   const commissionIds: string[] = [];
   const treasuryIds: string[] = [];
-
-  linked.forEach((invoice) => {
-    const stage = getInvoiceOperationalPendingStage(
-      invoice,
-      empenho,
-      classDefinitions
-    );
-
+  const ordenadorIds: string[] = [];
+  for (const invoice of invoices) {
+    if (invoice.empenhoId !== empenho.id) continue;
+    const stage = getInvoiceOperationalPendingStage(invoice, empenho, classDefinitions);
     if (stage === 'commission') commissionIds.push(invoice.id);
     if (stage === 'treasury') treasuryIds.push(invoice.id);
-  });
-
-  const invoiceIds = [...commissionIds, ...treasuryIds];
-  const count = invoiceIds.length;
-
-  if (commissionIds.length > 0) {
-    const commissionMessage = `${formatInvoiceReference(commissionIds)} ${commissionIds.length === 1 ? 'precisa' : 'precisam'} ser enviada${commissionIds.length === 1 ? '' : 's'} à Comissão de Recebimento.`;
-    const treasuryMessage = treasuryIds.length > 0
-      ? ` ${formatInvoiceReference(treasuryIds)} ${treasuryIds.length === 1 ? 'aguarda' : 'aguardam'} envio à Tesouraria.`
-      : '';
-    return {
-      stage: 'commission',
-      count,
-      commissionCount: commissionIds.length,
-      treasuryCount: treasuryIds.length,
-      invoiceIds,
-      commissionInvoiceIds: commissionIds,
-      treasuryInvoiceIds: treasuryIds,
-      message: commissionMessage + treasuryMessage,
-    };
+    if (stage === 'ordenador') ordenadorIds.push(invoice.id);
   }
-
-  if (treasuryIds.length > 0) {
-    return {
-      stage: 'treasury',
-      count,
-      commissionCount: 0,
-      treasuryCount: treasuryIds.length,
-      invoiceIds,
-      commissionInvoiceIds: [],
-      treasuryInvoiceIds: treasuryIds,
-      message: `${formatInvoiceReference(treasuryIds)} ${treasuryIds.length === 1 ? 'aguarda' : 'aguardam'} envio à Tesouraria.`,
-    };
-  }
-
+  const invoiceIds = [...commissionIds, ...ordenadorIds, ...treasuryIds];
+  const messages = [
+    commissionIds.length && `${formatInvoiceReference(commissionIds)} ${commissionIds.length === 1 ? 'precisa' : 'precisam'} ser enviada${commissionIds.length === 1 ? '' : 's'} à Comissão de Recebimento.`,
+    ordenadorIds.length && `${formatInvoiceReference(ordenadorIds)} ${ordenadorIds.length === 1 ? 'está' : 'estão'} no Ordenador de Despesas, aguardando despacho e envio à Tesouraria.`,
+    treasuryIds.length && `${formatInvoiceReference(treasuryIds)} ${treasuryIds.length === 1 ? 'aguarda' : 'aguardam'} envio ${founderOdEnabled ? 'ao Ordenador de Despesas' : 'à Tesouraria'}.`,
+  ].filter(Boolean);
   return {
-    stage: 'none',
-    count: 0,
-    commissionCount: 0,
-    treasuryCount: 0,
-    invoiceIds: [],
-    commissionInvoiceIds: [],
-    treasuryInvoiceIds: [],
-    message: 'Nenhuma Nota Fiscal com pendência de tramitação.',
+    stage: commissionIds.length ? 'commission' : ordenadorIds.length ? 'ordenador' : treasuryIds.length ? 'treasury' : 'none',
+    count: invoiceIds.length,
+    commissionCount: commissionIds.length,
+    ordenadorCount: ordenadorIds.length,
+    treasuryCount: treasuryIds.length,
+    invoiceIds,
+    commissionInvoiceIds: commissionIds,
+    ordenadorInvoiceIds: ordenadorIds,
+    treasuryInvoiceIds: treasuryIds,
+    message: messages.join(' ') || 'Nenhuma Nota Fiscal com pendência de tramitação.',
   };
 }
 

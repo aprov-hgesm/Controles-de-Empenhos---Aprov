@@ -13,10 +13,11 @@ import styles from './InicioView.module.css';
 interface InicioViewProps {
   snapshot: InicioOperationalSnapshot | null;
   userDisplayName: string;
+  founderOdEnabled?: boolean;
   onSelectEmpenho: (empenhoId: string) => void;
 }
 
-export function InicioView({ snapshot, userDisplayName, onSelectEmpenho }: InicioViewProps) {
+export function InicioView({ snapshot, userDisplayName, onSelectEmpenho, founderOdEnabled = false }: InicioViewProps) {
   const { mode: performanceMode, ambientPaused } = useInicioPerformanceProfile();
 
   return (
@@ -28,6 +29,7 @@ export function InicioView({ snapshot, userDisplayName, onSelectEmpenho }: Inici
       data-performance={performanceMode}
       data-ambient-paused={ambientPaused ? 'true' : 'false'}
       data-lean-home="true"
+      data-founder-od={founderOdEnabled ? "true" : "false"}
       aria-label="Início EMPROVEX"
     >
       <InicioEntrySequence />
@@ -47,6 +49,7 @@ export function InicioView({ snapshot, userDisplayName, onSelectEmpenho }: Inici
       <div className={styles.system} data-testid="inicio-system">
         <InicioCore
           snapshot={snapshot}
+          founderOdEnabled={founderOdEnabled}
           performanceMode={performanceMode}
           ambientPaused={ambientPaused}
         />
