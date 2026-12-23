@@ -28,6 +28,6 @@ export async function POST(req:Request){
     return result instanceof Response?result:Response.json(result,{headers});
   }catch(e){
     const status=e instanceof ApiSecurityError?e.httpStatus:e instanceof FiscalError||e instanceof FounderAuthError?e.status:400;
-    return Response.json({erro:e instanceof FiscalError||e instanceof ApiSecurityError?e.message:'Operação de homologação não autorizada ou não concluída.'},{status,headers});
+    return Response.json({erro:e instanceof FiscalError||e instanceof ApiSecurityError||e instanceof FounderAuthError?e.message:'Operação de homologação não autorizada ou não concluída.'},{status,headers});
   }
 }

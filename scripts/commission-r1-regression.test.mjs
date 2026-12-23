@@ -87,3 +87,9 @@ import './receipt-pilot-simplified-flow.test.mjs';
 import './invoice-od-flow.test.mjs';
 
 import './receipt-pilot-real-documents.test.mjs';
+
+import './receipt-pilot-mobile-release.test.mjs';
+
+import './receipt-pilot-pdf-layout.test.mjs';
+
+import './receipt-pilot-signer-ui.test.mjs';
