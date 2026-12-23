@@ -12,7 +12,7 @@ import { loadJsPdfWithAutoTable } from '../../../lib/pdfToolkit';
 import { resolveInstitutionalDocumentIdentity } from '../../../lib/institutionalDocumentProfile';
 import type { WorkspaceInstitutionalProfile } from '../../../lib/platformIdentity';
 import { loadHighestTermoNumero, loadInvoicesForEmpenho } from '../../../lib/historicalInvoiceQueries';
-import { mergeInvoiceCollections } from '../../../lib/invoiceHotHistory';
+import { getInvoiceOdHistory, getInvoiceOperationalLocation, mergeInvoiceCollections } from '../../../lib/invoiceHotHistory';
 import {
   filterInvoicesByReportingPeriod,
   formatReportingPeriodLabel,
@@ -835,6 +835,8 @@ export function useDocumentActions(context:DocumentActionsContext){
             ? formatDateOnly(inv.comissaoDate)
             : 'Pendente';
         const formattedTesourariaDate = inv.tesourariaDate ? formatDateOnly(inv.tesourariaDate) : 'Pendente';
+        const odHistory = context.founderOdEnabled ? getInvoiceOdHistory(inv) : null;
+        const local = getInvoiceOperationalLocation(inv);
         const formattedNup = inv.spedNup ? inv.spedNup : '—';
         const formattedNS = inv.numeroNS ? inv.numeroNS : '—';
          return [
@@ -842,7 +844,7 @@ export function useDocumentActions(context:DocumentActionsContext){
           formattedIssueDate,
           formattedTrDate,
           formattedComissaoDate,
-          context.founderOdEnabled ? `OD: ${inv.ordenadorDate ? formatDateOnly(inv.ordenadorDate) : '—'}\nTes.: ${formattedTesourariaDate}\n${inv.localizacaoAtual === 'ORDENADOR_DESPESAS' ? 'No OD' : inv.localizacaoAtual === 'TESOURARIA' ? 'Na Tesouraria' : inv.localizacaoAtual === 'COMISSAO' ? 'Na Comissão' : inv.localizacaoAtual === 'APROVISIONAMENTO' ? 'No Aprovisionamento' : 'Local legado'}` : formattedTesourariaDate,
+          odHistory ? `OD: ${odHistory.date ? formatDateOnly(odHistory.date) + (odHistory.source === 'treasury-reference' ? ' (ref. Tes.)' : '') : odHistory.completed ? 'Concluída (sem data)' : '—'}\nTes.: ${formattedTesourariaDate}\n${local === 'ORDENADOR_DESPESAS' ? 'No OD' : local === 'TESOURARIA' ? 'Na Tesouraria' : local === 'COMISSAO' ? 'Na Comissão' : 'No Aprovisionamento'}` : formattedTesourariaDate,
           formattedNup,
           formattedNS,
           inv.totalValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
