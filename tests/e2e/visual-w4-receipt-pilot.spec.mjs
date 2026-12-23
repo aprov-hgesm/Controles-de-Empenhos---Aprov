@@ -18,10 +18,16 @@ for(const width of [390,1280])test('receipt screens are responsive and public co
  await expect(page.getByText('VALIDAR ITI',{exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Criar remessa fictícia'})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
- await page.goto('/assinar-recebimentos#verify='+code);
+ await page.goto('/assinar-recebimentos?ui=20261223v07#verify='+code);
  await expect(page.getByTestId('public-receipt-verification')).toBeVisible();
  await expect(page.getByText('Membro de demonstração',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'Entrar com Google'})).toHaveCount(0);
  await expect(page.getByText('Homologação sem efeito oficial',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+ await expect(page.getByRole('button',{name:'Verificar'})).toBeEnabled();
+ expect(await page.getByRole('button',{name:'Verificar'}).evaluate(el=>getComputedStyle(el).cursor)).toBe('pointer');
+ // Existing PDFs with the original URL must work anonymously as well after the HTML no-store fix.
+ await page.goto('/assinar-recebimentos#verify='+code);
+ await expect(page.getByTestId('public-receipt-verification')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Entrar com Google'})).toHaveCount(0);
 });

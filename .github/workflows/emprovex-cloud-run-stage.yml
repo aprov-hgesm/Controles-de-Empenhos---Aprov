@@ -277,6 +277,9 @@ jobs:
             "${RUNNER_TEMP}/revision.json" >/dev/null
           curl --fail --silent --show-error --retry 4 --retry-delay 3 --max-time 20 \
             "${PREVIEW_URL}/api/health" >/dev/null
+          curl -fSs --retry 3 --retry-delay 2 --max-time 25 -D "${RUNNER_TEMP}/receipt-page.headers" -o "${RUNNER_TEMP}/receipt-page.html" "${PREVIEW_URL}/assinar-recebimentos"
+          grep -iq '^cache-control:.*no-store' "${RUNNER_TEMP}/receipt-page.headers"
+          grep -q 'Verificação de assinatura' "${RUNNER_TEMP}/receipt-page.html"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --max-time 20 "${PREVIEW_URL}/api/billing/portal")"
           [[ "${status}" == "401" ]] || {

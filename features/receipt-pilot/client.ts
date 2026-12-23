@@ -1,16 +1,22 @@
 import type { User } from 'firebase/auth';
 import { getWorkspaceDriveRuntime } from '@/lib/workspaceDriveRuntime';
 
-export async function requestPilot(user:User,body:Record<string,unknown>,pdf=false,drive=false){
+export async function requestPilot(user:User,body:Record<string,unknown>,pdf=false,drive=false,timeoutMs?:number){
   const runtime=drive?getWorkspaceDriveRuntime():null;
-  const res=await fetch('/api/comissoes-recebimento',{method:'POST',cache:'no-store',
-    headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json',...(runtime?{'X-Emprovex-Drive-Token':runtime.session.accessToken}:{})},body:JSON.stringify(body)});
-  if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||'Operação indisponível.');}
-  if(pdf)return res.blob();
-  return res.json();
+  const controller=timeoutMs?new AbortController():null;
+  const timer=controller?setTimeout(()=>controller.abort(),timeoutMs):null;
+  try{
+    const res=await fetch('/api/comissoes-recebimento',{method:'POST',cache:'no-store',signal:controller?.signal,
+      headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json',...(runtime?{'X-Emprovex-Drive-Token':runtime.session.accessToken}:{})},body:JSON.stringify(body)});
+    if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||'Operação indisponível.');}
+    return await (pdf?res.blob():res.json());
+  }catch(error){
+    if(controller?.signal.aborted)throw new Error('O servidor demorou para responder. Confira a conexão e atualize o estado da remessa antes de tentar novamente.');
+    throw error;
+  }finally{if(timer)clearTimeout(timer);}
 }
 export async function openPdf(user:User,body:Record<string,unknown>,filename='documento.pdf'){
-  const blob=await requestPilot(user,body,true);
+  const blob=await requestPilot(user,body,true,false,60000);
   const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 
@@ -28,14 +34,18 @@ export async function readUpload(file:File){
 }
 // One operation per PDF, with resumable server-side revision checks, not a fixed lot size.
 export async function finishConsolidatedPdfs(user:User,context:Record<string,unknown>,count:number,progress:(s:string)=>void){
- for(let i=0;i<=count;i++){const r=await requestPilot(user,{action:'finalize-pdfs',...context});if(r.ready)return;progress('Atualizando consolidados: '+(i+1)+' de '+count);}
+ for(let i=0;i<=count;i++){const r=await requestPilot(user,{action:'finalize-pdfs',...context},false,false,60000);if(r.ready)return;progress('Atualizando consolidados: '+(i+1)+' de '+count);}
  throw new Error('Há vias pendentes por alteração simultânea. Atualize para continuar.');
 }
 
 
 export async function verifyPublicReceipt(code:string){
- const res=await fetch('/api/comissoes-recebimento',{method:'POST',cache:'no-store',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'verify-public',code})});
- if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||'Registro indisponível.');}
- return res.json();
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+ try{
+  const res=await fetch('/api/comissoes-recebimento',{method:'POST',cache:'no-store',signal:controller.signal,
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'verify-public',code})});
+  if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||'Registro indisponível.');}
+  return await res.json();
+ }catch(error){if(controller.signal.aborted)throw new Error('A consulta demorou para responder. Tente verificar novamente.');throw error;}
+ finally{clearTimeout(timer);}
 }

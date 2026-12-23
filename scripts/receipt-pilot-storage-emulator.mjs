@@ -48,7 +48,7 @@ const {PDFDocument}=await import('pdf-lib');
 assert.equal((await PDFDocument.load(output)).getPageCount(),(await PDFDocument.load(pdf)).getPageCount()+1);
 const members=[{memberId:'one',name:'Synthetic One',role:'Test'},{memberId:'two',name:'Synthetic Two',role:'Test'}];
 const consolidated=await consolidateTerm(pdf,{batchId:id,version:1,termId:id,termHash:'a'.repeat(64)},members,{one:{name:'Synthetic One',role:'Test',key:'b'.repeat(64),time:Date.now(),strokes:[[[0,0],[100,100]]],outcome:{termId:id,result:'confirmed',note:''},manifestHash:'c'.repeat(64),drawingHash:'d'.repeat(64)}});
-assert.equal((await PDFDocument.load(consolidated)).getPageCount(),(await PDFDocument.load(pdf)).getPageCount()+members.length);
+assert.equal((await PDFDocument.load(consolidated)).getPageCount(),(await PDFDocument.load(pdf)).getPageCount()+1);
 const decl=generateDeclaration({batchId:id,version:1,id:'a'.repeat(64),member:members[0],time:Date.now(),manifestHash:'a'.repeat(64),rows:[{termId:id,nf:'FAKE',ne:'FAKE',supplier:'Fixture',termHash:'a'.repeat(64),key:'b'.repeat(64),outcome:{termId:id,result:'confirmed',note:''}}]});
 assert.equal(Buffer.from(decl.slice(0,5)).toString(),'%PDF-');
 const report=generateReport({from:'2026-12-20',to:'2026-12-26',kind:'weekly'},[{batchId:id,version:1,termId:id,snapshot:fixture,outcome:{termId:id,result:'reservation',note:'test'}}],id);
