@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "revision": "emprovex-cloudrun-candidate-g233b89053b34-54",
-  "sourceSha": "233b89053b34edd5d41cd6f08c2a21bb45095d88",
-  "reason": "hosting-p0: concluir publicação R1.5 expressamente autorizada. Promoção 45534702373 SUCCESS, 100% de tráfego, versão e bundles do Controle de Crédito confirmados no domínio público com URL nova. Aplicar configuração no-store de /controle-credito já aprovada na PR #564, invalidar cache anterior via release Hosting e verificar URL canônica. Preservar rewrite, cabeçalhos existentes, DNS, Firestore, IAM e cobrança.",
-  "attempt": 5
+  "revision": "emprovex-cloudrun-candidate-ga6372a251966-94",
+  "sourceSha": "a6372a2519661c820e9d900a9c737a0c4bbe3bdc",
+  "reason": "hosting-p0: publicação v0.7 solicitada pelo fundador após teste de celular/computador. Promoção 51398705271 SUCCESS, 100% tráfego e health. Aplicar no-store em /assinar-recebimentos e invalidar HTML legado; preservar rewrite, demais cabeçalhos, DNS, Firestore, IAM e cobrança.",
+  "attempt": 6
 }
