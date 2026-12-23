@@ -4,14 +4,15 @@ import { readFileSync } from 'node:fs';
 
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
-test('all twelve sidebar destinations have identical decorative beams without changing navigation contracts', () => {
+test('all thirteen possible sidebar destinations have identical decorative beams without changing navigation contracts', () => {
   const source = read('components/layout/AppSidebar.tsx');
   const scope = source.slice(source.indexOf('<nav className="emprovex-sidebar-nav'), source.indexOf('</nav>'));
   const count = (scope.match(/data-emprovex-nav-beam="true"/g) ?? []).length;
-  assert.equal(count, 12);
-  for (const key of ['inicio','painel','empenhos','fornecedores','itens','nova_nf','avisos','relatorios','cronogramas','calendario_eventos','eleonor']) {
+  assert.equal(count, 13);
+  for (const key of ['inicio','painel','empenhos','fornecedores','itens','nova_nf','comissoes_recebimento','avisos','relatorios','cronogramas','calendario_eventos','eleonor']) {
     assert.match(scope, new RegExp("onNavigate\\('"+key+"'\\)"));
   }
+  assert.match(scope, /receiptsEnabled && <button/);
   assert.match(scope, /onOpenWarehouse/);
   assert.match(scope, /aria-current=/);
   assert.match(scope, /aria-label=\{\x60\$\{noticeCount\} aviso/);

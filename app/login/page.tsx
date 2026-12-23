@@ -55,7 +55,6 @@ const EleonorExperience = lazy(() =>
   }))
 );
 
-const ReceiptPilot = lazy(() => import('../../features/receipt-pilot/ReceiptAdmin').then(module => ({default:module.ReceiptAdmin})));
 
 const CalendarEvents = lazy(() => import('../../features/calendario-eventos/CalendarEvents').then(module => ({default:module.CalendarEvents})));
 
@@ -456,7 +455,7 @@ export default function Home() {
             </OperationalSurfaceTransition>
           )}
 
-          {activeTab !== 'eleonor' && activeTab !== 'calendario_eventos' && activeTab !== 'comissoes_recebimento' && (activeTab !== 'inicio' || hasOpenedOperationalSurface) && (
+          {activeTab !== 'eleonor' && activeTab !== 'calendario_eventos' && (activeTab !== 'inicio' || hasOpenedOperationalSurface) && (
             <Suspense
               key="operational-workspace"
               fallback={activeOperationalDataReady ? <OperationalSurfaceLoading /> : null}
@@ -479,13 +478,11 @@ export default function Home() {
                 setTempNSValue={setTempNSValue}
                 showToast={showToast}
                 surfaceReady={activeOperationalDataReady}
+                receiptsEnabled={receiptsEnabled}
               />
               ) : null}
             </Suspense>
           )}
-          {activeTab === 'comissoes_recebimento' && receiptsEnabled && user && <Suspense fallback={<OperationalSurfaceLoading />}>
-            <ReceiptPilot key={user.uid} user={user} invoices={invoices} comissoes={comissoes} onEditCommission={()=>{viewState.setNfSubTab('comissao');setActiveTab('nova_nf');}}/>
-          </Suspense>}
           {activeTab === 'calendario_eventos' && (calendarEnabled && user
             ? <Suspense fallback={<OperationalSurfaceLoading />}><CalendarEvents key={user.uid} user={user}/></Suspense>
             : <p role="alert" className="rounded-xl bg-white p-4">Calendário reservado ao Aprovisionamento HGeSM.</p>)}

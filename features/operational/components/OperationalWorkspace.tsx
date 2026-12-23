@@ -34,6 +34,8 @@ const NotasFiscaisView = dynamic(
   () => import('../../notas-fiscais/components/NotasFiscaisView').then((module) => module.NotasFiscaisView),
   { loading: () => <OperationalSurfaceLoading /> }
 );
+const CommissionRegistry = dynamic(() => import('../../notas-fiscais/components/CommissionRegistry').then(m=>m.CommissionRegistry),{loading:()=> <OperationalSurfaceLoading/>});
+const ReceiptPilot = dynamic(() => import('../../receipt-pilot/ReceiptAdmin').then(m=>m.ReceiptAdmin),{loading:()=> <OperationalSurfaceLoading/>});
 const RelatoriosView = dynamic(
   () => import('../../relatorios/components/RelatoriosView').then((module) => module.RelatoriosView),
   { loading: () => <OperationalSurfaceLoading /> }
@@ -71,6 +73,7 @@ interface OperationalWorkspaceProps {
   setTempNSValue: Dispatch<SetStateAction<string>>;
   showToast: (message: string, type?: ToastType) => void;
   surfaceReady: boolean;
+  receiptsEnabled?:boolean;
 }
 
 export function OperationalWorkspace({
@@ -84,6 +87,7 @@ export function OperationalWorkspace({
   setTempNSValue,
   showToast,
   surfaceReady,
+  receiptsEnabled=false,
 }: OperationalWorkspaceProps) {
   const {
     user,
@@ -478,7 +482,10 @@ export function OperationalWorkspace({
           )}
 
           {activeTab === 'nova_nf' && (
-            <NotasFiscaisView context={{ organizationShortName: workspaceContext.status === 'sector' ? (workspaceContext.institutionalProfile.organizationShortName?.trim() || workspaceContext.institutionalProfile.organizationName) : 'Organização Militar', comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, editingInvoice, empenhoClasses, empenhos, formatDateOnly, formatDateTime, handleDeleteAllComissoes, handleDeleteAllInvoices, handleDeleteInvoice, handleDownloadTermoRecebimento, handleTermoRecebimentoAction, handleDownloadLiquidacaoConsolidada, handleEditInvoice, handleEmpenhoDocumentUploaded, handleInvoiceDocumentUploaded, handleInvoiceMirrorDocumentUploaded, handleInvoiceAuthenticityUploaded, handleInvoiceOtherDocumentUploaded, handleInvoiceOtherDocumentRemoved, handleMarkComissao, handleMarkTesouraria, handleSaveSpedNup, handleUpdateInvoiceLocation, handleSaveComissao, handleSaveInvoice, invoices, setInvoices, nfDate, nfEmpenhoFilter, nfMonthFilter, nfNumber, nfQuantities, nfPdfFile, setNfPdfFile, nfSearch, nfSortOrder, nfSubTab, nfTramitacaoFilter, selectedNFCommitmentId, setActiveTab, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, setEditingEmpenhoId, setEditingInvoice, setNfDate, setNfEmpenhoFilter, setNfMonthFilter, setNfNumber, setNfQuantities, setNfSearch, setNfSortOrder, setNfSubTab, setNfTramitacaoFilter, setSelectedNFCommitmentId, showToast, uniqueNfMonths, user }} />
+            <NotasFiscaisView commissionMigrated={receiptsEnabled} context={{ organizationShortName: workspaceContext.status === 'sector' ? (workspaceContext.institutionalProfile.organizationShortName?.trim() || workspaceContext.institutionalProfile.organizationName) : 'Organização Militar', comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, editingInvoice, empenhoClasses, empenhos, formatDateOnly, formatDateTime, handleDeleteAllComissoes, handleDeleteAllInvoices, handleDeleteInvoice, handleDownloadTermoRecebimento, handleTermoRecebimentoAction, handleDownloadLiquidacaoConsolidada, handleEditInvoice, handleEmpenhoDocumentUploaded, handleInvoiceDocumentUploaded, handleInvoiceMirrorDocumentUploaded, handleInvoiceAuthenticityUploaded, handleInvoiceOtherDocumentUploaded, handleInvoiceOtherDocumentRemoved, handleMarkComissao, handleMarkTesouraria, handleSaveSpedNup, handleUpdateInvoiceLocation, handleSaveComissao, handleSaveInvoice, invoices, setInvoices, nfDate, nfEmpenhoFilter, nfMonthFilter, nfNumber, nfQuantities, nfPdfFile, setNfPdfFile, nfSearch, nfSortOrder, nfSubTab, nfTramitacaoFilter, selectedNFCommitmentId, setActiveTab, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, setEditingEmpenhoId, setEditingInvoice, setNfDate, setNfEmpenhoFilter, setNfMonthFilter, setNfNumber, setNfQuantities, setNfSearch, setNfSortOrder, setNfSubTab, setNfTramitacaoFilter, setSelectedNFCommitmentId, showToast, uniqueNfMonths, user }} />
+          )}
+          {activeTab === 'comissoes_recebimento' && receiptsEnabled && user && (
+            <ReceiptPilot key={user.uid} user={user} invoices={invoices} comissoes={comissoes} commissionRegistry={<CommissionRegistry context={{ organizationShortName: workspaceContext.status === 'sector' ? (workspaceContext.institutionalProfile.organizationShortName?.trim() || workspaceContext.institutionalProfile.organizationName) : 'Organização Militar', comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, handleDeleteAllComissoes, handleSaveComissao, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, showToast, user }}/>}/>
           )}
 
           {activeTab === 'avisos' && (<>

@@ -21,8 +21,14 @@ registerHooks({
 });
 const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
 const {prepareFile,checkNewFiles,writeFiles,readFile}=await import('../lib/server/receipt-pilot/storage.ts');
-const {generateTerm,signedTerm,generateReport}=await import('../lib/server/receipt-pilot/pdf.ts');
-const {verifyArchiveIntegrity}=await import('../lib/server/receipt-pilot/govArchive.ts');
+const {generateTerm,signedTerm,generateReport,consolidateTerm,generateDeclaration}=await import('../lib/server/receipt-pilot/pdf.ts');
+const {verifyArchiveIntegrity,matchesCertificateName,parsePdfsig}=await import('../lib/server/receipt-pilot/govArchive.ts');
+const {ownerOnly}=await import('../lib/server/receipt-pilot/drive.ts');
+assert(ownerOnly([{type:'user',role:'owner',emailAddress:'aprov1hgesm@gmail.com'}]));
+assert(!ownerOnly([{type:'user',role:'owner',emailAddress:'aprov1hgesm@gmail.com'},{type:'anyone',role:'reader'}]));
+assert(matchesCertificateName('TESTE FICTICIO:12345678900','Teste Fictício'));
+assert(!matchesCertificateName('OUTRO TESTE','Teste Fictício'));
+assert.equal(parsePdfsig('Signature #1:\n - Signer Certificate Common Name: TESTE FICTICIO\n - Signature Validation: Signature is Valid.\n - Total document signed\n').signatureCount,1);
 const db=await FiscalFirestore.open({uid:'synthetic-owner',workspace:'receipt-pilot-demo',ug:'000001'});
 const id=randomUUID(),p=db.path('receiptPilotBatches',id),e=db.path('receiptPilotEvidence',id),c=db.path('receiptPilotChallenges',id);
 const fixture={nf:'FAKE',ne:'FAKE-NE',supplier:'Synthetic only',date:'2026-12-22',total:12,commission:'Test',bi:'No BI',items:[{description:'Synthetic',unit:'UN',quantity:2,unitPrice:6,total:12}]};
@@ -37,7 +43,13 @@ assert.equal((await db.get(e)).data.fixture,true);
 assert.throws(()=>prepareFile(db,id,Buffer.from('invalid')));
 await assert.rejects(readFile(db,{...file.ref,sha256:'a'.repeat(64)}));
 const output=await signedTerm(pdf,{name:'Synthetic test',role:'Test only',time:Date.now(),key:'fixture',strokes:[[[0,0],[100,100]]],outcome:{termId:id,result:'reservation',note:'synthetic'},manifestHash:'a'.repeat(64),drawingHash:'b'.repeat(64)});
-assert(output.length>pdf.length);
+const {PDFDocument}=await import('pdf-lib');
+assert.equal((await PDFDocument.load(output)).getPageCount(),(await PDFDocument.load(pdf)).getPageCount()+1);
+const members=[{memberId:'one',name:'Synthetic One',role:'Test'},{memberId:'two',name:'Synthetic Two',role:'Test'}];
+const consolidated=await consolidateTerm(pdf,{batchId:id,version:1,termId:id,termHash:'a'.repeat(64)},members,{one:{name:'Synthetic One',role:'Test',key:'b'.repeat(64),time:Date.now(),strokes:[[[0,0],[100,100]]],outcome:{termId:id,result:'confirmed',note:''},manifestHash:'c'.repeat(64),drawingHash:'d'.repeat(64)}});
+assert.equal((await PDFDocument.load(consolidated)).getPageCount(),(await PDFDocument.load(pdf)).getPageCount()+members.length);
+const decl=generateDeclaration({batchId:id,version:1,id:'a'.repeat(64),member:members[0],time:Date.now(),manifestHash:'a'.repeat(64),rows:[{termId:id,nf:'FAKE',ne:'FAKE',supplier:'Fixture',termHash:'a'.repeat(64),key:'b'.repeat(64),outcome:{termId:id,result:'confirmed',note:''}}]});
+assert.equal(Buffer.from(decl.slice(0,5)).toString(),'%PDF-');
 const report=generateReport({from:'2026-12-20',to:'2026-12-26',kind:'weekly'},[{batchId:id,version:1,termId:id,snapshot:fixture,outcome:{termId:id,result:'reservation',note:'test'}}],id);
 assert.equal(Buffer.from(report.slice(0,5)).toString(),'%PDF-');
 await assert.rejects(verifyArchiveIntegrity(Buffer.from(report),Buffer.concat([Buffer.from(report),Buffer.from('/ByteRange [0 1]')])));
@@ -45,7 +57,7 @@ const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-key',au
 const auth=getAuth(app);connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});await signInAnonymously(auth);
 const client=getFirestore(app);connectFirestoreEmulator(client,'127.0.0.1',8080);
 try{
- for(const path of [p,e,c,file.chunks[0].path]){
+ for(const path of [p,e,c,file.chunks[0].path,db.path('receiptPilotMemberSignatures',id),db.path('receiptPilotDeclarations',id),db.path('receiptPilotPdfRevisions',id)]){
   await assert.rejects(getDoc(doc(client,path)),error=>error.code==='permission-denied');
   await assert.rejects(setDoc(doc(client,path),{forged:true}),error=>error.code==='permission-denied');
  }

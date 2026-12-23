@@ -5,14 +5,14 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
 async function boundedJson(req:Request){
-  const limit=3_500_000,reader=req.body?.getReader();
+  const limit=28_000_000,reader=req.body?.getReader();
   if(!reader)throw new FiscalError(400,'Corpo ausente.');
   const chunks:Uint8Array[]=[];let count=0;
   try{for(;;){const {done,value}=await reader.read();if(done)break;count+=value.length;if(count>limit)throw new FiscalError(413,'Solicitação muito grande.');chunks.push(value);}}
   finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
   const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if(!body||typeof body!=='object'||Array.isArray(body))throw new FiscalError(400,'Solicitação inválida.');
-  if(body.action!=='report-archive'&&count>150000)throw new FiscalError(413,'Solicitação muito grande.');
+  if(body.action!=='declaration-upload'&&count>1_000_000)throw new FiscalError(413,'Solicitação muito grande.');
   return body;
 }
 export async function POST(req:Request){

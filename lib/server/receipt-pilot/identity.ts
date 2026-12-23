@@ -48,7 +48,7 @@ export async function verifyReceiptPilotFounder(request: Request) {
 export async function verifyReceiptPilotGoogle(request: Request) {
   const policy = readPilotPolicy();
   const identity = await verifyLiveIdentity(request);
-  if (identity.signInProvider !== 'google.com' || !policy.emails.includes(identity.email)) throw new FounderAuthError('Conta Google não autorizada.',403);
+  if (identity.signInProvider !== 'google.com' || (!policy.emails.includes(identity.email) && !policy.designated)) throw new FounderAuthError('Conta Google não autorizada.',403);
   return identity;
 }
 
