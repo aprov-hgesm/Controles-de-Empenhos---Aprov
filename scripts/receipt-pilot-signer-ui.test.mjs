@@ -57,7 +57,7 @@ test('completion card suppresses premature success; archived Gov.br displays sta
  assert.match(complete,/Processo concluído/);
  assert.match(complete,/Declaração Gov.br arquivada/);
  assert.match(complete,/Documentos desta remessa[\s\S]*?>2<\/dd>/);
- assert.match(complete,/Registro da concordância \(Brasília\)/);
+ assert.match(complete,/Registro da assinatura eletrônica \(Brasília\)/);
  assert.match(complete,/Concluir e sair/);
  assert.doesNotMatch(complete,/Recebimento oficial concluído/);
  assert.match(renderToStaticMarkup(React.createElement(SessionClosed)),/Sessão encerrada/);

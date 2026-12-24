@@ -17,6 +17,7 @@ const evidence=Object.fromEntries(members.map((m,i)=>[m.memberId,{name:m.name,ro
 const pages=async(pdf)=>(await PDFDocument.load(pdf)).getPageCount();
 function decodedPage(doc,page){
  const contents=page.node.Contents();
+ if(!contents)return "";
  const streams=(contents instanceof PDFArray?contents.asArray():[contents]).map(ref=>doc.context.lookup(ref));
  return streams.map(stream=>Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1')).join('\n');
 }
@@ -34,41 +35,50 @@ function urls(doc){
  }
  return result;
 }
-test('all four drawn signatures and four independent verification URLs occupy shared TR signature page, base untouched',async()=>{
- const copy=Buffer.from(base);const consolidated=await consolidateTerm(base,context,members,evidence);
- const doc=await PDFDocument.load(consolidated);
- assert.equal(doc.getPageCount(),await pages(base)+1);
- assert.deepEqual(urls(doc),members.map(m=>verificationUrl(evidence[m.memberId].key)));
- assert.deepEqual(Buffer.from(base),copy);
- const signaturePage=doc.getPage(doc.getPageCount()-1),runs=textRuns(doc,signaturePage);
- const font=await doc.embedFont(StandardFonts.HelveticaBold);
- const centered=runs.filter(r=>r.text===members[0].name.toUpperCase());
+test('four signatures have wide separate fields, fiscal Gov.br space, compact sealed evidence and independent links',async()=>{
+ const copy=Buffer.from(base),consolidated=await consolidateTerm(base,context,members,evidence);
+ const doc=await PDFDocument.load(consolidated),font=await doc.embedFont(StandardFonts.HelveticaBold);
+ const all=doc.getPages().flatMap((p,i)=>textRuns(doc,p).map(r=>({...r,page:i})));
+ const centered=all.filter(r=>r.text===members[0].name.toUpperCase());
  assert.equal(centered.length,4);
- assert.ok(centered.every(r=>Math.abs(r.x+font.widthOfTextAtSize(r.text,10)/2-signaturePage.getWidth()/2)<.05));
- assert.ok(centered.every((r,i)=>i===0||centered[i-1].y>r.y+40));
- const strokes=Array.from(decodedPage(doc,signaturePage).matchAll(/1\.15 w\s+\[\] 0 d\s+[\d.]+ ([\d.]+) m\s+[\d.]+ [\d.]+ m\s+[\d.]+ ([\d.]+) l/g),m=>Math.min(Number(m[1]),Number(m[2])));
- assert.equal(strokes.length,8);
- assert.ok(centered.every((r,i)=>Math.min(...strokes.slice(i*2,i*2+2))>=r.y+11),'full-height drawings must not touch the name');
- const visto=runs.find(r=>r.text==='Visto do FISCAL ADMINISTRATIVO');
- const reserved=runs.find(r=>r.text==='Campo reservado - sem assinatura registrada');
- const heading=runs.find(r=>r.text==='DETALHAMENTO DAS ASSINATURAS ELETRÔNICAS');
- assert.ok(visto&&reserved&&heading&&centered.at(-1).y-visto.y>=43&&visto.y>reserved.y&&reserved.y>heading.y);
- assert.equal(runs.filter(r=>r.text==='EMPROVEX').length,4);
- assert.ok(runs.some(r=>r.text.includes('SHA-256 do termo base: '+context.termHash)));
- assert.ok(runs.every(r=>r.y>=28&&r.y<signaturePage.getHeight()-20));
- for(const ref of signaturePage.node.Annots().asArray()){
-  const rect=doc.context.lookup(ref).lookup(PDFName.of('Rect'));
-  const [x1,y1,x2,y2]=rect.asArray().map(v=>v.asNumber());
-  assert.ok(x1>=56&&x2<signaturePage.getWidth()-56&&y1>53&&y2<heading.y);
+ assert.ok(centered.every(r=>Math.abs(r.x+font.widthOfTextAtSize(r.text,10)/2-doc.getPage(r.page).getWidth()/2)<.05));
+ assert.ok(centered.every((r,i)=>i===0||centered[i-1].page!==r.page||centered[i-1].y-r.y>=100));
+ const visto=all.find(r=>r.text==='Visto do FISCAL ADMINISTRATIVO'),reserved=all.find(r=>r.text==='Campo reservado à assinatura Gov.br');
+ assert.ok(visto&&reserved&&visto.page===reserved.page&&visto.y>reserved.y);
+ assert.ok(visto.page!==centered.at(-1).page||centered.at(-1).y-visto.y>=100);
+ assert.equal(all.filter(r=>r.text==='Verificar assinatura e declaração Gov.br').length,4);
+ const draws=doc.getPages().flatMap((p,i)=>Array.from(decodedPage(doc,p).matchAll(/1\.15 w\s+\[\] 0 d\s+[\d.]+ ([\d.]+) m\s+[\d.]+ [\d.]+ m\s+[\d.]+ ([\d.]+) l/g),m=>({page:i,y:Math.min(Number(m[1]),Number(m[2]))})));
+ assert.equal(draws.length,8);assert.ok(centered.every((r,i)=>draws.slice(i*2,i*2+2).every(d=>d.page===r.page&&d.y>=r.y+11)));
+ assert.ok(doc.getPages().some(p=>/\/Image-[^ ]+ Do/.test(decodedPage(doc,p))), 'seal PNG embedded');
+ assert.deepEqual(urls(doc),members.map(m=>verificationUrl(evidence[m.memberId].key)));
+ assert.ok(doc.getKeywords().includes(context.termHash));
+ assert.ok(doc.getKeywords().includes(evidence[members[0].memberId].drawingHash));
+ assert.ok(!all.some(r=>r.text.startsWith('SHA-256 do desenho:')));
+ assert.deepEqual(Buffer.from(base),copy);
+ for(const p of doc.getPages()){
+  const runs=textRuns(doc,p);assert.ok(runs.every(r=>r.y>=28&&r.y<p.getHeight()-20));
+  for(const ref of p.node.Annots()?.asArray()||[]){
+   const rect=doc.context.lookup(ref).lookup(PDFName.of('Rect'));
+   const [x1,y1,x2,y2]=rect.asArray().map(v=>v.asNumber());
+   assert.ok(x1>=56&&x2<p.getWidth()-56&&y1>53&&y2<p.getHeight()-20);
+  }
  }
 });
-test('partial signatures show only verified member links; immutable multi-document source survives',async()=>{
- const fullBase=await buildTestConsolidatedBase(base,[base,base]);const original=Buffer.from(fullBase);
- const consolidated=await consolidateTerm(fullBase,{...context,termHash:pdfHash(fullBase)},members,{[members[0].memberId]:evidence[members[0].memberId]});
+test('existing generated TR final-page space is reused, originals untouched, only evidence actually signed is linked',async()=>{
+ const multi=generateTerm({...fixture,items:Array.from({length:10},(_,i)=>({...fixture.items[0],description:'Item de teste '+i}))},'fixture','term',1);
+ const fullBase=await buildTestConsolidatedBase(multi,[base,base]),original=Buffer.from(fullBase);
+ const last=(await pages(fullBase))-1;
+ const consolidated=await consolidateTerm(fullBase,{...context,termHash:pdfHash(fullBase)},members.slice(0,3),{[members[0].memberId]:evidence[members[0].memberId]});
  const doc=await PDFDocument.load(consolidated);
- assert.equal(doc.getPageCount(),await pages(fullBase)+1);
+ assert.ok(textRuns(doc,doc.getPage(last)).some(r=>r.text==='6. ASSINATURAS E PARECER FINAL'),'signatures start on last TR page, not after mostly blank page');
  assert.deepEqual(urls(doc),[verificationUrl(evidence[members[0].memberId].key)]);
  assert.deepEqual(Buffer.from(fullBase),original);
+});
+test('unrecognized final page is not overwritten by signatures',async()=>{
+ const arbitrary=await PDFDocument.create();arbitrary.addPage([595.28,841.89]);const initial=await arbitrary.save();
+ const result=await consolidateTerm(initial,context,members.slice(0,1),{});
+ const doc=await PDFDocument.load(result);assert.ok(doc.getPageCount()>1);
+ assert.equal(textRuns(doc,doc.getPage(0)).length,0);
 });
 test('dynamic declaration rows paginate; every individual verification key remains independent',async()=>{
  const rows=Array.from({length:50},(_,i)=>({termId:'term-'+i,nf:'NF-'+i,ne:'TEST-NE',supplier:'Fornecedor fictício com nome comprido para testar quebra de linha',termHash:'c'.repeat(64),key:i.toString(16).padStart(64,'0'),outcome:{termId:'term-'+i,result:'confirmed',note:''}}));
@@ -85,7 +95,7 @@ test('long observations and more members flow to shared continuation pages with 
 
 test('approval remains an unsigned field; configured OD is preserved instead of hardcoding fiscal identity',async()=>{
  const result=await consolidateTerm(base,{...context,vistoResponsavel:'ORDENADOR_DESPESAS'},members,{});
- const doc=await PDFDocument.load(result),runs=textRuns(doc,doc.getPage(doc.getPageCount()-1));
+ const doc=await PDFDocument.load(result),runs=doc.getPages().flatMap(p=>textRuns(doc,p));
  assert.ok(runs.some(r=>r.text==='Visto do ORDENADOR DE DESPESAS'));
  assert.ok(!runs.some(r=>r.text==='Visto do FISCAL ADMINISTRATIVO'));
  assert.equal(runs.filter(r=>r.text==='Aguardando assinatura').length,4);
@@ -104,6 +114,9 @@ test('new renderer invalidates only active synthetic derivatives, never manifest
  assert.notEqual(revised,originalSigned);
  assert.equal(revised,receiptPdfRevision(members,states,{rendererVersion:CONSOLIDATED_RENDERER_VERSION}));
  assert.equal(revised,receiptPdfRevision(members,states,{rendererVersion:CONSOLIDATED_RENDERER_VERSION,synthetic:true,closed:true}));
+ const priorV2=legacy(['receipt-consolidated-renderer',2,members.map(m=>[m.memberId,states[m.memberId]?.signatureHash||null,null])]);
+ assert.equal(receiptPdfRevision(members,states,{rendererVersion:2,synthetic:true,closed:true}),priorV2);
+ assert.equal(receiptPdfRevision(members,states,{rendererVersion:2,synthetic:true}),revised);
  assert.equal(revised,receiptPdfRevision(members,{...states,[members[0].memberId]:{...states[members[0].memberId],govStatus:'pending'}},{synthetic:true}));
  assert.notEqual(revised,receiptPdfRevision(members,{...states,[members[0].memberId]:{...states[members[0].memberId],revokedAt:1}},{synthetic:true}));
  assert.equal(receiptPdfRevision(members,states,{synthetic:true,closed:true}),originalSigned);

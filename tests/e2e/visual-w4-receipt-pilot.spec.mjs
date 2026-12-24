@@ -10,7 +10,7 @@ for(const width of [390,1280])test('receipt screens are responsive and public co
    expect(request.headers().authorization).toBeUndefined();
    expect([code,legacyCode,pendingCode,revokedCode,supersededCode]).toContain(body.code);
    expect(body).toEqual({action:'verify-public',code:body.code});
-   await route.fulfill({json:{code:body.code,version:1,termHash:'b'.repeat(64),name:'Membro de demonstração',role:'Presidente',time,method:body.code===legacyCode?'Google + WebAuthn (Passkey)':'Google autenticado + declaração de concordância',outcome:'confirmed',synthetic:true,superseded:body.code===supersededCode,revoked:body.code===revokedCode,govStatus:[pendingCode,revokedCode].includes(body.code)?'pending':'archived',archiveHash:[pendingCode,revokedCode].includes(body.code)?null:'c'.repeat(64)}});
+   await route.fulfill({json:{code:body.code,version:1,termHash:'b'.repeat(64),name:'Membro de demonstração',role:'Presidente',time,method:body.code===legacyCode?'Google + WebAuthn (Passkey)':'Assinatura eletrônica por conta Google verificada',outcome:'confirmed',synthetic:true,superseded:body.code===supersededCode,revoked:body.code===revokedCode,govStatus:[pendingCode,revokedCode].includes(body.code)?'pending':'archived',archiveHash:[pendingCode,revokedCode].includes(body.code)?null:'c'.repeat(64)}});
   }else if(body.action==='verify-public-declaration'){
    expect(request.headers().authorization).toBeUndefined();
    expect(body).toEqual({action:'verify-public-declaration',code});
@@ -54,7 +54,7 @@ for(const width of [390,1280])test('receipt screens are responsive and public co
  expect(await readFile(await download.path())).toEqual(mockPdf);
  expect(await page.getByRole('button',{name:'Verificar'}).evaluate(el=>getComputedStyle(el).cursor)).toBe('pointer');
  // Existing PDFs with the original URL must work anonymously as well after the HTML no-store fix.
- await expect(page.getByText('Google autenticado + declaração de concordância',{exact:true})).toBeVisible();
+ await expect(page.getByText('Assinatura eletrônica por conta Google verificada',{exact:true})).toBeVisible();
  await page.goto('/assinar-recebimentos#verify='+legacyCode);
  await expect(page.getByTestId('public-receipt-verification')).toBeVisible();
  await expect(page.getByRole('button',{name:'Entrar com Google'})).toHaveCount(0);
