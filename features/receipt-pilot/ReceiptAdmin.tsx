@@ -24,7 +24,14 @@ export function ReceiptAdmin({user,invoices,empenhos=[],empenhoClasses=[],comiss
  const busyRef=useRef(false);
  const testAccountCount=1+(comissoes.find(c=>c.id===commission)?.auxiliares.length||0);
  const [revoke,setRevoke]=useState(''),[reason,setReason]=useState(''),[rejectKey,setRejectKey]=useState(''),[rejectReason,setRejectReason]=useState(''),[sped,setSped]=useState<{key:string;nup:string;date:string}|null>(null);
- const refresh=useCallback(async()=>{const data=await requestPilot(user,{action:'admin-list'});setBatches(data.batches);setEmails(data.emails);setDesignatedEnabled(data.designatedEnabled);setAdminLoaded(true);const rs=await requestPilot(user,{action:'report-list'});setReports(rs);},[user]);
+ const refresh=useCallback(async()=>{const data=await requestPilot(user,{action:'admin-list'});setBatches(data.batches);setEmails(data.emails);setDesignatedEnabled(data.designatedEnabled);setAdminLoaded(true);},[user]);
+ const [reportsLoaded,setReportsLoaded]=useState(false);
+ const refreshReports=useCallback(async()=>{setReports(await requestPilot(user,{action:'report-list'}));setReportsLoaded(true);},[user]);
+ useEffect(()=>{if(tab==='relatorios'&&!reportsLoaded)void refreshReports().catch(()=>notify('Não foi possível consultar os relatórios.','error'));},[tab,reportsLoaded,refreshReports,notify]);
+ // Returning from Designações may change the live designation binding. Opening
+ // initially or changing the selected commission does not rerun the full list.
+ const designationsVisited=useRef(false);
+ useEffect(()=>{if(tab==='comissoes')designationsVisited.current=true;else if(tab==='assinaturas'&&designationsVisited.current){designationsVisited.current=false;void refresh().catch(()=>notify('Não foi possível atualizar as remessas.','error'));}},[tab,refresh,notify]);
  useEffect(()=>{let active=true;void refresh().catch(()=>{if(active)notify('Piloto indisponível ou não autorizado.','error');}).finally(()=>{if(active)setInitialLoading(false);});return()=>{active=false;};},[refresh,notify]);
  async function run(fn:()=>Promise<void>){if(busyRef.current)return;busyRef.current=true;setBusy(true);setProgress('');try{await fn();}catch(e){notify(e instanceof Error?e.message:'Falha na operação.','error');}finally{busyRef.current=false;setBusy(false);setProgress('');}}
  async function create(synthetic:boolean,realInvoiceTest=false){await requestPilot(user,{action:'create',synthetic,realInvoiceTest,invoiceIds:selected,commissionId:commission},false,!synthetic||realInvoiceTest);setSelected([]);setFilter(synthetic&&!realInvoiceTest?'fictional':'active');notify(realInvoiceTest?'Remessa de homologação preparada. O status de teste só mudará ao gerar os links.':synthetic?'Remessa fictícia criada, sem alteração fiscal.':'Remessa preparada. Gere os links para encaminhar as notas à Comissão.');await refresh();}
@@ -45,14 +52,13 @@ export function ReceiptAdmin({user,invoices,empenhos=[],empenhoClasses=[],comiss
  useEffect(()=>{
   let active=true;
   setOfficialEmailStatus(null);
-  if(tab==='assinaturas'){void refresh().catch(()=>{});}
   if(commission&&tab==='assinaturas'){
    void requestPilot(user,{action:'designation-emails',commissionId:commission},false,false,25000).then(d=>{
     if(active)setOfficialEmailStatus({id:commission,count:d.emails.filter(Boolean).length,total:testAccountCount,needsSave:!!d.needsSave||!d.version});
    }).catch(()=>{});
   }
   return ()=>{active=false;};
- },[user,commission,tab,testAccountCount,refresh]);
+ },[user,commission,tab,testAccountCount]);
  const officialEmailsReady=officialEmailStatus?.id===commission&&!officialEmailStatus.needsSave&&officialEmailStatus.count===officialEmailStatus.total;
  const [copyFallback,setCopyFallback]=useState<{batchId:string;text:string}|null>(null);
  async function copyMessage(b:Batch){
@@ -86,7 +92,7 @@ export function ReceiptAdmin({user,invoices,empenhos=[],empenhoClasses=[],comiss
  return <div className={styles.workspace+" min-w-0 space-y-5"} data-testid="receipt-admin" aria-busy={busy||initialLoading}>
   <header className={hero}>
     <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[.18em] text-blue-200"><ClipboardCheck size={17}/> EMPROVEX · Aprovisionamento</p><h1 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Comissões</h1><p className="mt-1 text-sm text-blue-100">Organize designações, reúna as notas e acompanhe as assinaturas sem retrabalho.</p><span className="mt-3 inline-flex rounded-full border border-amber-200/40 bg-amber-100/15 px-3 py-1 text-xs font-semibold text-amber-100">Piloto do fundador · sem efeitos fiscais</span></div>
-      <button className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10 disabled:opacity-50" disabled={busy} onClick={()=>run(refresh)}><RefreshCw size={16} className={busy?"motion-safe:animate-spin":""}/> Atualizar</button></div>
+      <button className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10 disabled:opacity-50" disabled={busy} onClick={()=>run(tab==='relatorios'?refreshReports:refresh)}><RefreshCw size={16} className={busy?"motion-safe:animate-spin":""}/> Atualizar</button></div>
     <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4"><Metric label="Falta enviar à Comissão" value={awaitingCommission.length} icon={Files}/><Metric label="NFs em remessas ativas" value={activeNFCount} icon={Send}/><Metric label="Assinaturas eletrônicas dos membros" value={signed} icon={FileSignature}/><Metric label="Declarações arquivadas" value={archived} icon={CheckCircle2}/></div><p className="mt-2 text-xs text-blue-100">{realRemittanceCount} {realRemittanceCount===1?'remessa ativa com NFs reais':'remessas ativas com NFs reais'}{fictionCount>0?' · '+fictionCount+' '+(fictionCount===1?'remessa fictícia':'remessas fictícias')+' fora dos indicadores':''}.</p>
   </header>
   <nav aria-label="Áreas das comissões" className="flex max-w-full flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">{([{id:'comissoes',title:'Designações',Icon:Users},{id:'assinaturas',title:'Gestão de Assinaturas',Icon:FileSignature},{id:'relatorios',title:'Relatórios',Icon:ChartNoAxesCombined}]).map(({id,title,Icon})=><button key={id} aria-pressed={tab===id} className={'inline-flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold '+(tab===id?'border-blue-200 bg-blue-50 text-[#00288e] shadow-sm':'border-transparent text-slate-600 hover:bg-slate-50 hover:text-[#00288e]')} onClick={()=>setTab(id)}><Icon size={17}/>{title}</button>)}</nav>
@@ -142,7 +148,7 @@ export function ReceiptAdmin({user,invoices,empenhos=[],empenhoClasses=[],comiss
    </article>)}</section></>}
   {tab==='relatorios'&&<section className={panel+' '+styles.tabContent}><SectionTitle eyebrow="03 · Arquivo" title="Relatório gerencial por período" description="Reúna as notas assinadas por semana, quinzena ou mês, sem uma nova assinatura Gov.br."/><div className="grid grid-cols-1 sm:grid-cols-3 gap-2"><label>Tipo<select className={field+' mt-1'} disabled={busy} value={kind} onChange={e=>setKind(e.target.value)}><option value="weekly">Semanal</option><option value="fortnightly">Quinzenal</option><option value="monthly">Mensal</option></select></label><label>Início<input className={field+' mt-1'} disabled={busy} type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Fim<input className={field+' mt-1'} disabled={busy} type="date" value={to} onChange={e=>setTo(e.target.value)}/></label></div>
   {from&&to&&from>to&&<p role="alert" className="text-sm text-rose-700">A data final não pode ser anterior à data inicial.</p>}
-  <button className={btn} disabled={busy||!from||!to||from>to} onClick={()=>run(async()=>{await requestPilot(user,{action:'report-create',period:{from,to,kind}});await refresh();notify('Relatório gerencial gerado.');})}><FileText size={17}/> Gerar relatório</button>
+  <button className={btn} disabled={busy||!from||!to||from>to} onClick={()=>run(async()=>{await requestPilot(user,{action:'report-create',period:{from,to,kind}});await refreshReports();notify('Relatório gerencial gerado.');})}><FileText size={17}/> Gerar relatório</button>
   {reports.map(r=><article key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="font-semibold">{r.period.from} a {r.period.to}</p><button className={secondary} disabled={busy} onClick={()=>run(()=>openPdf(user,{action:'report-download',reportId:r.id},'Relatorio_Gerencial_'+r.period.from+'_'+r.period.to+'.pdf'))}><Download size={16}/> Baixar PDF gerencial</button></article>)}</section>}
  </div>;
 }

@@ -147,18 +147,27 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
   const receiptRefreshRef = useRef<()=>void>(()=>{});
   React.useEffect(() => {
     if (!commissionMigrated || !founderOdEnabled || !user || nfSubTab !== 'acompanhar') { setReceiptIndex({}); return; }
-    let active=true,inFlight=false;
-    const refresh=async()=>{if(!active||inFlight||document.visibilityState==='hidden')return;inFlight=true;try{
-      const {requestPilot}=await import('../../receipt-pilot/client');
-      const entries:InvoiceReceiptEntry[]=await requestPilot(user,{action:'invoice-index'},false,false,20000);
-      if(active)setReceiptIndex(previous=>{const next=Object.fromEntries(entries.map(e=>[e.invoiceId,e]));return JSON.stringify(previous)===JSON.stringify(next)?previous:next;});
-    }catch{/* Preserve last confirmed state; traditional action rechecks lock directly. */}finally{inFlight=false;}};
-    receiptRefreshRef.current=()=>void refresh();
-    void refresh();
-    const onFocus=()=>void refresh();
-    const timer=window.setInterval(onFocus,20000);
+    let active=true,inFlight=false,lastRequest=0,hasActive=false,failures=0;
+    let timer:number|undefined;
+    const clearTimer=()=>{if(timer!==undefined){window.clearTimeout(timer);timer=undefined;}};
+    const schedule=()=>{clearTimer();if(active&&document.visibilityState!=='hidden')timer=window.setTimeout(()=>void refresh(),failures?120000:hasActive?60000:300000);};
+    const refresh=async(force=false)=>{
+      if(!active||inFlight||document.visibilityState==='hidden')return;
+      // Focus/visibility can fire together: one request at most in five seconds.
+      if(!force&&Date.now()-lastRequest<5000){schedule();return;}
+      clearTimer();inFlight=true;lastRequest=Date.now();
+      try{
+        const {requestPilot}=await import('../../receipt-pilot/client');
+        const entries:InvoiceReceiptEntry[]=await requestPilot(user,{action:'invoice-index'},false,false,20000);
+        if(active){failures=0;hasActive=entries.length>0;setReceiptIndex(previous=>{const next=Object.fromEntries(entries.map(e=>[e.invoiceId,e]));return JSON.stringify(previous)===JSON.stringify(next)?previous:next;});}
+      }catch{failures++;/* Retain the last confirmed state. Fiscal/lock operations still recheck on the server. */}
+      finally{inFlight=false;schedule();}
+    };
+    receiptRefreshRef.current=()=>void refresh(true);
+    void refresh(true);
+    const onFocus=()=>{if(document.visibilityState==='hidden'){clearTimer();return;}void refresh();};
     window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onFocus);
-    return ()=>{active=false;receiptRefreshRef.current=()=>{};window.clearInterval(timer);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
+    return ()=>{active=false;receiptRefreshRef.current=()=>{};clearTimer();window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
   },[commissionMigrated,founderOdEnabled,user,nfSubTab]);
 
   const loadCompleteHistory = React.useCallback(async () => {
@@ -386,6 +395,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                 <p className="text-sm text-gray-500 font-medium font-semibold">Cadastre novas Notas Fiscais ou acompanhe a tramitação das notas já cadastradas</p>
               </div>
 
+              {commissionMigrated && founderOdEnabled && <div className="flex justify-end"><button type="button" className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-[#00288e] hover:bg-blue-50 focus-visible:outline-blue-600" onClick={()=>receiptRefreshRef.current()}>Atualizar assinaturas da Comissão</button></div>}
               {commissionMigrated && Object.values(receiptIndex).some(e=>e.synthetic) && <p className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-xs font-semibold text-amber-900">Homologação: notas com links emitidos aparecem na Comissão, sem alterar a localização fiscal real. Remessas preparadas permanecem no Aprovisionamento.</p>}
               {/* Sub-Tabs Toggle */}
               <EmprovexBorderBeam theme="light" variant="focus" intensity="low" borderRadius={12} testId="invoices-tabs-border-beam">

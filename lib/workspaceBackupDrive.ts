@@ -149,6 +149,24 @@ export async function ensureWorkspaceBackupFolder(
   return folder.id;
 }
 
+// Additional privacy check before including commission monitoring data in a
+// manual backup. No ACL is changed and expressly shared user access is allowed.
+export async function assertPrivateWorkspaceBackupFolder(session: WorkspaceGoogleDriveSession, folderId: string, rootFolderId: string):Promise<void>{
+  const base=DRIVE_API_BASE+'/files/'+encodeURIComponent(folderId);
+  const metadata=await (await driveFetch(session,base+'?fields=id,mimeType,parents,ownedByMe,trashed,driveId')).json();
+  if(metadata.id!==folderId||metadata.mimeType!=='application/vnd.google-apps.folder'||metadata.ownedByMe!==true||metadata.trashed!==false||metadata.driveId||metadata.parents?.length!==1||metadata.parents[0]!==rootFolderId)throw new Error('Pasta privada de backup não confirmada.');
+  let token='';const seen=new Set<string>();
+  do{
+    const params=new URLSearchParams({fields:'permissions(type,role,deleted),nextPageToken',pageSize:'100'});
+    if(token)params.set('pageToken',token);
+    const data=await (await driveFetch(session,base+'/permissions?'+params)).json();
+    if(!Array.isArray(data.permissions)||!data.permissions.some((p:{role?:string;deleted?:boolean})=>p.role==='owner'&&!p.deleted)||data.permissions.some((p:{type?:string;deleted?:boolean})=>!p.deleted&&p.type!=='user'))throw new Error('Pasta de backup possui compartilhamento amplo ou não verificável.');
+    token=data.nextPageToken||'';
+    if(token&&(seen.has(token)||seen.size>=100))throw new Error('Permissões do backup não confirmadas.');
+    if(token)seen.add(token);
+  }while(token);
+}
+
 export async function ensureFounderAuthBackupFolder(
   session: WorkspaceGoogleDriveSession
 ): Promise<string> {
@@ -179,7 +197,8 @@ export async function uploadBackupBlob(
   folderId: string,
   blob: Blob,
   fileName: string,
-  appProperties: Record<string, string>
+  appProperties: Record<string, string>,
+  forcePrivateVisibility=false
 ): Promise<WorkspaceBackupDriveFile> {
   const boundary = `emprovex_backup_${crypto.randomUUID().replaceAll('-', '')}`;
   const metadata = {
@@ -203,7 +222,7 @@ export async function uploadBackupBlob(
 
   const response = await driveFetch(
     session,
-    `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id,name,size,mimeType,createdTime,parents,appProperties`,
+    `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart${forcePrivateVisibility?'&ignoreDefaultVisibility=true':''}&fields=id,name,size,mimeType,createdTime,parents,appProperties`,
     {
       method: 'POST',
       headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },

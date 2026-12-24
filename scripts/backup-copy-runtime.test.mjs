@@ -14,11 +14,14 @@ function load(path,mocks){
   return module.exports;
 }
 
-test('actual backup export retains 30 originals, validates before delete, and retry never reads operational data',async()=>{
+for(const founder of [false,true])test('actual backup export validates retention and retry, founder receipt projection '+founder,async(t)=>{
   const records=new Map(), events=[], files=new Map();
   let reads=0, uploads=0;
-  const ctx={workspaceId:'fixture-workspace',ug:'000001',email:'founder@example.test'};
-  const user={uid:'fixture-founder',email:ctx.email};
+  const ctx={workspaceId:founder?'hgesm-aprov':'fixture-workspace',ug:founder?'160416':'000001',email:'founder@example.test'};
+  const user={uid:'fixture-founder',email:ctx.email,getIdToken:async()=> 'fixture-token'};
+  let projectionReads=0;
+  const projection={schemaVersion:1,status:'complete',generatedAt:'2026-12-24T18:00:00Z',scope:{workspaceId:'hgesm-aprov',ug:'160416'},authority:'consulta-somente-leitura',remittances:[{id:'fixture-remessa',members:[{slot:1,signatureStatus:'signed'}]}]};
+  if(founder)t.mock.method(globalThis,'fetch',async(url,init)=>{projectionReads++;assert.equal(url,'/api/comissoes-recebimento');assert.deepEqual(JSON.parse(init.body),{action:'backup-progress'});return Response.json(projection);});
   const session={workspaceId:ctx.workspaceId,email:ctx.email};
   const settings={workspaceId:ctx.workspaceId,rootFolderId:'fixture-root'};
   const old=Array.from({length:31},(_,i)=>({id:'old_'+i,name:'old_'+i,size:1,mimeType:'application/gzip'}));
@@ -28,8 +31,9 @@ test('actual backup export retains 30 originals, validates before delete, and re
   const firestore={doc:(_db,...p)=>p.join('/'),getDoc:async key=>snapshot(key),
     getDocs:async()=>{reads++;return {docs:[]};},setDoc:async(k,v)=>records.set(k,v),
     runTransaction:async(_db,fn)=>fn({get:async k=>snapshot(k),set:(k,v)=>records.set(k,v),delete:k=>records.delete(k)}),Timestamp:class{}};
-  const drive={ensureWorkspaceBackupFolder:async()=> 'fixture-backups',
-    uploadBackupBlob:async(_session,folder,blob,name,properties)=>{
+  const drive={ensureWorkspaceBackupFolder:async()=> 'fixture-backups',assertPrivateWorkspaceBackupFolder:async(_session,folder,root)=>{assert.equal(folder,'fixture-backups');assert.equal(root,'fixture-root');},
+    uploadBackupBlob:async(_session,folder,blob,name,properties,privateVisibility)=>{
+      assert.equal(privateVisibility,founder);
       uploads++;assert.equal(folder,'fixture-backups');assert.equal(properties.emprovexConsultRequested,'1');
       files.set('original_fixture',blob);events.push('upload');return {id:'original_fixture',name,size:blob.size,mimeType:blob.type};
     },
@@ -43,7 +47,7 @@ test('actual backup export retains 30 originals, validates before delete, and re
   const mod=load('lib/workspaceBackup.ts',{
     'firebase/firestore':firestore,'./firebase':{db:{}},'./operationalPaths':{
       operationalScopeFromContext:c=>c.workspaceId,operationalCollectionRef:(_,n)=>n,operationalSettingsDocRef:(_,n)=>n},
-    './nsIntegrity':{},'./workspaceBackupDrive':drive,'./workspaceBackupCopy':{
+    './nsIntegrity':{},'./hgesmWorkspace':{HGESM_WORKSPACE_ID:'hgesm-aprov',HGESM_UG:'160416'},'./workspaceBackupDrive':drive,'./workspaceBackupCopy':{
       isFounderBackupCopyScope:()=>true,getFounderBackupCopyDestination:async()=> 'fixture-consult',founderCopyReservation:()=>async()=>null},
     './backupConsultCopy.mjs':core,'./workspaceBackupCore.mjs':backupCore
   });
@@ -55,9 +59,10 @@ test('actual backup export retains 30 originals, validates before delete, and re
   const read=await mod.readWorkspaceBackupFromDrive(session,ctx,saved.file.id);
   assert.equal(read.payload.schemaVersion,1);
   assert.equal(read.payload.format,'emprovex-workspace-backup');
+  if(founder){assert.deepEqual(read.payload.receiptProgress,projection);assert.equal(projectionReads,1);}else assert.equal(read.payload.receiptProgress,undefined);
   const readsBefore=reads;
   await mod.copyExistingWorkspaceBackup({user,context:ctx,session,settings,fileId:saved.file.id});
-  assert.equal(reads,readsBefore);assert.equal(uploads,1);
+  assert.equal(reads,readsBefore);assert.equal(uploads,1);if(founder)assert.equal(projectionReads,1);
   assert.ok(files.has('consolidated_previous'));
   files.set(saved.file.id,new Blob(['corrupt']));
   await assert.rejects(mod.copyExistingWorkspaceBackup({user,context:ctx,session,settings,fileId:saved.file.id}),/JSON inválido/);

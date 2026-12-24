@@ -7,7 +7,8 @@ import {exchangeCode,renewGrant,secretStore,DRIVE_SCOPE} from '../lib/server/off
 import {blobToText,stableStringify,sha256Text} from '../lib/workspaceBackupCore.mjs';
 const scope={workspace:'fixture-aprov',ug:'000001',email:'fixture@example.test',uid:'fixture-founder',rootId:'fixture_root',folderId:'fixture_consult',grantVersion:'1'};
 const backups='fixture_backups',day='2026-12-06';
-function fixture({loseOriginal=false,loseCopy=false,badAccount=false,badFolder=false}={}){
+function fixture({loseOriginal=false,loseCopy=false,badAccount=false,badFolder=false,targetScope=scope,receiptProjection,failReceiptProjection=false}={}){
+ const scope=targetScope;
  let seq=0,lease=false,reads=0,uploads=0,copies=0;const records=new Map(),files=new Map(),payloads=new Map(),reservations=new Map();
  const folder=(id,name,parent,role)=>({id,name,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,trashed:false,parents:parent?[parent]:[],capabilities:{canAddChildren:true},appProperties:{ownerApp:'EMPROVEX',emprovexWorkspaceId:scope.workspace,emprovexFolderRole:role}});
  files.set(scope.rootId,folder(scope.rootId,'EMPROVEX',null,'root'));
@@ -23,6 +24,7 @@ function fixture({loseOriginal=false,loseCopy=false,badAccount=false,badFolder=f
   acquireLease:async()=>{if(lease)throw Error('BUSY');lease=true;return {leaseId:'fixture'};},releaseLease:async()=>{lease=false;},
   readCollection:async name=>{reads++;return name==='empenhos'?[{id:'fixture-ne',data:{value:17.25,at:{__emprovexType:'timestamp',seconds:100,nanoseconds:123456789}}}]:[];},
   readSettings:async()=>[{id:'termoRecebimentoCounter',data:{currentNumber:1}}],
+  readReceiptProgress:async commissions=>{assert.deepEqual(commissions,[]);if(failReceiptProjection)throw Error('fixture');return receiptProjection;},
   claimCopy:async({sourceId,candidateId})=>{if(!reservations.has(sourceId)&&candidateId)reservations.set(sourceId,candidateId);return reservations.get(sourceId)||null;}
  };
  const response=(v,status=200)=>Response.json(v,{status});
@@ -138,4 +140,20 @@ test('authorization diagnostics use fixed stages and allowlisted codes, never ra
  for(const stage of ['founder-live-check','config-and-state','oauth-exchange','oauth-renewal','workspace-scope','drive-folders','secret-write','state-write'])assert.ok(route.includes("stage='"+stage+"'"));
  assert.match(route,/safeCodes\.has\(e\.message\)\?e\.message:'UNCLASSIFIED'/);
  assert.match(route,/console\.warn\(JSON\.stringify\(\{event:'emprovex-offline-authorization-failed',stage,code\}\)\)/);
+});
+
+test('founder nightly backup includes consultation-only receipt progress, same signed payload copy; if unavailable the core backup survives explicitly marked',async()=>{
+ const targetScope={...scope,workspace:'hgesm-aprov',ug:'160416'};
+ const projection={schemaVersion:1,status:'complete',generatedAt:'2026-12-24T18:00:00Z',scope:{workspaceId:'hgesm-aprov',ug:'160416'},authority:'consulta-somente-leitura',remittances:[{id:'fixture-remessa'}]};
+ for(const failReceiptProjection of [false,true]){
+  const f=fixture({targetScope,receiptProjection:projection,failReceiptProjection});
+  const r=await runOfflineBackup(f);
+  const bytes=f.payloads.get(r.sourceId);
+  assert.deepEqual(bytes,f.payloads.get(r.copyId));
+  const env=JSON.parse(await blobToText(new Blob([bytes])));
+  assert.equal(env.payload.receiptProgress.status,failReceiptProjection?'unavailable':'complete');
+  assert.equal(env.integrity.sha256,await sha256Text(stableStringify(env.payload)));
+  assert.deepEqual(Object.keys(env.payload.collections).sort(),[...COLLECTIONS].sort());
+  assert.equal(env.payload.statistics.recordCount,2);
+ }
 });

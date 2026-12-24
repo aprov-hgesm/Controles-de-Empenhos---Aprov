@@ -102,3 +102,5 @@ import './receipt-pilot-designations.test.mjs';
 import "./receipt-pilot-designation-presentation.test.mjs";
 
 import "./receipt-pilot-declaration-speed.test.mjs";
+
+import "./receipt-pilot-backup-progress.test.mjs";

@@ -1,0 +1,30 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {sealHashedManifest} from '../lib/server/receipt-pilot/domain.mjs';
+import {projectReceiptProgress,unavailableReceiptProgress,isReceiptProgressScope} from '../lib/server/receipt-pilot/backupProgress.mjs';
+const h='a'.repeat(64);
+const member={memberId:'member1',name:'Homologador fictício',legalName:'Private legal name',role:'Campo de teste',email:'secret@example.invalid'};
+const now=new Date('2026-12-24T18:00:00Z');
+const sealed=sealHashedManifest({batchId:'batch1',version:1,records:[{termId:'term1',invoiceId:'inv1',originalPdfHash:h,termPdfHash:h,snapshot:{nf:'NF1',ne:'NE1',supplier:'Fornecedor',items:[{description:'private item'}]}}],members:[member],realInvoiceTest:true});
+const batch={...sealed,createdAt:now.getTime()-5000,synthetic:true,commissionId:'commission1',createdBy:'private-uid',firstInvitedAt:now.getTime()-4000,memberStates:{member1:{inviteHash:h,inviteEmail:'secret@example.invalid',inviteExpiresAt:now.getTime()+60000,time:now.getTime()-2000,signatureHash:h,govStatus:'archived',declarationReady:true,receiptStatus:'sent',uid:'private-uid',drawing:'private-drawing',archiveHash:h}},fileRefs:{term1:{current:{id:'private-drive-id'}}}};
+test('backup status reads one sealed batch, exposes only consultation metadata, never secrets or signature records',async()=>{
+ const out=await projectReceiptProgress([{id:'batch1',data:batch}],()=>{throw Error('No extra member record reads');},now);
+ assert.equal(out.status,'complete');assert.equal(out.authority,'consulta-somente-leitura');
+ const r=out.remittances[0];assert.equal(r.mode,'real-invoice-homologation');assert.equal(r.linksIssued,true);assert.equal(r.documents[0].nf,'NF1');
+ assert.equal(r.members[0].signatureStatus,'signed');assert.equal(r.members[0].govStatus,'archived');assert.equal(r.members[0].linkStatus,'issued');
+ assert.doesNotMatch(JSON.stringify(out),/secret@example|private-uid|private-drawing|private-drive-id|private item|Private legal name|inviteHash|manifestHash|signatureHash|archiveHash/);
+ const expired=await projectReceiptProgress([{id:'batch1',data:batch}],()=>{},new Date(now.getTime()+120000));assert.equal(expired.remittances[0].members[0].linkStatus,'expired');
+ const closed=await projectReceiptProgress([{id:'batch1',data:{...batch,supersededBy:'closed'}}],()=>{},now);assert.equal(closed.remittances[0].members[0].linkStatus,'revoked');
+ assert.equal(unavailableReceiptProgress(now).status,'unavailable');assert.equal(isReceiptProgressScope('another','160416'),false);
+ await assert.rejects(projectReceiptProgress([{id:'batch1',data:{...batch,manifestHash:'invalid'}}],()=>{},now),/PROGRESS_SOURCE_INVALID/);
+});
+test('the new backup action is founder-authenticated, projection never participates in missing-only restore',()=>{
+ const service=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
+ const backup=readFileSync('lib/workspaceBackup.ts','utf8');
+ const rn=service.slice(service.indexOf("case 'backup-progress'"),service.indexOf("case 'designation-emails'"));
+ assert.match(rn,/await admin\(req\)/);assert.match(rn,/projectReceiptProgress/);
+ assert.match(backup,/assertPrivateWorkspaceBackupFolder\(session,folderId,settings.rootFolderId\)/);
+ assert.match(backup,/body:JSON.stringify\(\{action:'backup-progress'\}\)/);
+ assert.doesNotMatch(backup.slice(backup.indexOf('export async function restoreWorkspaceBackupMissingOnly')),/receiptProgress/);
+});

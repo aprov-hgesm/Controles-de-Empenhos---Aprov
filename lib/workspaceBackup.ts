@@ -34,12 +34,14 @@ import {
   copyWorkspaceBackupBinary,
   deleteBackupFile,
   ensureWorkspaceBackupFolder,
+  assertPrivateWorkspaceBackupFolder,
   fetchBackupBlob,
   listWorkspaceBackupFiles,
   uploadBackupBlob,
   type WorkspaceBackupDriveFile,
 } from './workspaceBackupDrive';
 
+import { HGESM_WORKSPACE_ID, HGESM_UG } from './hgesmWorkspace';
 import { isFounderBackupCopyScope, getFounderBackupCopyDestination, founderCopyReservation } from './workspaceBackupCopy';
 import { COPY_REQUEST_PROPERTY } from './backupConsultCopy.mjs';
 import { assembleBackupPayload, envelopeForPayload as buildBackupEnvelope, stableStringify, sha256Text, gzipText, blobToText } from './workspaceBackupCore.mjs';
@@ -100,6 +102,8 @@ export interface WorkspaceBackupPayload {
   };
   collections: Record<(typeof WORKSPACE_BACKUP_COLLECTIONS)[number], BackupDocument[]>;
   settings: BackupDocument[];
+  // Read-only, sanitized operations projection; deliberately excluded from restore.
+  receiptProgress?: BackupJsonValue;
   statistics: {
     recordCount: number;
     collectionCounts: Record<string, number>;
@@ -481,6 +485,19 @@ export async function createWorkspaceBackup(input: {
     } satisfies WorkspaceBackupStatus, { merge: false });
 
     const payload = await buildPayload(user, context);
+    const folderId = await ensureWorkspaceBackupFolder(session, settings.rootFolderId);
+    const receiptScope=context.workspaceId===HGESM_WORKSPACE_ID&&context.ug===HGESM_UG&&isFounderBackupCopyScope(user,context,session,settings);
+    if(receiptScope){
+      const unavailable={schemaVersion:1,status:'unavailable',generatedAt:new Date().toISOString(),scope:{workspaceId:HGESM_WORKSPACE_ID,ug:HGESM_UG},authority:'consulta-somente-leitura',remittances:[]};
+      try{
+        await assertPrivateWorkspaceBackupFolder(session,folderId,settings.rootFolderId);
+        const res=await fetch('/api/comissoes-recebimento',{method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(30000),body:JSON.stringify({action:'backup-progress'})});
+        if(!res.ok)throw new Error('Projeção de Comissões indisponível.');
+        const projection=await res.json();
+        if(projection.schemaVersion!==1||projection.status!=='complete'||projection.authority!=='consulta-somente-leitura'||projection.scope?.workspaceId!==context.workspaceId||projection.scope?.ug!==context.ug||!Array.isArray(projection.remittances))throw new Error('Projeção de Comissões inválida.');
+        payload.receiptProgress=projection as BackupJsonValue;
+      }catch{payload.receiptProgress=unavailable;}
+    }
     const envelope = await envelopeForPayload(payload);
     const serialized = stableStringify(envelope);
     const blob = await gzipText(serialized);
@@ -488,7 +505,6 @@ export async function createWorkspaceBackup(input: {
     const timestamp = payload.createdAt.replace(/[-:.]/g, '').replace('Z', 'Z');
     const fileName = `emprovex-backup-${context.ug || context.workspaceId}-${timestamp}.${isGzip ? 'json.gz' : 'json'}`;
 
-    const folderId = await ensureWorkspaceBackupFolder(session, settings.rootFolderId);
     const file = await uploadBackupBlob(
       session,
       folderId,
@@ -501,7 +517,8 @@ export async function createWorkspaceBackup(input: {
         createdAt: payload.createdAt,
         ...(trigger === 'manual' && input.consultCopyRequested && isFounderBackupCopyScope(user, context, session, settings)
           ? { [COPY_REQUEST_PROPERTY]: '1' } : {}),
-      }
+      },
+      receiptScope
     );
 
     const verified = await readWorkspaceBackupFromDrive(session, context, file.id);

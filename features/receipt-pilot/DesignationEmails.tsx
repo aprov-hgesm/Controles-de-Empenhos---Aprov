@@ -25,6 +25,7 @@ export function DesignationEmails({user,commission,showToast}:{user:User;commiss
   return()=>{active=false;};
  },[user,commission.id]);
  async function load(){setBusy('load');setError('');setSuccess('');setEditing(true);try{loadResult(await requestPilot(user,{action:'designation-emails',commissionId:commission.id},false,false,25000));}catch(e){const message=e instanceof Error?e.message:'Não foi possível consultar os e-mails.';setError(message);showToast(message,'error',5000);}finally{setBusy(null);}}
+ function startEditing(){if(saved){setDraft(saved.emails);setEditing(true);setError('');setSuccess('');}else void load();}
  async function save(){if(!saved||invalid||duplicate||busy)return;setBusy('save');setError('');setSuccess('');try{
   const result=await requestPilot(user,{action:'designation-save',commissionId:commission.id,revision:saved.revision,version:saved.version,emails:normalized},false,false,40000);
   if(!result.saved)throw new Error('Gravação não confirmada. Atualize antes de tentar novamente.');
@@ -33,7 +34,7 @@ export function DesignationEmails({user,commission,showToast}:{user:User;commiss
  return <section className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 space-y-3 sm:p-4">
   <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h5 className="flex items-center gap-2 text-sm font-extrabold text-[#0b1c30]"><Mail size={17} className="text-[#00288e]"/> Composição e contas Google</h5><p className="mt-1 text-xs text-slate-600">E-mails individuais, opcionais no cadastro; necessários para emitir links de assinatura, inclusive em homologação.</p></div>
    {count!==undefined&&<Badge tone={count===members.length?'success':'pending'}>{count}/{members.length} cadastrados</Badge>}
-   {!editing&&<button type="button" className={secondary+' cursor-pointer active:scale-[.98] transition-all'} disabled={!!busy} onClick={load}><Pencil size={15}/> {saved?'Editar e-mails':'Consultar ou editar e-mails'}</button>}
+   {!editing&&<button type="button" className={secondary+' cursor-pointer active:scale-[.98] transition-all'} disabled={!!busy} onClick={startEditing}><Pencil size={15}/> {saved?'Editar e-mails':'Consultar ou editar e-mails'}</button>}
   </div>
   {busy==='load'&&<p role="status" className="flex gap-2 text-sm text-slate-600"><Loader2 size={16} className="animate-spin"/> Consultando e-mails...</p>}
   {editing&&saved&&<div className="space-y-3">
