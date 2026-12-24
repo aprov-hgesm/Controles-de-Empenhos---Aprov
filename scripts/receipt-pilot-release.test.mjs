@@ -47,14 +47,16 @@ test('read-only deployment preflight requires actual Google-signed token, exact 
 
 test('Cloud Run maps only six dedicated versioned secrets, never reads payloads, stage and promotion preflight are mandatory',()=>{
  const activation=JSON.parse(readFileSync('ops/cloud-run/receipt-pilot.json','utf8'));
- assert.equal(activation.mode,'founder-synthetic-only');
+ assert.equal(activation.mode,'founder-institutional');
  assert.equal(activation.enabled,true);
  const stage=readFileSync('.github/workflows/emprovex-cloud-run-stage.yml','utf8');
  const promote=readFileSync('.github/workflows/emprovex-cloud-run-promote.yml','utf8');
  assert.equal((stage.match(/"EMPROVEX_RECEIPT_[A-Z_]+=emprovex-receipt-[a-z-]+:1"/g)||[]).length,6);
  assert.match(stage,/--update-secrets=/);
  assert.doesNotMatch(stage,/secrets versions access/);
- assert.match(stage,/EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED=0/);
+ assert.match(stage,/EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED=\$receipt_designated/);
+ assert.match(stage,/receipt_designated=1/);
+ assert.equal(allowPilotBatch(true,{designated:true}),false);
  assert.match(stage,/EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED=0/);
  assert.match(stage,/--no-traffic/);
  assert.match(stage,/receipt-ready\.json/);

@@ -26,7 +26,7 @@ export function InvoiceReceiptCard({invoice,receipt,user,onNotify,onRefresh}:{in
   }catch(e){target?.close();onNotify(e instanceof Error?e.message:'PDF indisponível.','error');onRefresh?.();}
   finally{setBusy(null);}
  };
- const complete=receipt.allSigned&&receipt.allConfirmed;
+ const complete=receipt.allSigned&&receipt.allConfirmed&&(receipt.synthetic||receipt.allDeclarations);
  const status=receipt.hasException?'Atenção: ressalva ou devolução':complete?(receipt.synthetic?'Homologação completa':'Comissão completa'):receipt.linksIssued?'Aguardando assinaturas':'Remessa preparada · links pendentes';
  const icon=(action:Action,Icon:typeof Eye)=>busy===action?<Loader2 className="h-4 w-4 animate-spin"/>:<Icon className="h-4 w-4"/>;
  return <section data-testid="nf-remessa-signatures" className="mt-2 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -37,6 +37,6 @@ export function InvoiceReceiptCard({invoice,receipt,user,onNotify,onRefresh}:{in
    {receipt.synthetic&&<p className="text-[11px] font-semibold text-amber-800">Somente homologação. Não utilizar para liquidação/SPED.</p>}
    {!receipt.synthetic&&!receipt.allDeclarations&&<p className="text-[11px] font-semibold text-amber-800">Confirmações Gov.br pendentes. Não encaminhar como concluído.</p>}
   </div>
-  <div className="flex flex-wrap gap-1.5 shrink-0"><button className={secondary} disabled={busy!==null||!receipt.synthetic} onClick={()=>void run('signed-view')}>{icon('signed-view',Eye)} Visualizar</button><button className={primary} disabled={busy!==null||!receipt.synthetic} onClick={()=>void run('signed-download')}>{icon('signed-download',Download)} {receipt.signed>0?'Baixar consolidado assinado':'Baixar consolidado de teste'}</button></div>
+  <div className="flex flex-wrap gap-1.5 shrink-0"><button className={secondary} disabled={busy!==null} onClick={()=>void run('signed-view')}>{icon('signed-view',Eye)} Visualizar</button><button className={primary} disabled={busy!==null} onClick={()=>void run('signed-download')}>{icon('signed-download',Download)} {complete?'Baixar consolidado assinado':receipt.synthetic?'Baixar consolidado de teste':'Baixar via atual'}</button></div>
  </section>;
 }

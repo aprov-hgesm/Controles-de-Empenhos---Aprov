@@ -5,7 +5,7 @@ import type {Comissao} from '@/lib/types';
 import {Mail, Pencil, Save, Loader2, RefreshCw, CheckCircle2, AlertCircle, X} from 'lucide-react';
 import {requestPilot} from './client';
 import {Badge,receiptButton as primary,receiptSecondary as secondary,receiptField as field} from './ReceiptUi';
-type Saved={revision:string;version:string|null;emails:string[];needsSave?:boolean};
+type Saved={revision:string;version:string|null;emails:string[];needsSave?:boolean;official?:boolean};
 export function DesignationEmails({user,commission,showToast}:{user:User;commission:Comissao;showToast:(message:string,type?:'success'|'error'|'info',durationMs?:number)=>void}){
  const members=[commission.presidente,...commission.auxiliares];
  const [saved,setSaved]=useState<Saved|null>(null),[draft,setDraft]=useState<string[]>([]),[busy,setBusy]=useState<'load'|'save'|null>(null),[editing,setEditing]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
@@ -32,14 +32,14 @@ export function DesignationEmails({user,commission,showToast}:{user:User;commiss
   loadResult(result);setEditing(false);setSuccess('E-mails salvos e confirmados. Nenhum convite foi enviado.');showToast('E-mails salvos e confirmados. Nenhum convite foi enviado.','success',5000);
  }catch(e){const message=e instanceof Error?e.message:'Não foi possível salvar os e-mails.';setError(message);showToast(message,'error',5000);}finally{setBusy(null);}}
  return <section className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 space-y-3 sm:p-4">
-  <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h5 className="flex items-center gap-2 text-sm font-extrabold text-[#0b1c30]"><Mail size={17} className="text-[#00288e]"/> Composição e contas Google</h5><p className="mt-1 text-xs text-slate-600">E-mails individuais, opcionais no cadastro; necessários para emitir links de assinatura, inclusive em homologação.</p></div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h5 className="flex items-center gap-2 text-sm font-extrabold text-[#0b1c30]"><Mail size={17} className="text-[#00288e]"/> Composição e contas Google</h5><p className="mt-1 text-xs text-slate-600">E-mails individuais, opcionais no cadastro; necessários para emitir links de assinatura.</p></div>
    {count!==undefined&&<Badge tone={count===members.length?'success':'pending'}>{count}/{members.length} cadastrados</Badge>}
    {!editing&&<button type="button" className={secondary+' cursor-pointer active:scale-[.98] transition-all'} disabled={!!busy} onClick={startEditing}><Pencil size={15}/> {saved?'Editar e-mails':'Consultar ou editar e-mails'}</button>}
   </div>
   {busy==='load'&&<p role="status" className="flex gap-2 text-sm text-slate-600"><Loader2 size={16} className="animate-spin"/> Consultando e-mails...</p>}
   {editing&&saved&&<div className="space-y-3">
-    <p className="text-xs text-slate-600">Se alterar uma conta de uma homologação ativa, encerre a remessa e crie outra. Os links anteriores deixarão de funcionar para todos os membros dessa remessa.</p>
-    {saved.needsSave&&<p className="text-xs font-semibold text-amber-800">Contas recuperadas da designação anterior para os membros mantidos. Confirme e salve nesta composição.</p>}
+    <p className="text-xs text-slate-600">Cadastre a conta Google pessoal real de cada membro. Alterar uma conta invalida os convites vinculados à composição anterior; as assinaturas já registradas permanecem no histórico.</p>
+    {saved.needsSave&&<p className="text-xs font-semibold text-amber-800">Confirme e salve as contas individuais dos membros desta composição.</p>}
     <div className="grid gap-2 lg:grid-cols-2">{members.map((m,i)=><label className="block rounded-xl border border-slate-200 bg-white p-3 shadow-sm" key={i}><span className="block text-[10px] font-bold uppercase tracking-wider text-[#00288e]">{i===0?'Presidente':i+'º auxiliar'}</span><span className="block text-sm font-bold text-slate-800 break-words">{m.postoGraduacao} {m.nomeCompleto}</span><input aria-label={'E-mail Google de '+m.nomeCompleto} type="email" autoComplete="off" inputMode="email" spellCheck={false} disabled={!!busy} className={field+' mt-2'} placeholder="nome@gmail.com (opcional)" value={draft[i]||''} onChange={e=>{const v=e.target.value;setDraft(old=>Array.from({length:members.length},(_,j)=>j===i?v:old[j]||''));setSuccess('');}}/></label>)}</div>
     {invalid&&<p role="alert" className="text-xs font-semibold text-rose-700">Confira o formato dos e-mails preenchidos.</p>}
     {duplicate&&<p role="alert" className="text-xs font-semibold text-rose-700">Cada membro precisa de uma conta Google diferente.</p>}

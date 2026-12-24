@@ -155,6 +155,11 @@ jobs:
           receipt="$(jq -r '[.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_ENABLED") | .value][0] // "0"' "${RUNNER_TEMP}/candidate.json")"
           [[ "$receipt" == "0" || "$receipt" == "1" ]] || exit 1
           echo "RECEIPT_PILOT_ACTIVE=$receipt" >> "${GITHUB_ENV}"
+          designated="$(jq -r '[.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED") | .value][0] // "0"' "${RUNNER_TEMP}/candidate.json")"
+          [[ "$designated" == "0" || "$designated" == "1" ]] || exit 1
+          mode=founder-synthetic-only
+          if [[ "$designated" == "1" ]]; then mode=founder-institutional; fi
+          echo "RECEIPT_MODE=$mode" >> "${GITHUB_ENV}"
           if [[ "$receipt" == "1" ]]; then
             preview="$(jq -r --arg rev "${REQUESTED_REVISION}" '[.status.traffic[]? | select(.revisionName==$rev and .tag!=null) | .url][0] // empty' "${RUNNER_TEMP}/before.json")"
             [[ "$preview" == https://* ]] || exit 1
@@ -183,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           curl -fSs --max-time 90 -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "${RECEIPT_PREVIEW_URL}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-ready.json"
-          jq -e --arg revision "$REQUESTED_REVISION" '.ready==true and .scope=="founder-synthetic-only" and .drive=="private" and .gmail=="verified" and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
+          jq -e --arg revision "$REQUESTED_REVISION" --arg mode "$RECEIPT_MODE" '.ready==true and .scope==$mode and .drive=="private" and (.gmail=="verified" or ($mode=="founder-institutional" and .gmail=="institutional-not-configured")) and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
 
       - name: Promote traffic, verify live health, and roll back on ANY failure
         shell: bash
@@ -255,7 +260,7 @@ jobs:
             grep -q 'Verificação de assinatura' "${RUNNER_TEMP}/receipt-page.html"
             [[ "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "https://${DOMAIN}/api/ops/receipt-pilot-preflight")" == 401 ]]
             curl -fSs --max-time 90 --resolve "${DOMAIN}:443:${HOSTING_IP}" -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "https://${DOMAIN}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-live.json"
-            jq -e --arg revision "$REQUESTED_REVISION" '.ready==true and .scope=="founder-synthetic-only" and .drive=="private" and .gmail=="verified" and .revision==$revision' "${RUNNER_TEMP}/receipt-live.json" >/dev/null
+            jq -e --arg revision "$REQUESTED_REVISION" --arg mode "$RECEIPT_MODE" '.ready==true and .scope==$mode and .drive=="private" and (.gmail=="verified" or ($mode=="founder-institutional" and .gmail=="institutional-not-configured")) and .revision==$revision' "${RUNNER_TEMP}/receipt-live.json" >/dev/null
           fi
           finished=1
           trap - EXIT
