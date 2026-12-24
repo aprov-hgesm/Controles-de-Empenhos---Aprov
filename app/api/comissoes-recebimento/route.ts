@@ -19,7 +19,7 @@ async function boundedJson(req:Request){
 export async function POST(req:Request){
   try{
     const body=await boundedJson(req);
-    if(body.action==='verify-public'){
+    if(body.action==='verify-public'||body.action==='verify-public-declaration'){
       if(Object.keys(body).length!==2||typeof body.code!=='string'||!/^[a-f0-9]{64}$/.test(body.code))throw new FiscalError(404,'Registro indisponível.');
       const context=createRequestSecurityContext(req,'receipt-public-verification');
       enforceBestEffortBurstLimit(context,context.clientKey,30);

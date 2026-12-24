@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FiscalFirestore,FiscalTransaction,FiscalError,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
 import { verifyReceiptPilotFounder,verifyReceiptPilotGoogleIdentity,bindReceiptPilotSigner } from './identity';
-import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicVerificationRecord } from './domain.mjs';
+import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicDeclarationRef, publicVerificationRecord } from './domain.mjs';
 import { assertRequestOrigin, normalizeDrawing, normalizeDecisions } from './passkey.mjs';
 import { generateTerm,consolidateTerm,buildTestConsolidatedBase,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
 import { receiptDrive,type DriveRef } from './drive';
+import {CONSOLIDATED_RENDERER_VERSION,receiptPdfRevision} from './pdfRevision.mjs';
 import type { Invoice, Empenho, Comissao, InvoicePdfDocument } from '../../types';
 import { getInvoiceOperationalLocation } from '../../invoiceHotHistory';
 import { classRequiresTermoRecebimento, mergeEmpenhoClassDefinitions } from '../../empenhoClasses';
@@ -35,7 +36,7 @@ const membersOf=(b:Data):Data[]=>b.manifest.members||[];
 const memberState=(b:Data,id:string):Data=>b.memberStates?.[id]||{};
 const memberPath=(db:FiscalFirestore,b:Data,id:string)=>db.path('receiptPilotMemberSignatures',declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId:id}));
 const declarationPath=(db:FiscalFirestore,b:Data,id:string)=>db.path('receiptPilotDeclarations',declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId:id}));
-const signatureSet=(b:Data)=>hash(canonicalJson(membersOf(b).map(m=>[m.memberId,memberState(b,m.memberId).signatureHash||null,memberState(b,m.memberId).revokedAt||null])));
+const signatureSet=(b:Data)=>receiptPdfRevision(membersOf(b),b.memberStates||{},{rendererVersion:b.pdfRendererVersion,synthetic:b.synthetic===true,closed:!!b.supersededBy});
 const completePdfs=(b:Data)=>b.manifest.documents.every((d:Data)=>b.fileRefs[d.termId]?.revision===signatureSet(b));
 const publicBatch=(b:Data,memberId?:string)=>({id:b.manifest.batchId,supersededBy:b.supersededBy||null,supersedes:b.supersedes||null,commissionId:b.commissionId||null,version:b.manifest.version,createdAt:b.createdAt,manifestHash:b.manifestHash,linksIssued:receiptLinksIssued(b),
   documents:b.manifest.documents.map((d:Data)=>({termId:d.termId,invoiceId:d.invoiceId,snapshot:d.snapshot})),declaration:b.manifest.declaration,
@@ -173,10 +174,10 @@ export async function createBatch(req:Request,body:Data) {
   const records:{termId:string;invoiceId:string;originalPdfHash:string;termPdfHash:string;snapshot:Snapshot}[]=[],fileRefs:Data={};
   const drive=await receiptDrive();
   async function prepare(termId:string,invoiceId:string,snapshot:Snapshot,originalPdf:Uint8Array,termPdf:Uint8Array){
-    const initialRevision=hash(canonicalJson(members.map(m=>[m.memberId,null,null])));
+    const initialRevision=receiptPdfRevision(members,{}, {rendererVersion:CONSOLIDATED_RENDERER_VERSION});
     const original=await drive.write(hash(batchId+':'+termId+':original'),originalPdf);
     const term=await drive.write(hash(batchId+':'+termId+':base'),termPdf);
-    const rendered=await consolidateTerm(termPdf,{batchId,version,termId,termHash:term.sha256},members as any,{});
+    const rendered=await consolidateTerm(termPdf,{batchId,version,termId,termHash:term.sha256,vistoResponsavel:snapshot.vistoResponsavel},members as any,{});
     const current=await drive.write(hash(batchId+':'+termId+':'+initialRevision),rendered);
     fileRefs[termId]={original,term,current,revision:initialRevision};
     records.push({termId,invoiceId,originalPdfHash:original.sha256,termPdfHash:term.sha256,snapshot});
@@ -220,7 +221,7 @@ export async function createBatch(req:Request,body:Data) {
       const location=getInvoiceOperationalLocation(invoice);
       if(realInvoiceTest)requireFiscal(location==='APROVISIONAMENTO',409,'Homologação: selecione NFs ainda no Aprovisionamento.');
       const snapshot:Snapshot={sourceFingerprint:receiptSourceFingerprint(invoice,empenho),nf:text(invoice.id)+(invoice.fiscalSeries?' / '+invoice.fiscalSeries:''),ne:text(empenho.id),supplier:text(empenho.supplier),
-        date:text(invoice.issueDate),total:number(invoice.totalValue),...(empenho.date?{neDate:text(empenho.date)}:{}),neTotal:empenho.items.reduce((sum,item)=>sum+number(item.quantity)*number(item.unitPrice),0),invoiceSupplier:text(invoice.supplier||empenho.supplier),...(invoice.termoNumero?{receiptNumber:invoice.termoNumero}:{}),...(invoice.termoEmissaoDate&&/^\d{4}/.test(invoice.termoEmissaoDate)?{receiptYear:Number(invoice.termoEmissaoDate.slice(0,4))}:{}),commission:realInvoiceTest?'Homologação de '+members.length+' campos — nenhuma representação oficial':text(names(c),800),bi:realInvoiceTest?'SEM ATESTE OFICIAL':text(c.boletimNumero+' — '+c.boletimData),
+        date:text(invoice.issueDate),total:number(invoice.totalValue),...(empenho.date?{neDate:text(empenho.date)}:{}),neTotal:empenho.items.reduce((sum,item)=>sum+number(item.quantity)*number(item.unitPrice),0),invoiceSupplier:text(invoice.supplier||empenho.supplier),...(invoice.termoNumero?{receiptNumber:invoice.termoNumero}:{}),...(invoice.termoEmissaoDate&&/^\d{4}/.test(invoice.termoEmissaoDate)?{receiptYear:Number(invoice.termoEmissaoDate.slice(0,4))}:{}),commission:realInvoiceTest?'Homologação de '+members.length+' campos — nenhuma representação oficial':text(names(c),800),bi:realInvoiceTest?'SEM ATESTE OFICIAL':text(c.boletimNumero+' — '+c.boletimData),vistoResponsavel:c.vistoResponsavel==='ORDENADOR_DESPESAS'?'ORDENADOR_DESPESAS':'FISCAL_ADMINISTRATIVO',
         items:invoice.items.map(i=>{const item=empenho.items.find(x=>x.id===i.itemId);requireFiscal(item,409,'Item sem vínculo no empenho.');
           return {description:text(item.name),unit:text(item.unit),quantity:number(i.quantity),unitPrice:number(item.unitPrice),total:number(i.subtotal),code:item.itemCompraNumber||item.id};})};
       requireFiscal(realInvoiceTest||c.mesReferencia===(location==='APROVISIONAMENTO'?sendDate:invoice.comissaoDate||sendDate).slice(0,7),409,'Comissão de outro período.');
@@ -247,7 +248,7 @@ export async function createBatch(req:Request,body:Data) {
     for(const lock of locks)tx.put(lock,{batchId,version});
     // Preparation reserves documents; location is untouched until a link is issued.
     if(previousPath&&old)tx.put(previousPath,{...old.data,supersededBy:batchId,supersededAt:Date.now()});
-    const batch={...sealed,createdAt:Date.now(),createdBy:identity.uid,synthetic,fileRefs,memberStates:{},commissionId:synthetic&&!realInvoiceTest?null:commissionId,supersedes:previous?.manifest.batchId||null};
+    const batch={...sealed,pdfRendererVersion:CONSOLIDATED_RENDERER_VERSION,createdAt:Date.now(),createdBy:identity.uid,synthetic,fileRefs,memberStates:{},commissionId:synthetic&&!realInvoiceTest?null:commissionId,supersedes:previous?.manifest.batchId||null};
     checkFirestoreSize(batch);tx.put(path,batch);requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
   });
   return {id:batchId};
@@ -461,7 +462,7 @@ async function finalizePdfs(req:Request,body:Data){
    const s=await loadSignature(db,b,member.memberId),i=b.manifest.documents.findIndex((d:Data)=>d.termId===target.termId);
    evidence[member.memberId]={name:s.name,role:s.role,time:s.time,key:s.keys[i],strokes:JSON.parse(s.drawingJson),outcome:s.decisions[i],manifestHash:b.manifestHash,drawingHash:s.drawingHash,method:s.method,revoked:!!memberState(b,member.memberId).revokedAt};
  }
- const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash},membersOf(b) as any,evidence);
+ const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash,vistoResponsavel:target.snapshot.vistoResponsavel},membersOf(b) as any,evidence);
  const file=await drive.write(hash(b.manifest.batchId+':'+target.termId+':'+revision),bytes),rp=db.path('receiptPilotPdfRevisions',hash(b.manifest.batchId+':'+target.termId+':'+revision));
  return db.transaction(async tx=>{
    const [current,prior]=await tx.getMany([path,rp]),latest=verifyBatch(current?.data);
@@ -469,7 +470,7 @@ async function finalizePdfs(req:Request,body:Data){
    if(latest.fileRefs[target.termId].revision===revision)return {ready:completePdfs(latest)};
    requireFiscal(!prior,409,'Revisão divergente.');
    tx.put(rp,{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,revision,file,previous:latest.fileRefs[target.termId].current,createdAt:Date.now()});
-   const next={...latest,fileRefs:{...latest.fileRefs,[target.termId]:{...latest.fileRefs[target.termId],current:file,revision}}};
+   const next={...latest,...(latest.synthetic===true?{pdfRendererVersion:CONSOLIDATED_RENDERER_VERSION}:{}),fileRefs:{...latest.fileRefs,[target.termId]:{...latest.fileRefs[target.termId],current:file,revision}}};
    checkFirestoreSize(next);tx.put(path,next);
    return {ready:completePdfs(next),termId:target.termId};
  });
@@ -504,7 +505,7 @@ async function getPdf(req:Request,body:Data){
 }
 async function verifyEvidence(req:Request,body:Data){
  requireFiscal(typeof body.code==='string'&&/^[a-f0-9]{64}$/.test(body.code),404,'Código indisponível.');
- const publicOnly=body.action==='verify-public';
+ const publicOnly=body.action==='verify-public'||body.action==='verify-public-declaration';
  let db:FiscalFirestore,authorizedFounder=false,google:any;
  if(publicOnly){db=await FiscalFirestore.open(scope(process.env.PRISMA_FUNDADOR_UID!));await activeScope(db);}
  else {try{({db}=await admin(req));authorizedFounder=true;}
@@ -519,7 +520,17 @@ async function verifyEvidence(req:Request,body:Data){
  const termIndex=b.manifest.documents.findIndex((doc:Data)=>doc.termId===e.termId);
  requireFiscal(e.signatureHash===state.signatureHash&&sig.keys[termIndex]===e.key&&canonicalJson(sig.decisions[termIndex])===canonicalJson(e.outcome)&&sig.name===e.name&&sig.role===e.role&&sig.time===e.time&&sig.method===e.method&&sig.declarationHash===e.declarationHash&&sig.drawingHash===e.drawingHash&&sig.decisionsHash===e.decisionsHash&&(!d||d.id===e.declarationId&&d.keys.includes(e.key)&&d.signatureHash===state.signatureHash),409,'Vínculo da declaração divergente.');
  if(declarationArchived(d))requireFiscal(d?.archive?.sha256===state.archiveHash,409,'Declaração arquivada divergente.');
- if(publicOnly)return publicVerificationRecord(e,b,state,d);
+ if(body.action==='verify-public')return publicVerificationRecord(e,b,state,d);
+ if(body.action==='verify-public-declaration'){
+   const ref=publicDeclarationRef(e,b,state,d);
+   requireFiscal(ref,404,'Declaração assinada indisponível, pendente ou revogada.');
+   const bytes=await (await receiptDrive()).read(ref);
+   // A withdrawal, replacement or revocation during Drive delivery must not disclose the old PDF.
+   const [latestRecord,latestDeclaration]=await Promise.all([db.get(lookup(db,'receiptPilotBatches',e.batchId)),db.get(declarationPath(db,b,e.memberId))]);
+   const latest=verifyBatch(latestRecord?.data),current=publicDeclarationRef(e,latest,memberState(latest,e.memberId),latestDeclaration?.data);
+   requireFiscal(current&&canonicalJson(current)===canonicalJson(ref),404,'Declaração assinada indisponível, pendente ou revogada.');
+   return pdfResponse(bytes,'Declaracao_Gov_br_assinada.pdf');
+ }
  const archived=declarationArchived(d)&&!state.revokedAt;
  if(body.action==='verify-declaration'){
    requireFiscal(archived&&d?.archive,404,'Declaração pendente ou revogada.');
@@ -675,7 +686,7 @@ export async function execute(req:Request,body:Data){
     case 'pdf':return getPdf(req,body);
     case 'report-list':case 'report-create':case 'report-download':return reports(req,body);
     case 'declaration-generate':case 'declaration-download':case 'declaration-upload':case 'declaration-validate':case 'declaration-reject':case 'declaration-sped':return declarations(req,body);
-    case 'verify-public':case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
+    case 'verify-public':case 'verify-public-declaration':case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
     case 'revoke':return revokeMember(req,body);
     default:requireFiscal(false,400,'Ação desconhecida.');
   }
