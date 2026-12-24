@@ -13,13 +13,15 @@ const fixture={
 const members=Array.from({length:4},(_,i)=>({memberId:'test-'+i,name:'Homologador próprio de teste',role:'Campo '+(i+1)+' de 4'}));
 const base=generateTerm(fixture,'fixture','term',1);
 const context={batchId:'fixture',version:1,termId:'term',termHash:pdfHash(base)};
-const evidence=Object.fromEntries(members.map((m,i)=>[m.memberId,{name:m.name,role:m.role,time:1780000000000,key:String(i+1).repeat(64),strokes:[[[0,0],[400,200],[1000,700]]],outcome:{termId:'term',result:'confirmed',note:''},manifestHash:'a'.repeat(64),drawingHash:'b'.repeat(64)}]));
+const evidence=Object.fromEntries(members.map((m,i)=>[m.memberId,{name:m.name,role:m.role,time:1780000000000,key:String(i+1).repeat(64),strokes:[[[0,0],[400,200],[1000,1000]]],outcome:{termId:'term',result:'confirmed',note:''},manifestHash:'a'.repeat(64),drawingHash:'b'.repeat(64)}]));
 const pages=async(pdf)=>(await PDFDocument.load(pdf)).getPageCount();
-function textRuns(doc,page){
+function decodedPage(doc,page){
  const contents=page.node.Contents();
  const streams=(contents instanceof PDFArray?contents.asArray():[contents]).map(ref=>doc.context.lookup(ref));
- const raw=streams.map(stream=>Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1')).join('\n');
- return Array.from(raw.matchAll(/1 0 0 1 ([\d.]+) ([\d.]+) Tm\s+<([0-9A-F]+)> Tj/g),([,x,y,hex])=>({x:Number(x),y:Number(y),text:Buffer.from(hex,'hex').toString('latin1')}));
+ return streams.map(stream=>Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1')).join('\n');
+}
+function textRuns(doc,page){
+ return Array.from(decodedPage(doc,page).matchAll(/1 0 0 1 ([\d.]+) ([\d.]+) Tm\s+<([0-9A-F]+)> Tj/g),([,x,y,hex])=>({x:Number(x),y:Number(y),text:Buffer.from(hex,'hex').toString('latin1')}));
 }
 function urls(doc){
  const result=[];
@@ -44,10 +46,13 @@ test('all four drawn signatures and four independent verification URLs occupy sh
  assert.equal(centered.length,4);
  assert.ok(centered.every(r=>Math.abs(r.x+font.widthOfTextAtSize(r.text,10)/2-signaturePage.getWidth()/2)<.05));
  assert.ok(centered.every((r,i)=>i===0||centered[i-1].y>r.y+40));
+ const strokes=Array.from(decodedPage(doc,signaturePage).matchAll(/1\.15 w\s+\[\] 0 d\s+[\d.]+ ([\d.]+) m\s+[\d.]+ [\d.]+ m\s+[\d.]+ ([\d.]+) l/g),m=>Math.min(Number(m[1]),Number(m[2])));
+ assert.equal(strokes.length,8);
+ assert.ok(centered.every((r,i)=>Math.min(...strokes.slice(i*2,i*2+2))>=r.y+11),'full-height drawings must not touch the name');
  const visto=runs.find(r=>r.text==='Visto do FISCAL ADMINISTRATIVO');
  const reserved=runs.find(r=>r.text==='Campo reservado - sem assinatura registrada');
  const heading=runs.find(r=>r.text==='DETALHAMENTO DAS ASSINATURAS ELETRÔNICAS');
- assert.ok(visto&&reserved&&heading&&centered.at(-1).y>visto.y&&visto.y>reserved.y&&reserved.y>heading.y);
+ assert.ok(visto&&reserved&&heading&&centered.at(-1).y-visto.y>=43&&visto.y>reserved.y&&reserved.y>heading.y);
  assert.equal(runs.filter(r=>r.text==='EMPROVEX').length,4);
  assert.ok(runs.some(r=>r.text.includes('SHA-256 do termo base: '+context.termHash)));
  assert.ok(runs.every(r=>r.y>=28&&r.y<signaturePage.getHeight()-20));

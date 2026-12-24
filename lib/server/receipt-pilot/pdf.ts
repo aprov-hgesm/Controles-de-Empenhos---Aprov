@@ -240,7 +240,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
    // All coordinates are server-validated and normalized to the drawing canvas.
    // No underline is used: the name and role remain separate from the drawing.
    for(const stroke of e.strokes)for(let k=1;k<stroke.length;k++){
-    const pos=(p:number[])=>({x:center-67+p[0]*134/1000,y:y-1-p[1]*21/1000});
+    const pos=(p:number[])=>({x:center-67+p[0]*134/1000,y:y+8-p[1]*21/1000});
     page.drawLine({start:pos(stroke[k-1]),end:pos(stroke[k]),thickness:1.15,color:e.revoked?MUTED:INK});
    }
   }else centerText('Aguardando assinatura',y-14,9,font,MUTED);
@@ -250,8 +250,8 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  }
  // The traditional term includes a separate visto. No commission signature
  // or declaration may silently certify this distinct authority's approval.
- if(y-45<bottom)newPage(heading+' (continuação)');
- y-=10;
+ if(y-58<bottom)newPage(heading+' (continuação)');
+ y-=23;
  y=centerText(context.vistoResponsavel==='ORDENADOR_DESPESAS'?'Visto do ORDENADOR DE DESPESAS':'Visto do FISCAL ADMINISTRATIVO',y,10,bold);
  y=centerText('Campo reservado - sem assinatura registrada',y,8.5,font,MUTED)-8;
  const signed=members.filter(m=>evidence[m.memberId]);
@@ -270,7 +270,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
    {text:'Código de verificação: '+e.key,weight:font,size:7.5,color:INK},
    {text:'SHA-256 do desenho: '+e.drawingHash,weight:font,size:7.3,color:MUTED}];
   const badgeWidth=78,bodyX=margin+badgeWidth+12,inner=right-bodyX;
-  const block=parts.reduce((n,part)=>n+wrapText(part.text,inner,part.size,part.weight).length*(part.size+2.5),0)+21;
+  const block=parts.reduce((n,part)=>n+wrapText(part.text,inner,part.size,part.weight).length*(part.size+2.5),0)+19;
   if(y-block<bottom)newPage(evidenceHeading+' (continuação)');
   rule(y+4);
   // Restrained, original EMPROVEX badge distinct from the official SPED seal.
@@ -281,7 +281,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
   for(const part of parts)by=drawWrapped(part.text,bodyX,by,inner,part.size,part.weight,part.color);
   link('Verificar assinatura e declaração Gov.br',e.key,bodyX,by-1,8);
   rule(y-block+5);
-  y-=block+6;
+  y-=block+5;
  }
  const manifest=Object.values(evidence)[0]?.manifestHash;
  const metadata=[['Remessa '+context.batchId+' | versão '+context.version+' | Termo '+context.termId,8],['SHA-256 do termo base: '+context.termHash,7.5],...(manifest?[['SHA-256 do manifesto: '+manifest,7.5]]:[])] as [string,number][];
