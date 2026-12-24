@@ -20,6 +20,7 @@ const receiptUi=load(ui);
 const {CompletionCard,SessionClosed}=load(page+'\nexport {CompletionCard,SessionClosed};',{
  '@/firebase-applet-config.json':{},
  '@/features/receipt-pilot/client':{},
+ '@/features/receipt-pilot/declarationFlow.mjs':{},
  '@/features/receipt-pilot/ReceiptUi':receiptUi,
 });
 test('signer registers Google concordance once against exact manifest, declared drawing and decisions, without browser credentials',()=>{

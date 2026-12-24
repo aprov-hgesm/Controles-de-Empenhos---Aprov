@@ -393,29 +393,66 @@ async function loadSignature(db:FiscalFirestore,b:Data,id:string){
  requireFiscal(sig&&memberState(b,id).signatureHash===hash(canonicalJson(sig))&&sig.manifestHash===b.manifestHash,409,'Registro de assinatura indisponível ou divergente.');
  return sig;
 }
-async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:string,checked?:(tx:FiscalTransaction)=>Promise<unknown>){
- const member=membersOf(b).find(m=>m.memberId===memberId);requireFiscal(member&&!memberState(b,memberId).revokedAt&&!b.supersededBy,409,'Membro ou versão indisponível.');
- const sig=await loadSignature(db,b,memberId),id=sig.declarationId,dp=declarationPath(db,b,memberId);
- const existing=await db.get(dp);if(existing)return existing.data;
- const rows=b.manifest.documents.map((d:Data,i:number)=>({termId:d.termId,nf:d.snapshot.nf,ne:d.snapshot.ne,supplier:d.snapshot.supplier,termHash:d.termPdfHash,key:sig.keys[i],outcome:sig.decisions[i]}));
- const drive=await receiptDrive(),file=await drive.write(hash(id+':issued'),generateDeclaration({batchId:b.manifest.batchId,version:b.manifest.version,id,member:member as any,time:sig.time,manifestHash:b.manifestHash,rows}));
- const value={id,batchId:b.manifest.batchId,version:b.manifest.version,memberId,uid:sig.uid,email:sig.email,memberName:member.name,legalName:member.legalName||member.name,manifestHash:b.manifestHash,signatureHash:memberState(b,memberId).signatureHash,file,keys:sig.keys,issuedAt:Date.now(),status:'pending'};
- return db.transaction(async tx=>{
+// Never persist PDF bytes on Firestore. The single, local generation consumes
+// the sealed manifest and one signature; Drive preserves the exact issued copy.
+// Timing telemetry contains no document, user, token or workspace identifiers.
+type DeclarationPreparation={record:Data;generatedBytes?:Uint8Array;drive?:Awaited<ReturnType<typeof receiptDrive>>};
+function assertDeclarationBinding(d:Data,b:Data,memberId:string){
+ requireFiscal(d.batchId===b.manifest.batchId&&d.version===b.manifest.version&&d.memberId===memberId&&d.id===declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId})&&d.manifestHash===b.manifestHash&&d.signatureHash===memberState(b,memberId).signatureHash,409,'Declaração divergente.');
+}
+async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:string,checked?:(tx:FiscalTransaction)=>Promise<unknown>,knownMissing=false):Promise<DeclarationPreparation>{
+ const start=performance.now();let phase='lookup',renderMs=0,driveMs=0,commitMs=0;
+ try{
+  const member=membersOf(b).find(m=>m.memberId===memberId);requireFiscal(member&&!memberState(b,memberId).revokedAt&&!b.supersededBy,409,'Membro ou versão indisponível.');
+  const dp=declarationPath(db,b,memberId);
+  const existing=knownMissing?null:await db.get(dp);
+  if(existing){assertDeclarationBinding(existing.data,b,memberId);return {record:existing.data};}
+  const sig=await loadSignature(db,b,memberId),id=sig.declarationId;
+  requireFiscal(id===declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId}),409,'Identificação da declaração divergente.');
+  const renderAt=performance.now();phase='render';
+  const rows=b.manifest.documents.map((d:Data,i:number)=>({termId:d.termId,nf:d.snapshot.nf,ne:d.snapshot.ne,supplier:d.snapshot.supplier,termHash:d.termPdfHash,key:sig.keys[i],outcome:sig.decisions[i]}));
+  const generatedBytes=generateDeclaration({batchId:b.manifest.batchId,version:b.manifest.version,id,member:member as any,time:sig.time,manifestHash:b.manifestHash,rows});
+  renderMs=performance.now()-renderAt;
+  const driveAt=performance.now();phase='drive';
+  const drive=await receiptDrive(),file=await drive.write(hash(id+':issued'),generatedBytes);
+  driveMs=performance.now()-driveAt;
+  const value={id,batchId:b.manifest.batchId,version:b.manifest.version,memberId,uid:sig.uid,email:sig.email,memberName:member.name,legalName:member.legalName||member.name,manifestHash:b.manifestHash,signatureHash:memberState(b,memberId).signatureHash,file,keys:sig.keys,issuedAt:Date.now(),status:'pending'};
+  const commitAt=performance.now();phase='commit';
+  const record=await db.transaction(async tx=>{
    const [current,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(current?.data);
    if(checked)await checked(tx);
    requireFiscal(!latest.supersededBy&&!memberState(latest,memberId).revokedAt&&memberState(latest,memberId).signatureHash===value.signatureHash,409,'Registro alterado.');
-   if(prior)return prior.data;
+   if(prior){assertDeclarationBinding(prior.data,latest,memberId);return prior.data;}
    tx.put(dp,value);tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending',declarationReady:true}}});return value;
- });
+  },{retryContention:true});
+  commitMs=performance.now()-commitAt;
+  // Return only the exact bytes whose SHA, size and immutable reference were
+  // verified by Drive.write and committed. A concurrent winning record with a
+  // different reference is read instead, never replaced.
+  return {record,drive,...(canonicalJson(record.file)===canonicalJson(file)&&file.sha256===pdfHash(generatedBytes)?{generatedBytes}:{})};
+ }finally{
+  console.info(JSON.stringify({event:'receipt-declaration-performance',phase,renderMs:Math.round(renderMs),driveMs:Math.round(driveMs),commitMs:Math.round(commitMs),totalMs:Math.round(performance.now()-start)}));
+ }
 }
 async function declarations(req:Request,body:Data){
  const {db,b,path,memberId,actor,checked}=await accessBatch(req,body);
  requireFiscal(memberId&&membersOf(b).some(m=>m.memberId===memberId),404,'Membro indisponível.');
  const dp=declarationPath(db,b,memberId);
  if(body.action==='declaration-generate'){await makeDeclaration(db,b,path,memberId,checked);return {ready:true};}
- const record=await db.get(dp);requireFiscal(record,404,'Gere a declaração individual primeiro.');
+ const record=await db.get(dp);
+ // One authenticated request prepares, persists and downloads the declaration.
+ // Only unsigned, active declarations can be created on demand.
+ if(body.action==='declaration-download'&&!body.archived&&!body.candidate&&!record&&body.prepare===true){
+   const prepared=await makeDeclaration(db,b,path,memberId,checked,true);
+   assertDeclarationBinding(prepared.record,b,memberId);
+   if(prepared.generatedBytes)return pdfResponse(prepared.generatedBytes,'Declaracao_'+prepared.record.id+'.pdf');
+   const winningBytes=await prepared.drive!.read(prepared.record.file);
+   if(checked)await db.transaction(checked);
+   return pdfResponse(winningBytes,'Declaracao_'+prepared.record.id+'.pdf');
+ }
+ requireFiscal(record,404,'Gere a declaração individual primeiro.');
  const d=record.data;
- requireFiscal(d.batchId===b.manifest.batchId&&d.version===b.manifest.version&&d.memberId===memberId&&d.manifestHash===b.manifestHash&&d.signatureHash===memberState(b,memberId).signatureHash,409,'Declaração divergente.');
+ assertDeclarationBinding(d,b,memberId);
  if(body.action==='declaration-download'){
    // The signed bytes are immutable and available to the member or founder.
    const ref=body.candidate===true&&!body.token?d.archive:body.archived===true?declarationArchived(d)&&d.archive:d.file;
@@ -474,7 +511,7 @@ async function declarations(req:Request,body:Data){
 // Recoverable, one consolidated document per operation; a large lot never triggers
 // one massive file transaction. All member slots are rendered against the same snapshot.
 async function finalizePdfs(req:Request,body:Data){
- const {db,b,path}=await accessBatch(req,body);
+ const {db,b,path,checked}=await accessBatch(req,body);
  requireFiscal(!b.supersededBy&&membersOf(b).some(m=>memberState(b,m.memberId).time),409,'Remessa encerrada ou nenhuma assinatura registrada.');
  const revision=signatureSet(b);
  const target=b.manifest.documents.find((d:Data)=>(!body.termId||d.termId===body.termId)&&b.fileRefs[d.termId]?.revision!==revision);
@@ -482,14 +519,16 @@ async function finalizePdfs(req:Request,body:Data){
  const drive=await receiptDrive(),refs=b.fileRefs[target.termId];
  requireFiscal(refs.term.sha256===target.termPdfHash,409,'Termo base divergente.');
  const evidence:Record<string,TermEvidence>={};
- for(const member of membersOf(b))if(memberState(b,member.memberId).time){
-   const s=await loadSignature(db,b,member.memberId),i=b.manifest.documents.findIndex((d:Data)=>d.termId===target.termId);
+ const signedMembers=membersOf(b).filter(m=>memberState(b,m.memberId).time),i=b.manifest.documents.findIndex((d:Data)=>d.termId===target.termId);
+ const signatures=await Promise.all(signedMembers.map(member=>loadSignature(db,b,member.memberId)));
+ signedMembers.forEach((member,j)=>{const s=signatures[j];
    evidence[member.memberId]={name:s.name,role:s.role,time:s.time,key:s.keys[i],strokes:JSON.parse(s.drawingJson),outcome:s.decisions[i],manifestHash:b.manifestHash,drawingHash:s.drawingHash,method:s.method,revoked:!!memberState(b,member.memberId).revokedAt};
- }
+ });
  const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash,vistoResponsavel:target.snapshot.vistoResponsavel},membersOf(b) as any,evidence);
  const file=await drive.write(hash(b.manifest.batchId+':'+target.termId+':'+revision),bytes),rp=db.path('receiptPilotPdfRevisions',hash(b.manifest.batchId+':'+target.termId+':'+revision));
  return db.transaction(async tx=>{
    const [current,prior]=await tx.getMany([path,rp]),latest=verifyBatch(current?.data);
+   if(checked)await checked(tx);
    requireFiscal(!latest.supersededBy&&signatureSet(latest)===revision,409,'Remessa encerrada ou nova assinatura recebida; atualize as vias.');
    if(latest.fileRefs[target.termId].revision===revision)return {ready:completePdfs(latest)};
    requireFiscal(!prior,409,'Revisão divergente.');
@@ -497,11 +536,11 @@ async function finalizePdfs(req:Request,body:Data){
    const next={...latest,...(latest.synthetic===true?{pdfRendererVersion:CONSOLIDATED_RENDERER_VERSION}:{}),fileRefs:{...latest.fileRefs,[target.termId]:{...latest.fileRefs[target.termId],current:file,revision}}};
    checkFirestoreSize(next);tx.put(path,next);
    return {ready:completePdfs(next),termId:target.termId};
- });
+ },{retryContention:true});
 }
 async function sendReceipt(req:Request,body:Data){
  const s=await signer(req,body.token),b=s.batch,id=s.identity.memberId,sig=await loadSignature(s.db,b,id);
- requireFiscal(completePdfs(b),409,'Conclua as vias antes de enviar o comprovante.');
+ // The email is a receipt of the already committed signature, not of derivative PDF availability.
  requireFiscal(process.env.EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED==='1',503,'Comprovante disponível no sistema; envio por e-mail não configurado.');
  const lines=['HOMOLOGAÇÃO — SEM EFEITO OFICIAL','Lote: '+b.manifest.batchId,'Versão: '+b.manifest.version,'Data/hora Brasília: '+new Date(sig.time).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}),...(b.manifest.realInvoiceTest?[b.manifest.documents.length+' documentos de teste — consulte a remessa no link autenticado.']:b.manifest.documents.map((d:Data,i:number)=>'NF '+d.snapshot.nf+' | NE '+d.snapshot.ne+' | '+sig.decisions[i].result+' | '+sig.keys[i]))];
  // Gmail adapter's message ceiling is not a batch limit: exceptionally large
@@ -517,14 +556,19 @@ async function sendReceipt(req:Request,body:Data){
  }
 }
 function pdfResponse(bytes:Uint8Array,filename:string){return new Response(new Uint8Array(bytes),{headers:{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="'+filename+'"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
-async function getPdf(req:Request,body:Data){
+async function getPdf(req:Request,body:Data,attempt=0):Promise<Response>{
  const {db,b,checked}=await accessBatch(req,body),doc=b.manifest.documents.find((d:Data)=>d.termId===body.termId);
  requireFiscal(doc,404,'Termo indisponível.');
  const files=b.fileRefs[doc.termId],kind=body.kind;
  requireFiscal(kind==='original'||kind==='term'||kind==='signed',422,'PDF inválido.');
  const ref:DriveRef=kind==='original'?files.original:files.current;
  requireFiscal(files.term.sha256===doc.termPdfHash&&files.original.sha256===doc.originalPdfHash,409,'Referência divergente.');
- if(kind==='signed')requireFiscal(files.revision===signatureSet(b),409,'Via atual pendente de geração.');
+ if(kind==='signed'&&files.revision!==signatureSet(b)){
+   requireFiscal(attempt===0&&!b.supersededBy,409,'Via atual pendente de geração. Atualize e tente novamente.');
+   // Only this requested term needs rendering, not every other NF in the remessa.
+   await finalizePdfs(req,{...body,termId:doc.termId});
+   return getPdf(req,body,attempt+1);
+ }
  const fileBytes=await (await receiptDrive()).read(ref);
  if(checked)await db.transaction(checked);
  return pdfResponse(fileBytes,kind==='original'?'original.pdf':'consolidado.pdf');
@@ -711,7 +755,12 @@ export async function execute(req:Request,body:Data){
     case 'send-receipt':return sendReceipt(req,body);
     case 'pdf':return getPdf(req,body);
     case 'report-list':case 'report-create':case 'report-download':return reports(req,body);
-    case 'declaration-generate':case 'declaration-download':case 'declaration-upload':case 'declaration-validate':case 'declaration-reject':case 'declaration-sped':return declarations(req,body);
+    case 'declaration-generate':case 'declaration-download': {
+      const start=performance.now();let ok=false;
+      try{const result=await declarations(req,body);ok=true;return result;}
+      finally{console.info(JSON.stringify({event:'receipt-declaration-request',action:body.action,ok,totalMs:Math.round(performance.now()-start)}));}
+    }
+    case 'declaration-upload':case 'declaration-validate':case 'declaration-reject':case 'declaration-sped':return declarations(req,body);
     case 'verify-public':case 'verify-public-declaration':case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
     case 'revoke':return revokeMember(req,body);
     default:requireFiscal(false,400,'Ação desconhecida.');

@@ -5,6 +5,7 @@ import {getAuth,GoogleAuthProvider,inMemoryPersistence,setPersistence,signInWith
 import {CheckCircle2,ClipboardCheck,Download,ExternalLink,FileText,FileSignature,KeyRound,ShieldCheck,Upload,RefreshCw,ChevronDown,LoaderCircle,AlertCircle,LogOut} from 'lucide-react';
 import config from '@/firebase-applet-config.json';
 import {requestPilot,openPdf,viewPdf,finishConsolidatedPdfs,readUpload,verifyPublicReceipt,publicDeclarationPdf} from '@/features/receipt-pilot/client';
+import {planReceiptAuxiliary} from '@/features/receipt-pilot/declarationFlow.mjs';
 import {receiptButton,receiptSecondary,receiptField as field,receiptPanel as panel,receiptHero as hero,Badge,SectionTitle,GovStatus,archiveReceived} from '@/features/receipt-pilot/ReceiptUi';
 
 const interactive=' cursor-pointer transition duration-150 active:scale-[.98] hover:shadow-md disabled:cursor-not-allowed disabled:hover:shadow-none disabled:active:scale-100 motion-reduce:transition-none';
@@ -23,7 +24,7 @@ function validDrawing(strokes:Point[][]){
 type Decision={termId:string;result:string;note:string};
 type Point=[number,number];
 type Verification={code:string;version:number;termHash:string;name:string;role:string;time:number;method:string;outcome:string;superseded:boolean;revoked:boolean;synthetic:boolean;govStatus:string;archiveHash?:string};
-type View={id:string;version:number;declaration:string;manifestHash:string;realInvoiceTest?:boolean;memberId?:string;members?:{memberId:string;name:string;role:string}[];documents:{termId:string;snapshot:{nf:string;ne:string;supplier:string;date:string;total:number;items:{description:string;unit:string;quantity:number}[]}}[];signature?:{time:number;decisions:Decision[];keys:string[];receiptStatus:string;pdfStatus:string;govStatus:string;declarationReady?:boolean}};
+type View={id:string;version:number;declaration:string;manifestHash:string;realInvoiceTest?:boolean;memberId?:string;members?:{memberId:string;name:string;role:string;time?:number;revokedAt?:number}[];documents:{termId:string;snapshot:{nf:string;ne:string;supplier:string;date:string;total:number;items:{description:string;unit:string;quantity:number}[]}}[];signature?:{time:number;decisions:Decision[];keys:string[];receiptStatus:string;pdfStatus:string;govStatus:string;declarationReady?:boolean}};
 const dateTime=(time:number)=>new Date(time).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
 const money=(value:number)=>value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const resultLabels:Record<string,string>={confirmed:'Assinatura eletrônica registrada',reservation:'Assinatura eletrônica com ressalva',returned:'Devolvido'};
@@ -43,10 +44,13 @@ export default function SignReceipt(){
  const canvas=useRef<HTMLCanvasElement|null>(null),current=useRef<Point[]|null>(null);
  const [progress,setProgress]=useState(''),[commitUncertain,setCommitUncertain]=useState(false),[exited,setExited]=useState(false);
  const lock=useRef(false);
+ const auxiliaryRef=useRef(0);
+ const [auxiliaryProgress,setAuxiliaryProgress]=useState('');
+ useEffect(()=>()=>{auxiliaryRef.current++;},[]);
  const completed=!!view?.signature&&archiveReceived(view.signature.govStatus);
  useEffect(()=>{if(completed){const card=document.getElementById('receipt-complete');card?.focus({preventScroll:true});card?.scrollIntoView({block:'start'});}},[completed]);
  const canSign=!!view&&/^[a-f0-9]{64}$/.test(view.manifestHash)&&checked&&validDrawing(drawing)&&decisions.length===view.documents.length&&decisions.every(d=>d.result==='confirmed'||d.note.trim());
- useEffect(()=>{function readFragment(){const fragment=window.location.hash.slice(1),queryCode=new URLSearchParams(window.location.search).get('verify');if(fragment.startsWith('verify=')||queryCode){const value=(fragment.startsWith('verify=')?fragment.slice(7):queryCode||'').trim().toLowerCase();setCode(value);setCodeInput(value);setToken('');}else{setCode('');setCodeInput('');setToken(fragment);}}readFragment();window.addEventListener('hashchange',readFragment);return()=>window.removeEventListener('hashchange',readFragment);},[]);
+ useEffect(()=>{function readFragment(){auxiliaryRef.current++;setAuxiliaryProgress('');const fragment=window.location.hash.slice(1),queryCode=new URLSearchParams(window.location.search).get('verify');if(fragment.startsWith('verify=')||queryCode){const value=(fragment.startsWith('verify=')?fragment.slice(7):queryCode||'').trim().toLowerCase();setCode(value);setCodeInput(value);setToken('');}else{setCode('');setCodeInput('');setToken(fragment);}}readFragment();window.addEventListener('hashchange',readFragment);return()=>window.removeEventListener('hashchange',readFragment);},[]);
  useEffect(()=>{if(!code)return;let active=true;setVerification(null);setHashCheck('');setMessage('');setPublicLoading(true);void verifyPublicReceipt(code).then(record=>{if(active)setVerification(record);}).catch(e=>{if(active)setMessage(e instanceof Error?e.message:'Registro indisponível.');}).finally(()=>{if(active)setPublicLoading(false);});return()=>{active=false;};},[code]);
  useEffect(()=>{const c=canvas.current,ctx=c?.getContext('2d');if(!c||!ctx)return;ctx.clearRect(0,0,c.width,c.height);ctx.lineWidth=3;ctx.lineCap='round';ctx.strokeStyle='#102f4c';for(const s of drawing){ctx.beginPath();s.forEach(([x,y],i)=>i?ctx.lineTo(x*c.width/1000,y*c.height/1000):ctx.moveTo(x*c.width/1000,y*c.height/1000));ctx.stroke();}},[drawing]);
  async function run(fn:()=>Promise<unknown>,label='Aguarde, preparando a operação…'){
@@ -59,24 +63,60 @@ export default function SignReceipt(){
 
  }
  async function refreshMember(){if(!user)return;const latest:View=await requestPilot(user,{action:'view',token},false,false,30000);setView(latest);setCommitUncertain(false);return latest;}
- async function changeAccount(){const app=getApps().find(a=>a.name==='receipt-signing');if(user&&app)await signOut(getAuth(app));setUser(null);setView(null);setDrawing([]);setDecisions([]);current.current=null;setChecked(false);setCommitUncertain(false);}
+ async function changeAccount(){auxiliaryRef.current++;setAuxiliaryProgress('');const app=getApps().find(a=>a.name==='receipt-signing');if(user&&app)await signOut(getAuth(app));setUser(null);setView(null);setDrawing([]);setDecisions([]);current.current=null;setChecked(false);setCommitUncertain(false);}
  async function finishAndExit(){if(!view?.signature||!archiveReceived(view.signature.govStatus))return;await changeAccount();setExited(true);window.scrollTo(0,0);}
 
  function point(e:PointerEvent<HTMLCanvasElement>):Point{const r=e.currentTarget.getBoundingClientRect();return [Math.min(1000,Math.max(0,Math.round((e.clientX-r.left)*1000/r.width))),Math.min(1000,Math.max(0,Math.round((e.clientY-r.top)*1000/r.height)))];}
  function begin(e:PointerEvent<HTMLCanvasElement>){if(busy||commitUncertain||drawing.length>=64)return;e.currentTarget.setPointerCapture(e.pointerId);const stroke=[point(e)];current.current=stroke;setDrawing(d=>[...d,stroke]);}
  function move(e:PointerEvent<HTMLCanvasElement>){if(busy||!current.current||drawing.reduce((n,s)=>n+s.length,0)>=4096)return;const stroke=[...current.current,point(e)];current.current=stroke;setDrawing(d=>[...d.slice(0,-1),stroke]);}
  function end(){if(current.current?.length===1)setDrawing(d=>d.slice(0,-1));current.current=null;}
+ // Optional follow-up work must never hold the signature/declaration UI lock.
+ // Each request persists its own result; an interrupted session can resume from
+ // the existing "Comprovante e vias individuais" controls without signing again.
+ async function finishAuxiliary(latest:View,actor:User){
+  const generation=++auxiliaryRef.current;
+  const active=()=>auxiliaryRef.current===generation&&window.location.hash.slice(1)===token;
+  let pdfDone=latest.signature?.pdfStatus==='ready',receiptDone=latest.signature?.receiptStatus==='sent';
+  const issues:string[]=[];
+  const plan=planReceiptAuxiliary(latest);
+  // The receipt describes committed signature evidence, not rendered PDFs.
+  // Deliver it without waiting for N independent PDF updates.
+  if(plan.sendReceipt){
+   try{
+    if(!active())return;
+    setAuxiliaryProgress('Enviando comprovante em segundo plano…');
+    await requestPilot(actor,{action:'send-receipt',token},false,false,45000);
+    if(!active())return;receiptDone=true;
+   }catch{issues.push('comprovante');}
+  }
+  // Intermediate signature sets need no bulk rendering: views/downloads can
+  // refresh the individual PDF on demand. Final signature set is materialized once.
+  if(plan.materializeFinal){
+   try{
+    if(!active())return;
+    setAuxiliaryProgress('Atualizando vias individuais em segundo plano…');
+    await finishConsolidatedPdfs(actor,{token},latest.documents.length,s=>{if(active())setAuxiliaryProgress(s);},active);
+    if(!active())return;pdfDone=true;
+   }catch{issues.push('vias individuais');}
+  }
+  if(active()){
+   setAuxiliaryProgress(issues.length?'Pendência em '+issues.join(' e ')+'. Atualize ou conclua abaixo, sem assinar novamente.':'');
+   setView(v=>v?.id===latest.id&&v.signature?{...v,signature:{...v.signature,...(pdfDone?{pdfStatus:'ready'}:{}),...(receiptDone?{receiptStatus:'sent'}:{})}}:v);
+  }
+ }
  async function afterSigning(latest:View,actor:User){
   setView(latest);setDrawing([]);setChecked(false);
-  setMessage('Assinatura eletrônica registrada via Google. Você não precisa repetir este registro.');
-  try{
-   setProgress('Preparando sua declaração individual…');
-   if(!latest.signature?.declarationReady)await requestPilot(actor,{action:'declaration-generate',token},false,false,45000);
-   await finishConsolidatedPdfs(actor,{token},latest.documents.length,setProgress);
-   setProgress('Enviando seu comprovante…');
-   await requestPilot(actor,{action:'send-receipt',token},false,false,45000);
-   await refreshMember();setMessage('Assinatura eletrônica registrada. Sua declaração individual está disponível para assinatura pelo Gov.br.');
-  }catch{await refreshMember().catch(()=>undefined);setMessage('Assinatura eletrônica registrada; as vias ou o comprovante podem estar pendentes. Você pode concluí-los abaixo sem repetir o registro.');}
+  setMessage('Assinatura eletrônica registrada. Já pode baixar a declaração para assinar no Gov.br.');
+  // Do not generate a second set of PDFs or wait for Gmail on the critical path.
+  // The declaration is produced in the single authenticated download request.
+  void finishAuxiliary(latest,actor);
+ }
+ async function downloadDeclaration(){
+  if(!user||!view?.signature)return;
+  await openPdf(user,{action:'declaration-download',token,prepare:true},'declaracao-individual.pdf');
+  // A successful binary response proves the original has been durably prepared.
+  setView(v=>v?.signature?{...v,signature:{...v.signature,declarationReady:true}}:v);
+  setMessage('Declaração baixada. Agora, assine o PDF pelo Gov.br.');
  }
  async function recordConcordance(){
   if(!user||!view||!canSign||commitUncertain||view.signature)return;
@@ -146,12 +186,12 @@ export default function SignReceipt(){
  {view.signature?<section className={panel} data-testid="receipt-declaration"><CompletionCard view={view} busy={busy} onExit={()=>run(finishAndExit,'Encerrando sua sessão…')}/><div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p className="flex gap-2 items-center font-bold text-emerald-800"><CheckCircle2 size={20}/> Assinatura eletrônica registrada no Emprovex</p><p className="mt-1 text-xs text-emerald-800">{dateTime(view.signature.time)} · horário de Brasília</p></div>
   <div className="flex flex-wrap items-center justify-between gap-2"><SectionTitle eyebrow="03 · Declaração individual" title="Confirmar pelo Gov.br" description="Uma única declaração para todos os documentos desta remessa."/><button className={secondary} disabled={busy} onClick={()=>run(refreshMember,'Atualizando o estado da declaração…')}><RefreshCw size={15}/> Atualizar</button></div><GovStatus status={view.signature.govStatus}/>
   {archiveReceived(view.signature.govStatus)?<div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-3"><p className="font-semibold text-emerald-800">Tudo certo, a declaração foi arquivada.</p><button className={secondary} disabled={busy} onClick={()=>run(()=>openPdf(user!,{action:'declaration-download',token,archived:true},'declaracao-gov-assinada.pdf'))}><Download size={16}/> Baixar a declaração assinada</button></div>:<div className="space-y-3">
-   <div className="rounded-xl border border-slate-200 p-3 space-y-2"><p className="font-bold">1. Baixe sua declaração</p><p className="text-sm text-slate-600">Salve o PDF no celular ou computador.</p><button className={btn+' w-full sm:w-auto'} disabled={busy} onClick={()=>run(async()=>{if(!view.signature?.declarationReady){await requestPilot(user!,{action:'declaration-generate',token});await refreshMember();}await openPdf(user!,{action:'declaration-download',token},'declaracao-individual.pdf');},'Preparando o PDF da declaração…')}><Download size={18}/> Baixar PDF para assinar</button></div>
+   <div className="rounded-xl border border-slate-200 p-3 space-y-2"><p className="font-bold">1. Baixe sua declaração</p><p className="text-sm text-slate-600">Salve o PDF no celular ou computador.</p><button className={btn+' w-full sm:w-auto'} disabled={busy} onClick={()=>run(downloadDeclaration,'Preparando e baixando o PDF da declaração…')}><Download size={18}/> Baixar PDF para assinar</button></div>
    <div className="rounded-xl border border-slate-200 p-3 space-y-2"><p className="font-bold">2. Assine no Gov.br</p><p className="text-sm text-slate-600">Abra o assinador oficial, envie o PDF e baixe o arquivo assinado. Não use a opção de imprimir para salvar.</p><a href="https://assinador.iti.br/" target="_blank" rel="noreferrer" className={secondary}><ExternalLink size={16}/> Abrir assinador Gov.br</a></div>
    <div className="rounded-xl border border-slate-200 p-3 space-y-2"><p className="font-bold">3. Envie o PDF assinado</p><p className="text-sm text-slate-600">Selecione o arquivo devolvido pelo Gov.br. O Emprovex confere e arquiva automaticamente.</p><label className={btn+' cursor-pointer w-full sm:w-auto '+(busy?'opacity-50':'')}><Upload size={18}/> Escolher PDF assinado<input aria-label="Enviar declaração assinada" className="sr-only" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void run(()=>upload(file));}}/></label></div>
    <p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-700">Se precisar de ajuda, o operador do Aprovisionamento pode anexar o PDF assinado por você. A assinatura eletrônica já registrada no Emprovex será preservada.</p>
   </div>}
-  <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-semibold">Comprovante e vias individuais</summary><p className="mt-2 text-sm">Comprovante: {view.signature.receiptStatus==='sent'?'enviado':view.signature.receiptStatus==='pending'?'pendente':view.signature.receiptStatus}</p>{view.signature.pdfStatus!=='ready'&&<button className={secondary} disabled={busy} onClick={()=>run(async()=>{await finishConsolidatedPdfs(user!,{token},view.documents.length,setMessage);await refreshMember();})}>Concluir vias</button>}{view.signature.pdfStatus==='ready'&&view.signature.receiptStatus==='pending'&&<button className={secondary} disabled={busy} onClick={()=>run(async()=>{await requestPilot(user!,{action:'send-receipt',token});await refreshMember();})}>Enviar comprovante</button>}</details>
+  <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer text-sm font-semibold">Comprovante e vias individuais</summary>{auxiliaryProgress&&<p role="status" className="mt-2 text-xs text-slate-600">{auxiliaryProgress}</p>}<p className="mt-2 text-sm">Comprovante: {view.signature.receiptStatus==='sent'?'enviado':view.signature.receiptStatus==='pending'?'pendente':view.signature.receiptStatus}</p>{view.signature.pdfStatus!=='ready'&&<button className={secondary} disabled={busy||auxiliaryProgress.startsWith('Atualizando')||auxiliaryProgress.startsWith('Enviando')} onClick={()=>run(async()=>{await finishConsolidatedPdfs(user!,{token},view.documents.length,setMessage);await refreshMember();})}>Concluir vias</button>}{view.signature.receiptStatus==='pending'&&<button className={secondary} disabled={busy||auxiliaryProgress.startsWith('Atualizando')||auxiliaryProgress.startsWith('Enviando')} onClick={()=>run(async()=>{await requestPilot(user!,{action:'send-receipt',token});await refreshMember();})}>Enviar comprovante</button>}</details>
  </section>:<section className={panel}>
  <SectionTitle eyebrow="02 · Assinar" title="Registre sua assinatura eletrônica" description="Confira os resultados, confirme a declaração e desenhe sua assinatura. A conta Google vinculada ao convite já está autenticada."/>
  <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"><input className="mt-1 size-5 shrink-0" type="checkbox" checked={checked} disabled={busy||commitUncertain} onChange={e=>setChecked(e.target.checked)}/><span>{view.declaration}</span></label>
