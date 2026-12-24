@@ -1,19 +1,34 @@
 'use client';
-import {useState,type ReactNode} from 'react';
-import {Calendar,Check,Edit,Loader2,Save,Trash2,UserCheck,Users,X} from 'lucide-react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {Calendar,Check,Edit,Loader2,Save,Trash2,UserCheck,Users,X,Plus,ChevronDown,Archive,CalendarClock} from 'lucide-react';
 import {removeComissao} from '../../../lib/firebaseSync';
 import {MILITARY_RANKS} from '../../empenhos/domain/empenhoHelpers';
 import type {Comissao,ComissaoVistoResponsavel} from '../../../lib/types';
 import type {NotasFiscaisViewContext} from './NotasFiscaisView';
+import {referenceMonth,groupCommissionDesignations,nextUnregisteredMonth} from './commissionPresentation.mjs';
+import {receiptButton,receiptSecondary,receiptPanel,Badge} from '../../receipt-pilot/ReceiptUi';
 
-// Exact legacy registry extracted without altering its state, fields, actions or data.
+// Preserve the legacy registry and actions; only the founder presentation uses the guided, ordered workspace.
 export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEmails?:(commission:Comissao)=>ReactNode;context:Pick<NotasFiscaisViewContext,'comissaoAux1Nome' | 'comissaoAux1Posto' | 'comissaoAux2Nome' | 'comissaoAux2Posto' | 'comissaoAux3Nome' | 'comissaoAux3Posto' | 'comissaoBoletimDate' | 'comissaoBoletimNum' | 'comissaoMes' | 'comissaoPresNome' | 'comissaoPresPosto' | 'comissoes' | 'organizationShortName' | 'handleDeleteAllComissoes' | 'handleSaveComissao' | 'setComissaoAux1Nome' | 'setComissaoAux1Posto' | 'setComissaoAux2Nome' | 'setComissaoAux2Posto' | 'setComissaoAux3Nome' | 'setComissaoAux3Posto' | 'setComissaoBoletimDate' | 'setComissaoBoletimNum' | 'setComissaoMes' | 'setComissaoPresNome' | 'setComissaoPresPosto' | 'setComissoes' | 'showToast' | 'user'>}){
   const {comissaoAux1Nome, comissaoAux1Posto, comissaoAux2Nome, comissaoAux2Posto, comissaoAux3Nome, comissaoAux3Posto, comissaoBoletimDate, comissaoBoletimNum, comissaoMes, comissaoPresNome, comissaoPresPosto, comissoes, organizationShortName, handleDeleteAllComissoes, handleSaveComissao, setComissaoAux1Nome, setComissaoAux1Posto, setComissaoAux2Nome, setComissaoAux2Posto, setComissaoAux3Nome, setComissaoAux3Posto, setComissaoBoletimDate, setComissaoBoletimNum, setComissaoMes, setComissaoPresNome, setComissaoPresPosto, setComissoes, showToast, user}=context;
+  const [formOpen,setFormOpen]=useState(false);
+  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
+  const founderView=!!renderMemberEmails;
+  const formHeading=useRef<HTMLHeadingElement>(null);
+  const currentMonth=referenceMonth();
+  const groups=groupCommissionDesignations(comissoes,currentMonth);
+  useEffect(()=>{
+    if(founderView&&formOpen&&formHeading.current){
+      formHeading.current.focus({preventScroll:true});
+      formHeading.current.scrollIntoView({block:'start',behavior:'auto'});
+    }
+  },[formOpen,founderView]);
   const [isSavingComissao, setIsSavingComissao] = useState(false);
   const [editingComissaoId, setEditingComissaoId] = useState<string | null>(null);
   const [comissaoVistoResponsavel, setComissaoVistoResponsavel] = useState<ComissaoVistoResponsavel>('FISCAL_ADMINISTRATIVO');
   const cancelComissaoEditing = () => {
     setEditingComissaoId(null);
+    setFormOpen(false);
     setComissaoVistoResponsavel('FISCAL_ADMINISTRATIVO');
     setComissaoBoletimNum('');
     setComissaoBoletimDate('');
@@ -25,6 +40,7 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
 
   const startComissaoEditing = (comissao: Comissao) => {
     setEditingComissaoId(comissao.id);
+    setFormOpen(true);
     setComissaoMes(comissao.mesReferencia);
     setComissaoBoletimNum(comissao.boletimNumero);
     setComissaoBoletimDate(comissao.boletimData);
@@ -52,6 +68,7 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
       });
       if (saved) {
         setEditingComissaoId(null);
+        setFormOpen(false);
         setComissaoVistoResponsavel('FISCAL_ADMINISTRATIVO');
       }
     } finally {
@@ -59,18 +76,17 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
     }
   };
 
-  return (
-                <div className={"grid grid-cols-1 xl:grid-cols-12 gap-6 "+(renderMemberEmails?"":"pb-24")}>
-                  {/* Left Column: Register New Committee */}
-                  <div className="xl:col-span-6 bg-white p-5 sm:p-6 rounded-2xl border border-gray-100 shadow-sm space-y-6">
+  const registrationForm=(
+                  <div className={founderView?receiptPanel+" scroll-mt-6 space-y-5":"xl:col-span-6 bg-white p-5 sm:p-6 rounded-2xl border border-gray-100 shadow-sm space-y-6"}>
                     <div>
-                      <h3 className="text-lg font-bold text-[#0b1c30] tracking-tight flex items-center gap-2">
+                      <h3 ref={formHeading} tabIndex={founderView?-1:undefined} className="text-lg font-bold text-[#0b1c30] tracking-tight flex items-center gap-2">
                         <Users className="w-5 h-5 text-[#00288e]" /> {editingComissaoId ? 'Editar Comissão de Recebimento' : 'Cadastrar Comissão de Recebimento'}
                       </h3>
                       <p className="text-xs text-gray-500 font-medium font-semibold">As comissões são nomeadas mensalmente por Boletim da OM: {organizationShortName}</p>
                     </div>
 
                     <div className="space-y-4">
+                      <div className={founderView?"grid grid-cols-1 md:grid-cols-3 gap-4":"space-y-4"}>
                       {/* Month of reference */}
                       <div>
                         <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Mês da Comissão</label>
@@ -84,7 +100,7 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
                       </div>
 
                       {/* Bulletin details */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className={founderView?"md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4":"grid grid-cols-1 sm:grid-cols-2 gap-4"}>
                         <div>
                           <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">Boletim Interno nº</label>
                           <input
@@ -106,6 +122,7 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
                         </div>
                       </div>
 
+                      </div>
                       {/* President */}
                       <div className="p-4 bg-blue-50/50 rounded-xl border border-blue-100/50 space-y-3">
                         <div className="flex items-center gap-2 pb-2 border-b border-blue-100/30">
@@ -242,14 +259,14 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
                         </select>
                       </div>
 
-                      {editingComissaoId && (
+                      {(editingComissaoId || founderView) && (
                         <button
                           type="button"
                           onClick={cancelComissaoEditing}
                           disabled={isSavingComissao}
-                          className="w-full h-10 rounded-xl border border-gray-200 bg-white text-gray-600 font-bold text-xs hover:bg-gray-50 disabled:opacity-60"
+                          className={founderView?receiptSecondary+" w-full":"w-full h-10 rounded-xl border border-gray-200 bg-white text-gray-600 font-bold text-xs hover:bg-gray-50 disabled:opacity-60"}
                         >
-                          Cancelar edição
+                          {editingComissaoId?'Cancelar edição':'Cancelar cadastro'}
                         </button>
                       )}
 
@@ -265,7 +282,63 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
 
                     </div>
                   </div>
+  );
 
+  function startNewDesignation(){
+    cancelComissaoEditing();
+    setComissaoMes(nextUnregisteredMonth(comissoes,currentMonth));
+    setComissaoPresPosto('Tenente');setComissaoAux1Posto('Tenente');setComissaoAux2Posto('Sargento');setComissaoAux3Posto('Cabo');
+    setFormOpen(true);
+  }
+  const monthLabel=(value:string)=>{
+    const [y,m]=value.split('-');
+    const label=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][Number(m)-1];
+    return label?label+' de '+y:value;
+  };
+  const bulletinDate=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):value;
+  async function deleteDesignation(com:Comissao){
+    if(!confirm('Tem certeza que deseja excluir esta comissão?'))return;
+    if(user){try{await removeComissao(user.uid,com.id);}catch{showToast('Erro ao remover no Firebase. A comissão foi mantida.','error');return;}}
+    setComissoes(comissoes.filter(c=>c.id!==com.id));
+    showToast('Comissão excluída com sucesso!','info');
+  }
+  function founderCard(com:Comissao,kind:'current'|'upcoming'|'history'){
+    const isCurrent=kind==='current',open=isCurrent||!!expanded[com.id];
+    const members=[com.presidente,...(com.auxiliares||[]).filter(aux=>aux?.nomeCompleto?.trim())];
+    return <article key={com.id} data-testid={'designation-'+com.id} className={'min-w-0 rounded-2xl border bg-white shadow-sm '+(isCurrent?'border-blue-200 ring-1 ring-blue-100':'border-slate-200')}>
+      <div className={'flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5 '+(isCurrent?'rounded-t-2xl bg-gradient-to-r from-blue-50 to-white':'')}>
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className={'shrink-0 rounded-xl p-2.5 '+(isCurrent?'bg-[#00288e] text-white':'bg-slate-100 text-slate-600')}><Calendar size={19}/></div>
+          <div className="min-w-0"><h4 className="text-base font-extrabold text-[#0b1c30]">{monthLabel(com.mesReferencia)}</h4>
+            <p className="mt-1 text-xs font-medium text-slate-600">BI nº {com.boletimNumero} · {bulletinDate(com.boletimData)} · {members.length} {members.length===1?'membro':'membros'}</p></div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={isCurrent?'success':kind==='upcoming'?'pending':'neutral'}>{isCurrent?'Vigente':kind==='upcoming'?'Programada':'Anterior'}</Badge>
+          {!isCurrent&&<button type="button" className={receiptSecondary} aria-expanded={open} aria-controls={'designation-details-'+com.id} onClick={()=>setExpanded(old=>({...old,[com.id]:!open}))}>{open?'Recolher':'Ver detalhes'}<ChevronDown size={16} className={'transition-transform motion-reduce:transition-none '+(open?'rotate-180':'')}/></button>}
+        </div>
+      </div>
+      {open&&<div id={'designation-details-'+com.id} className="space-y-4 border-t border-slate-100 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-slate-600"><span className="font-semibold text-[#0b1c30]">Visto no Termo:</span> {com.vistoResponsavel==='ORDENADOR_DESPESAS'?'Ordenador de Despesas':'Fiscal Administrativo'}</p><button type="button" className={receiptSecondary} disabled={isSavingComissao||formOpen} onClick={()=>startComissaoEditing(com)}><Edit size={15}/>Editar designação</button></div>
+        {renderMemberEmails?.(com)}
+        <div className="flex justify-end border-t border-slate-100 pt-2"><button type="button" className={receiptSecondary+' !border-rose-200 !text-rose-700 hover:!bg-rose-50'} disabled={isSavingComissao} onClick={()=>void deleteDesignation(com)}><Trash2 size={15}/>Excluir designação</button></div>
+      </div>}
+    </article>;
+  }
+
+  if(founderView)return <div className="min-w-0 space-y-5" data-testid="designation-workspace">
+    <div className={receiptPanel+" flex flex-wrap items-center justify-between gap-4"}><div><h3 className="text-base font-black text-[#0b1c30]">Designações mensais</h3><p className="mt-1 text-sm text-slate-600">{comissoes.length} {comissoes.length===1?'comissão cadastrada':'comissões cadastradas'} · {monthLabel(currentMonth)}</p></div><button type="button" className={receiptButton} onClick={startNewDesignation} disabled={isSavingComissao||formOpen}><Plus size={18}/>Nova designação</button></div>
+    {formOpen&&registrationForm}
+    <section aria-label="Comissão vigente" className="space-y-2" data-testid="designation-current"><h3 className="flex items-center gap-2 text-sm font-black text-[#0b1c30]"><UserCheck size={17} className="text-[#00288e]"/> Comissão vigente</h3>
+      {groups.current.length?groups.current.map(com=>founderCard(com,'current')):<div className="rounded-xl border border-dashed border-blue-200 bg-blue-50/30 p-4 text-sm text-slate-600">Nenhuma designação cadastrada para {monthLabel(currentMonth)}. Cadastre a comissão antes de gerar convites.</div>}
+    </section>
+    {groups.upcoming.length>0&&<section className="space-y-2" aria-label="Próximas designações"><h3 className="flex items-center gap-2 text-sm font-black text-[#0b1c30]"><CalendarClock size={17} className="text-[#00288e]"/> Próximas designações ({groups.upcoming.length})</h3>{groups.upcoming.map(com=>founderCard(com,'upcoming'))}</section>}
+    <section className="space-y-2" aria-label="Histórico de designações" data-testid="designation-history"><h3 className="flex items-center gap-2 text-sm font-black text-[#0b1c30]"><Archive size={17} className="text-[#00288e]"/> Histórico de designações ({groups.history.length})</h3><p className="text-xs text-slate-500">Da mais recente para a mais antiga. Abra apenas a comissão que deseja consultar.</p>{groups.history.length?groups.history.map(com=>founderCard(com,'history')):<p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">Nenhuma designação anterior cadastrada.</p>}</section>
+    {comissoes.length>0&&<details className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-500 focus-visible:outline-blue-600">Ações de manutenção</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-600">Exclusão de todos os registros cadastrados.</p><button type="button" className={receiptSecondary+' !border-rose-200 !text-rose-700 hover:!bg-rose-50'} onClick={handleDeleteAllComissoes}><Trash2 size={15}/>Apagar todas</button></div></details>}
+  </div>;
+
+  return (
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 pb-24">
+                  {registrationForm}
                   {/* Right Column: List Existing Committees */}
                   <div className="xl:col-span-6 space-y-4">
                     <div className="flex justify-between items-center px-1">
@@ -399,7 +472,7 @@ export function CommissionRegistry({context,renderMemberEmails}:{renderMemberEma
                                 </div>
                               </div>
 
-                              {renderMemberEmails?.(com)}
+
                             </div>
                           );
                         })

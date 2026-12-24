@@ -98,3 +98,5 @@ import './receipt-pilot-invoice-card.test.mjs';
 
 import './receipt-pilot-google-concordance.test.mjs';
 import './receipt-pilot-designations.test.mjs';
+
+import "./receipt-pilot-designation-presentation.test.mjs";
