@@ -62,7 +62,7 @@ const CalendarEvents = lazy(() => import('../../features/calendario-eventos/Cale
 export default function Home() {
   const { mode, hydrated: visualModeReady, clear: clearVisualMode } = useVisualMode();
   // Toast / Notifications helper
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info'; durationMs?: number; sequence?: number } | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [billingAccessState, setBillingAccessState] = useState<'checking' | 'allowed'>('checking');
   // A decisão anterior de assinatura nunca autoriza outra identidade/UG
@@ -73,13 +73,14 @@ export default function Home() {
   const [changingPassword, setChangingPassword] = useState(false);
   const [acceptedLegalIdentityKey, setAcceptedLegalIdentityKey] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+  const toastSequenceRef = useRef(0);
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', durationMs = 4000) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ message, type });
+    setToast({ message, type, durationMs, sequence: ++toastSequenceRef.current });
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 4000);
+    }, durationMs);
   }, []);
 
   useEffect(() => () => {

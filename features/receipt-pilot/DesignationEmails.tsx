@@ -6,7 +6,7 @@ import {Mail, Pencil, Save, Loader2, RefreshCw, CheckCircle2, AlertCircle, X} fr
 import {requestPilot} from './client';
 import {Badge,receiptButton as primary,receiptSecondary as secondary,receiptField as field} from './ReceiptUi';
 type Saved={revision:string;version:string|null;emails:string[];needsSave?:boolean};
-export function DesignationEmails({user,commission}:{user:User;commission:Comissao}){
+export function DesignationEmails({user,commission,showToast}:{user:User;commission:Comissao;showToast:(message:string,type?:'success'|'error'|'info',durationMs?:number)=>void}){
  const members=[commission.presidente,...commission.auxiliares];
  const [saved,setSaved]=useState<Saved|null>(null),[draft,setDraft]=useState<string[]>([]),[busy,setBusy]=useState<'load'|'save'|null>(null),[editing,setEditing]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
  const normalized=Array.from({length:members.length},(_,i)=>(draft[i]||'').trim().toLowerCase());
@@ -14,12 +14,12 @@ export function DesignationEmails({user,commission}:{user:User;commission:Comiss
  const duplicate=new Set(normalized.filter(Boolean)).size!==normalized.filter(Boolean).length;
  const count=saved?.needsSave?0:saved?.emails.filter(Boolean).length;
  function loadResult(d:Saved){setSaved(d);setDraft(Array.from({length:members.length},(_,i)=>d.emails[i]||''));}
- async function load(){setBusy('load');setError('');setSuccess('');setEditing(true);try{loadResult(await requestPilot(user,{action:'designation-emails',commissionId:commission.id},false,false,25000));}catch(e){setError(e instanceof Error?e.message:'Não foi possível consultar os e-mails.');}finally{setBusy(null);}}
+ async function load(){setBusy('load');setError('');setSuccess('');setEditing(true);try{loadResult(await requestPilot(user,{action:'designation-emails',commissionId:commission.id},false,false,25000));}catch(e){const message=e instanceof Error?e.message:'Não foi possível consultar os e-mails.';setError(message);showToast(message,'error',5000);}finally{setBusy(null);}}
  async function save(){if(!saved||invalid||duplicate||busy)return;setBusy('save');setError('');setSuccess('');try{
   const result=await requestPilot(user,{action:'designation-save',commissionId:commission.id,revision:saved.revision,version:saved.version,emails:normalized},false,false,40000);
   if(!result.saved)throw new Error('Gravação não confirmada. Atualize antes de tentar novamente.');
-  loadResult(result);setEditing(false);setSuccess('E-mails salvos e confirmados. Nenhum convite foi enviado.');
- }catch(e){setError(e instanceof Error?e.message:'Não foi possível salvar os e-mails.');}finally{setBusy(null);}}
+  loadResult(result);setEditing(false);setSuccess('E-mails salvos e confirmados. Nenhum convite foi enviado.');showToast('E-mails salvos e confirmados. Nenhum convite foi enviado.','success',5000);
+ }catch(e){const message=e instanceof Error?e.message:'Não foi possível salvar os e-mails.';setError(message);showToast(message,'error',5000);}finally{setBusy(null);}}
  return <section className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 space-y-3 sm:p-4">
   <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h5 className="flex items-center gap-2 text-sm font-extrabold text-[#0b1c30]"><Mail size={17} className="text-[#00288e]"/> Contas Google para assinatura</h5><p className="mt-1 text-xs text-slate-600">E-mails individuais, opcionais no cadastro; necessários para emitir links oficiais.</p></div>
    {count!==undefined&&<Badge tone={count===members.length?'success':'pending'}>{count}/{members.length} cadastrados</Badge>}

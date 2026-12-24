@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { FiscalFirestore,FiscalTransaction,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
+import { FiscalFirestore,FiscalTransaction,FiscalError,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
 import { verifyReceiptPilotFounder,verifyReceiptPilotGoogleIdentity,bindReceiptPilotSigner } from './identity';
 import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicVerificationRecord } from './domain.mjs';
 import { assertRequestOrigin, normalizeDrawing, normalizeDecisions } from './passkey.mjs';
@@ -10,6 +10,8 @@ import { getInvoiceOperationalLocation } from '../../invoiceHotHistory';
 import { classRequiresTermoRecebimento, mergeEmpenhoClassDefinitions } from '../../empenhoClasses';
 import { registeredEmpenhoPdf } from '../consulta-drive/empenhoPdfDownload';
 import { fiscalStorage } from '../consulta-drive/fiscalPdf';
+import {invoicePdfDownload} from '../consulta-drive/invoicePdfDownload';
+import {receiptPdfDiagnostic} from './sourcePdfDiagnostic.mjs';
 import { POST as downloadInvoice } from '../../../app/api/notas-fiscais/baixar-pdf/route';
 import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
 import { receiptSourceFingerprint, deriveInvoiceReceiptStatus } from './invoiceDocumentIdentity.mjs';
@@ -103,15 +105,32 @@ async function signer(req:Request,token:unknown) {
   };
   return {db,identity,invPath,batchPath,batch,tokenHash,checked};
 }
-async function sourcePdf(req:Request,key:string){
-  // Reuse the canonical download policy, including private storage and original hash.
-  const response=await downloadInvoice(new Request('https://emprovex.com.br/api/notas-fiscais/baixar-pdf',{
+async function sourcePdf(db:FiscalFirestore,req:Request,key:string,invoice:Invoice){
+  // createBatch has already verified founder identity, active institutional scope,
+  // exact record key, UG and eligibility. Both branches use the canonical PDF
+  // validator (private ACL, folder, metadata, size and SHA-256). Service-imported
+  // notes must retain the D4 reservation/staging proof and server Drive grant.
+  const request=new Request('https://emprovex.com.br/api/notas-fiscais/baixar-pdf',{
     method:'POST',headers:req.headers,body:JSON.stringify({recordKey:key})
-  }));
-  requireFiscal(response.ok,409,'PDF fiscal privado indisponível; conecte o Drive e confira o vínculo.');
-  const result=new Uint8Array(await response.arrayBuffer());
-
-  return result;
+  });
+  try{
+    const response=invoice.fiscalDriveService===true
+      ?await downloadInvoice(request)
+      :await invoicePdfDownload(request,{
+       authorize:async()=>db.scope,
+       readInvoice:async(scope,requestedKey)=>scope.workspace===PILOT_WORKSPACE_ID&&scope.ug===PILOT_UG&&requestedKey===key&&
+         (invoice.recordKey||invoice.id)===key&&(!invoice.fiscalUg||invoice.fiscalUg===scope.ug)?invoice:null,
+       ...fiscalStorage(db,req)
+      });
+    if(!response.ok){
+      const error=await response.json().catch(()=>null);
+      throw new FiscalError(response.status,typeof error?.erro==='string'?error.erro:'');
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }catch(error){
+    const status=error instanceof FiscalError?error.status:503;
+    throw new FiscalError(status,receiptPdfDiagnostic({nf:invoice.id,ne:invoice.empenhoId,kind:'PDF da NF',status,reason:error instanceof FiscalError?error.message:undefined}));
+  }
 }
 async function supportingPdf(db:FiscalFirestore,req:Request,doc:InvoicePdfDocument,invoice:Invoice,kind:string){
  const storage=doc.storage;
@@ -205,8 +224,13 @@ export async function createBatch(req:Request,body:Data) {
         items:invoice.items.map(i=>{const item=empenho.items.find(x=>x.id===i.itemId);requireFiscal(item,409,'Item sem vínculo no empenho.');
           return {description:text(item.name),unit:text(item.unit),quantity:number(i.quantity),unitPrice:number(item.unitPrice),total:number(i.subtotal),code:item.itemCompraNumber||item.id};})};
       requireFiscal(realInvoiceTest||c.mesReferencia===(location==='APROVISIONAMENTO'?sendDate:invoice.comissaoDate||sendDate).slice(0,7),409,'Comissão de outro período.');
-      const termId=randomUUID(),originalPdf=await sourcePdf(req,id),termPdf=generateTerm(snapshot,batchId,termId,version);
-      await prepare(termId,id,snapshot,originalPdf,realInvoiceTest?await realTestBase(db,req,invoice,originalPdf,termPdf):termPdf);
+      const termId=randomUUID(),originalPdf=await sourcePdf(db,req,id,invoice),termPdf=generateTerm(snapshot,batchId,termId,version);
+      let consolidated:Uint8Array=termPdf;
+      if(realInvoiceTest){
+        try{consolidated=await realTestBase(db,req,invoice,originalPdf,termPdf);}
+        catch(error){const status=error instanceof FiscalError?error.status:503;throw new FiscalError(status,receiptPdfDiagnostic({nf:invoice.id,ne:invoice.empenhoId,kind:'PDF da NE ou anexos',status,reason:error instanceof FiscalError?error.message:undefined}));}
+      }
+      await prepare(termId,id,snapshot,originalPdf,consolidated);
       pin(invoicePath,n.updateTime);pin(ep,ne.updateTime);locks.push(db.path('receiptPilotInvoiceLocks',hash(id)));
     }));
   }
