@@ -1,0 +1,56 @@
+/* Scoped founder workspace: never changes the legacy NF or signer portal. */
+.workspace button:not(:disabled), .workspace select:not(:disabled), .workspace summary,
+.workspace input[type="file"]:not(:disabled), .workspace input[type="checkbox"]:not(:disabled) {
+  cursor: pointer;
+}
+.workspace button:disabled, .workspace input:disabled { cursor: not-allowed; }
+.workspace button {
+  transition: background-color var(--emprovex-motion-fast, 160ms) ease,
+    border-color var(--emprovex-motion-fast, 160ms) ease,
+    box-shadow var(--emprovex-motion-fast, 160ms) ease,
+    transform var(--emprovex-motion-fast, 160ms) ease;
+}
+.workspace button:not(:disabled):hover { box-shadow: 0 3px 10px rgb(15 43 91 / .10); }
+.workspace button:not(:disabled):active { transform: scale(.98); }
+.workspace button:focus-visible, .workspace summary:focus-visible,
+.workspace input:focus-visible, .workspace select:focus-visible,
+.workspace textarea:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+.workspace input[type="file"]::file-selector-button {
+  cursor: pointer; border: 1px solid #bfdbfe; border-radius: .6rem;
+  background: #eff6ff; color: #00288e; padding: .5rem .8rem; margin-right: .75rem;
+  font-weight: 650;
+}
+.workspace input[type="file"]:disabled::file-selector-button { cursor: not-allowed; opacity: .6; }
+.invoiceList {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: .5rem; padding: .65rem; max-height: 24rem; overflow: auto;
+  border: 1px solid #e2e8f0; border-radius: 1rem; background: #f8fafc;
+  scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;
+}
+.invoiceRow {
+  display: flex; align-items: center; gap: .65rem; min-width: 0; min-height: 4.5rem;
+  padding: .7rem .8rem; background: #fff; border: 1px solid #e2e8f0;
+  border-radius: .75rem; cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+.invoiceRow[data-selected="true"] { border-color: #93b4ef; background: #eff6ff; box-shadow: inset 0 0 0 1px #93b4ef; }
+.invoiceRow[data-disabled="true"] { cursor: not-allowed; background: #f8fafc; }
+.invoiceRow:not([data-disabled="true"]):hover { border-color: #93b4ef; background: #f0f6ff; }
+.invoiceRow:focus-within { outline: 2px solid #2563eb; outline-offset: 1px; }
+.invoiceRow input { flex-shrink: 0; width: 1.2rem; height: 1.2rem; accent-color: #00288e; }
+.disclosure {
+  cursor: pointer; display: flex; align-items: center; gap: .6rem;
+  background: #f8fafc; border: 1px solid #e2e8f0; border-radius: .75rem;
+  color: #00288e; font-size: .875rem; font-weight: 700; min-height: 2.75rem;
+  padding: .7rem .85rem; list-style: none; transition: background-color 160ms ease;
+}
+.disclosure::-webkit-details-marker { display: none; }
+.disclosure:hover { background: #eff6ff; }
+.disclosure svg:last-child { margin-left: auto; transition: transform 160ms ease; }
+.workspace details[open] > .disclosure svg:last-child { transform: rotate(180deg); }
+.tabContent { animation: receipt-panel-in 220ms var(--emprovex-motion-ease, ease-out) both; }
+@keyframes receipt-panel-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .workspace button, .invoiceRow, .disclosure, .disclosure svg { transition: none !important; }
+  .workspace button:not(:disabled):active, .tabContent { transform: none; animation: none; }
+}

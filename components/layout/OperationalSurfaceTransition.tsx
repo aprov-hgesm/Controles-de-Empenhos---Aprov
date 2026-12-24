@@ -25,7 +25,7 @@ const SURFACE_LABELS: Record<OperationalActiveTab, string> = {
   avisos: 'CENTRAL DE AVISOS',
   eleonor: 'ELEONOR',
   calendario_eventos: 'CALENDÁRIO DE EVENTOS',
-  comissoes_recebimento: 'COMISSÕES DE RECEBIMENTO',
+  comissoes_recebimento: 'COMISSÕES',
 };
 
 export function OperationalSurfaceTransition({

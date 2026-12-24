@@ -216,7 +216,7 @@ export function AppSidebar({
                 aria-current={activeTab === 'comissoes_recebimento' ? 'page' : undefined}>
                 <span className={beamStyles.beam} data-emprovex-nav-beam="true" aria-hidden="true" />
                 <FileText className="w-5 h-5" aria-hidden="true" />
-                <span>Comissões de Recebimento</span>
+                <span>Comissões</span>
               </button>}
 
               <button
