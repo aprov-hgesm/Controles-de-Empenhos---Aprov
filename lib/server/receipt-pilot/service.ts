@@ -18,7 +18,7 @@ import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
 import { receiptSourceFingerprint, deriveInvoiceReceiptStatus } from './invoiceDocumentIdentity.mjs';
 import { receiptLinksIssued, planReceiptDispatch } from './dispatch.mjs';
 import {DISCARDED_FICTIONAL,discardFictionalRecord} from './discardFictional.mjs';
-import {designationRevision,designationKey,designationMembers,readDesignationEmails} from './designations.mjs';
+import {designationRevision,designationKey,designationMembers,readDesignationEmails,bindDesignationForTest,designationBindingMatches} from './designations.mjs';
 import {designationStore} from './designationStore';
 import { verifyArchiveIntegrity, matchesCertificateName } from './govArchive';
 import { sendAdminDigestViaGmail, verifyAdminDigestGmailSender } from '../adminDigestGmail';
@@ -78,6 +78,20 @@ async function admin(req:Request){
   const identity=await verifyReceiptPilotFounder(req);
   const db=await FiscalFirestore.open(scope(identity.uid));await activeScope(db);return {identity,db};
 }
+// Recheck the exact saved composition/version on every invitation and signer
+// request, including inside transactions that register signatures/declarations.
+// Editing designations never rewrites previously signed evidence.
+async function designationCurrent(db:FiscalFirestore,b:Data,tx?:FiscalTransaction){
+ const binding=b.manifest.designationBinding;
+ if(!binding)return true;
+ const read=async(path:string)=>tx?(await tx.getMany([path]))[0]:await db.get(path);
+ const commission=await read(lookup(db,'comissoes',binding.commissionId));
+ if(!commission)return false;
+ const c=commission.data as Comissao;
+ const metadata=await read(db.path('receiptPilotDesignations',designationKey(c)));
+ return designationBindingMatches(binding,c,metadata,membersOf(b));
+}
+const changedDesignation='As contas em Designações foram alteradas. Encerre o teste e crie uma nova remessa com as contas atualizadas.';
 async function signer(req:Request,token:unknown) {
   requireFiscal(typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token),403,'Convite inválido.');
   // Only hashes are persisted/used as lookup keys; the invitation alone never authorizes access.
@@ -98,10 +112,12 @@ async function signer(req:Request,token:unknown) {
     requireFiscal(!b.supersededBy&&memberState(b,identity.memberId).inviteHash===tokenHash&&!memberState(b,identity.memberId).revokedAt&&membersOf(b).some(m=>m.memberId===identity.memberId)&&i.email===identity.email&&(!i.uid||i.uid===identity.uid)&&(!b.synthetic||testMemberEmailAllowed(b,membersOf(b).find(m=>m.memberId===identity.memberId),identity.email,readPilotPolicy())),403,'Convite substituído ou não autorizado.');
   };
   check(invitation,batch);
+  requireFiscal(await designationCurrent(db,batch),403,changedDesignation);
   const checked=async(tx:FiscalTransaction)=>{
     const [currentInv,currentBatch]=await tx.getMany([invPath,batchPath]);
     const b=verifyBatch(currentBatch?.data);
     requireFiscal(currentInv,403,'Convite inválido.');check(currentInv.data,b);
+    requireFiscal(await designationCurrent(db,b,tx),403,changedDesignation);
     return {inv:currentInv.data,b};
   };
   return {db,identity,invPath,batchPath,batch,tokenHash,checked};
@@ -166,6 +182,7 @@ export async function createBatch(req:Request,body:Data) {
   requireFiscal(!previous||(!previous.supersededBy&&!previous.synthetic&&!synthetic),409,'Versão anterior indisponível para substituição.');
   const version=previous?previous.manifest.version+1:1;
   let members:Data[]=[];
+  let designationBinding:ReturnType<typeof bindDesignationForTest>['binding']|undefined;
   const input=previous?previous.manifest.documents.map((d:Data)=>d.invoiceId):body.invoiceIds;
   const commissionId=previous?previous.commissionId:body.commissionId;
   requireFiscal((synthetic&&!realInvoiceTest) || (Array.isArray(input)&&input.length>=1&&input.every(safeId)&&new Set(input).size===input.length),422,'Selecione as NFs do lote, sem duplicatas.');
@@ -193,13 +210,16 @@ export async function createBatch(req:Request,body:Data) {
     const c=commission.data as Comissao;
     pin(commissionPath,commission.updateTime);
     const revision=designationRevision(c);
+    const metadataPath=db.path('receiptPilotDesignations',designationKey(c));
+    const metadata=await db.get(metadataPath);pin(metadataPath,metadata?.updateTime);
     if(realInvoiceTest){
-      try{members=makeRealTestMembers(text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120),1+c.auxiliares.length,body.testEmails===undefined?[]:body.testEmails);}
-      catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Contas de teste inválidas.');}
+      try{
+        const bound=bindDesignationForTest(c,metadata);
+        designationBinding=bound.binding;
+        members=makeRealTestMembers(text(process.env.EMPROVEX_RECEIPT_PILOT_SIGNER_NAME,120),1+c.auxiliares.length,bound.emails);
+      }catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Contas de teste inválidas.');}
     }
     else {
-      const metadataPath=db.path('receiptPilotDesignations',designationKey(c));
-      const metadata=await db.get(metadataPath);pin(metadataPath,metadata?.updateTime);
       const addresses=readDesignationEmails(c,metadata?.data);
       requireFiscal(addresses.every(Boolean),422,'Salve o e-mail Google individual de todos os membros em Designações antes de preparar a remessa oficial.');
       members=sealMembers(designationMembers(c).map((m:any,i:number)=>({memberId:hash(c.id+':'+revision+':'+i),name:text(m.postoGraduacao+' '+m.nomeCompleto,120),legalName:text(m.nomeCompleto,120),role:i===0?'Presidente':'Auxiliar',email:addresses[i]})));
@@ -236,7 +256,7 @@ export async function createBatch(req:Request,body:Data) {
     }));
   }
   // Metadata only; no aggregate PDF bytes retained or fixed number of selected NFs.
-  const sealed=sealHashedManifest({batchId,version,records,members,realInvoiceTest});
+  const sealed=sealHashedManifest({batchId,version,records,members,realInvoiceTest,...(designationBinding?{designationBinding}:{})});
   checkFirestoreSize(sealed);
   const path=db.path('receiptPilotBatches',batchId);
   await db.transaction(async tx=>{
@@ -271,6 +291,7 @@ export async function issueInvite(req:Request,body:Data){
     const [batch,...existing]=await tx.getMany([batchPath,...invites.map(i=>i.path)]);
     const b=verifyBatch(batch?.data);
     requireFiscal(!b.supersededBy&&existing.every(d=>!d),409,'Remessa indisponível.');
+    requireFiscal(await designationCurrent(db,b,tx),409,changedDesignation);
     // All reads precede all writes. The first successful invitation and the
     // official dispatch (or synthetic overlay marker) commit atomically.
     const alreadyIssued=receiptLinksIssued(b),issuedAt=Date.now();
@@ -372,7 +393,7 @@ async function loadSignature(db:FiscalFirestore,b:Data,id:string){
  requireFiscal(sig&&memberState(b,id).signatureHash===hash(canonicalJson(sig))&&sig.manifestHash===b.manifestHash,409,'Registro de assinatura indisponível ou divergente.');
  return sig;
 }
-async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:string){
+async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:string,checked?:(tx:FiscalTransaction)=>Promise<unknown>){
  const member=membersOf(b).find(m=>m.memberId===memberId);requireFiscal(member&&!memberState(b,memberId).revokedAt&&!b.supersededBy,409,'Membro ou versão indisponível.');
  const sig=await loadSignature(db,b,memberId),id=sig.declarationId,dp=declarationPath(db,b,memberId);
  const existing=await db.get(dp);if(existing)return existing.data;
@@ -381,6 +402,7 @@ async function makeDeclaration(db:FiscalFirestore,b:Data,path:string,memberId:st
  const value={id,batchId:b.manifest.batchId,version:b.manifest.version,memberId,uid:sig.uid,email:sig.email,memberName:member.name,legalName:member.legalName||member.name,manifestHash:b.manifestHash,signatureHash:memberState(b,memberId).signatureHash,file,keys:sig.keys,issuedAt:Date.now(),status:'pending'};
  return db.transaction(async tx=>{
    const [current,prior]=await tx.getMany([path,dp]);const latest=verifyBatch(current?.data);
+   if(checked)await checked(tx);
    requireFiscal(!latest.supersededBy&&!memberState(latest,memberId).revokedAt&&memberState(latest,memberId).signatureHash===value.signatureHash,409,'Registro alterado.');
    if(prior)return prior.data;
    tx.put(dp,value);tx.put(path,{...latest,memberStates:{...latest.memberStates,[memberId]:{...memberState(latest,memberId),govStatus:'pending',declarationReady:true}}});return value;
@@ -390,7 +412,7 @@ async function declarations(req:Request,body:Data){
  const {db,b,path,memberId,actor,checked}=await accessBatch(req,body);
  requireFiscal(memberId&&membersOf(b).some(m=>m.memberId===memberId),404,'Membro indisponível.');
  const dp=declarationPath(db,b,memberId);
- if(body.action==='declaration-generate'){await makeDeclaration(db,b,path,memberId);return {ready:true};}
+ if(body.action==='declaration-generate'){await makeDeclaration(db,b,path,memberId,checked);return {ready:true};}
  const record=await db.get(dp);requireFiscal(record,404,'Gere a declaração individual primeiro.');
  const d=record.data;
  requireFiscal(d.batchId===b.manifest.batchId&&d.version===b.manifest.version&&d.memberId===memberId&&d.manifestHash===b.manifestHash&&d.signatureHash===memberState(b,memberId).signatureHash,409,'Declaração divergente.');
@@ -398,7 +420,9 @@ async function declarations(req:Request,body:Data){
    // The signed bytes are immutable and available to the member or founder.
    const ref=body.candidate===true&&!body.token?d.archive:body.archived===true?declarationArchived(d)&&d.archive:d.file;
    requireFiscal(ref,404,'Arquivo não disponível.');
-   return pdfResponse(await (await receiptDrive()).read(ref),'Declaracao_'+d.id+(body.archived||body.candidate?'_assinada':'')+'.pdf');
+   const fileBytes=await (await receiptDrive()).read(ref);
+   if(checked)await db.transaction(checked);
+   return pdfResponse(fileBytes,'Declaracao_'+d.id+(body.archived||body.candidate?'_assinada':'')+'.pdf');
  }
  requireFiscal(!b.supersededBy&&!memberState(b,memberId).revokedAt,403,'Declaração ativa indisponível.');
  requireFiscal(!body.token||body.action==='declaration-upload',403,'Ação reservada ao operador.');
@@ -494,14 +518,16 @@ async function sendReceipt(req:Request,body:Data){
 }
 function pdfResponse(bytes:Uint8Array,filename:string){return new Response(new Uint8Array(bytes),{headers:{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="'+filename+'"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
 async function getPdf(req:Request,body:Data){
- const {db,b}=await accessBatch(req,body),doc=b.manifest.documents.find((d:Data)=>d.termId===body.termId);
+ const {db,b,checked}=await accessBatch(req,body),doc=b.manifest.documents.find((d:Data)=>d.termId===body.termId);
  requireFiscal(doc,404,'Termo indisponível.');
  const files=b.fileRefs[doc.termId],kind=body.kind;
  requireFiscal(kind==='original'||kind==='term'||kind==='signed',422,'PDF inválido.');
  const ref:DriveRef=kind==='original'?files.original:files.current;
  requireFiscal(files.term.sha256===doc.termPdfHash&&files.original.sha256===doc.originalPdfHash,409,'Referência divergente.');
  if(kind==='signed')requireFiscal(files.revision===signatureSet(b),409,'Via atual pendente de geração.');
- return pdfResponse(await (await receiptDrive()).read(ref),kind==='original'?'original.pdf':'consolidado.pdf');
+ const fileBytes=await (await receiptDrive()).read(ref);
+ if(checked)await db.transaction(checked);
+ return pdfResponse(fileBytes,kind==='original'?'original.pdf':'consolidado.pdf');
 }
 async function verifyEvidence(req:Request,body:Data){
  requireFiscal(typeof body.code==='string'&&/^[a-f0-9]{64}$/.test(body.code),404,'Código indisponível.');
@@ -669,7 +695,7 @@ export async function execute(req:Request,body:Data){
   readPilotPolicy();requireFiscal(!!process.env.PRISMA_FUNDADOR_UID&&process.env.PRISMA_WORKSPACE===PILOT_WORKSPACE_ID&&process.env.PRISMA_UG===PILOT_UG,403,'Escopo do piloto não configurado.');assertRequestOrigin(req.headers.get('origin'));
   switch(body.action){
     case 'status': {await admin(req);return {enabled:true};}
-    case 'admin-list': {const {db}=await admin(req);return {emails:readPilotPolicy().emails,designatedEnabled:readPilotPolicy().designated,batches:await db.transaction(async tx=>(await tx.list('receiptPilotBatches')).map(r=>publicBatch(verifyBatch(r.data))))};}
+    case 'admin-list': {const {db}=await admin(req);return {emails:readPilotPolicy().emails,designatedEnabled:readPilotPolicy().designated,batches:await db.transaction(async tx=>{const rows=await tx.list('receiptPilotBatches');const batches=[];for(const r of rows){const b=verifyBatch(r.data);batches.push({...publicBatch(b),designationStale:!b.supersededBy&&!(await designationCurrent(db,b,tx))});}return batches;})};}
     case 'designation-emails':case 'designation-save':return designationEmails(req,body);
     case 'create': return createBatch(req,body);
     case 'cancel-real-test':return cancelRealInvoiceTest(req,body);
