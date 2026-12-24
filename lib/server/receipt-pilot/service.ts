@@ -5,6 +5,7 @@ import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvi
 import { assertRequestOrigin, normalizeDrawing, normalizeDecisions } from './passkey.mjs';
 import { generateTerm,consolidateTerm,buildTestConsolidatedBase,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
 import { receiptDrive,type DriveRef } from './drive';
+import {CONSOLIDATED_RENDERER_VERSION,receiptPdfRevision} from './pdfRevision.mjs';
 import type { Invoice, Empenho, Comissao, InvoicePdfDocument } from '../../types';
 import { getInvoiceOperationalLocation } from '../../invoiceHotHistory';
 import { classRequiresTermoRecebimento, mergeEmpenhoClassDefinitions } from '../../empenhoClasses';
@@ -35,7 +36,7 @@ const membersOf=(b:Data):Data[]=>b.manifest.members||[];
 const memberState=(b:Data,id:string):Data=>b.memberStates?.[id]||{};
 const memberPath=(db:FiscalFirestore,b:Data,id:string)=>db.path('receiptPilotMemberSignatures',declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId:id}));
 const declarationPath=(db:FiscalFirestore,b:Data,id:string)=>db.path('receiptPilotDeclarations',declarationKey({batchId:b.manifest.batchId,version:b.manifest.version,memberId:id}));
-const signatureSet=(b:Data)=>hash(canonicalJson(membersOf(b).map(m=>[m.memberId,memberState(b,m.memberId).signatureHash||null,memberState(b,m.memberId).revokedAt||null])));
+const signatureSet=(b:Data)=>receiptPdfRevision(membersOf(b),b.memberStates||{},{rendererVersion:b.pdfRendererVersion,synthetic:b.synthetic===true,closed:!!b.supersededBy});
 const completePdfs=(b:Data)=>b.manifest.documents.every((d:Data)=>b.fileRefs[d.termId]?.revision===signatureSet(b));
 const publicBatch=(b:Data,memberId?:string)=>({id:b.manifest.batchId,supersededBy:b.supersededBy||null,supersedes:b.supersedes||null,commissionId:b.commissionId||null,version:b.manifest.version,createdAt:b.createdAt,manifestHash:b.manifestHash,linksIssued:receiptLinksIssued(b),
   documents:b.manifest.documents.map((d:Data)=>({termId:d.termId,invoiceId:d.invoiceId,snapshot:d.snapshot})),declaration:b.manifest.declaration,
@@ -173,10 +174,10 @@ export async function createBatch(req:Request,body:Data) {
   const records:{termId:string;invoiceId:string;originalPdfHash:string;termPdfHash:string;snapshot:Snapshot}[]=[],fileRefs:Data={};
   const drive=await receiptDrive();
   async function prepare(termId:string,invoiceId:string,snapshot:Snapshot,originalPdf:Uint8Array,termPdf:Uint8Array){
-    const initialRevision=hash(canonicalJson(members.map(m=>[m.memberId,null,null])));
+    const initialRevision=receiptPdfRevision(members,{}, {rendererVersion:CONSOLIDATED_RENDERER_VERSION});
     const original=await drive.write(hash(batchId+':'+termId+':original'),originalPdf);
     const term=await drive.write(hash(batchId+':'+termId+':base'),termPdf);
-    const rendered=await consolidateTerm(termPdf,{batchId,version,termId,termHash:term.sha256},members as any,{});
+    const rendered=await consolidateTerm(termPdf,{batchId,version,termId,termHash:term.sha256,vistoResponsavel:snapshot.vistoResponsavel},members as any,{});
     const current=await drive.write(hash(batchId+':'+termId+':'+initialRevision),rendered);
     fileRefs[termId]={original,term,current,revision:initialRevision};
     records.push({termId,invoiceId,originalPdfHash:original.sha256,termPdfHash:term.sha256,snapshot});
@@ -220,7 +221,7 @@ export async function createBatch(req:Request,body:Data) {
       const location=getInvoiceOperationalLocation(invoice);
       if(realInvoiceTest)requireFiscal(location==='APROVISIONAMENTO',409,'Homologação: selecione NFs ainda no Aprovisionamento.');
       const snapshot:Snapshot={sourceFingerprint:receiptSourceFingerprint(invoice,empenho),nf:text(invoice.id)+(invoice.fiscalSeries?' / '+invoice.fiscalSeries:''),ne:text(empenho.id),supplier:text(empenho.supplier),
-        date:text(invoice.issueDate),total:number(invoice.totalValue),...(empenho.date?{neDate:text(empenho.date)}:{}),neTotal:empenho.items.reduce((sum,item)=>sum+number(item.quantity)*number(item.unitPrice),0),invoiceSupplier:text(invoice.supplier||empenho.supplier),...(invoice.termoNumero?{receiptNumber:invoice.termoNumero}:{}),...(invoice.termoEmissaoDate&&/^\d{4}/.test(invoice.termoEmissaoDate)?{receiptYear:Number(invoice.termoEmissaoDate.slice(0,4))}:{}),commission:realInvoiceTest?'Homologação de '+members.length+' campos — nenhuma representação oficial':text(names(c),800),bi:realInvoiceTest?'SEM ATESTE OFICIAL':text(c.boletimNumero+' — '+c.boletimData),
+        date:text(invoice.issueDate),total:number(invoice.totalValue),...(empenho.date?{neDate:text(empenho.date)}:{}),neTotal:empenho.items.reduce((sum,item)=>sum+number(item.quantity)*number(item.unitPrice),0),invoiceSupplier:text(invoice.supplier||empenho.supplier),...(invoice.termoNumero?{receiptNumber:invoice.termoNumero}:{}),...(invoice.termoEmissaoDate&&/^\d{4}/.test(invoice.termoEmissaoDate)?{receiptYear:Number(invoice.termoEmissaoDate.slice(0,4))}:{}),commission:realInvoiceTest?'Homologação de '+members.length+' campos — nenhuma representação oficial':text(names(c),800),bi:realInvoiceTest?'SEM ATESTE OFICIAL':text(c.boletimNumero+' — '+c.boletimData),vistoResponsavel:c.vistoResponsavel==='ORDENADOR_DESPESAS'?'ORDENADOR_DESPESAS':'FISCAL_ADMINISTRATIVO',
         items:invoice.items.map(i=>{const item=empenho.items.find(x=>x.id===i.itemId);requireFiscal(item,409,'Item sem vínculo no empenho.');
           return {description:text(item.name),unit:text(item.unit),quantity:number(i.quantity),unitPrice:number(item.unitPrice),total:number(i.subtotal),code:item.itemCompraNumber||item.id};})};
       requireFiscal(realInvoiceTest||c.mesReferencia===(location==='APROVISIONAMENTO'?sendDate:invoice.comissaoDate||sendDate).slice(0,7),409,'Comissão de outro período.');
@@ -247,7 +248,7 @@ export async function createBatch(req:Request,body:Data) {
     for(const lock of locks)tx.put(lock,{batchId,version});
     // Preparation reserves documents; location is untouched until a link is issued.
     if(previousPath&&old)tx.put(previousPath,{...old.data,supersededBy:batchId,supersededAt:Date.now()});
-    const batch={...sealed,createdAt:Date.now(),createdBy:identity.uid,synthetic,fileRefs,memberStates:{},commissionId:synthetic&&!realInvoiceTest?null:commissionId,supersedes:previous?.manifest.batchId||null};
+    const batch={...sealed,pdfRendererVersion:CONSOLIDATED_RENDERER_VERSION,createdAt:Date.now(),createdBy:identity.uid,synthetic,fileRefs,memberStates:{},commissionId:synthetic&&!realInvoiceTest?null:commissionId,supersedes:previous?.manifest.batchId||null};
     checkFirestoreSize(batch);tx.put(path,batch);requireFiscal(Buffer.byteLength(JSON.stringify(tx.writes))<10*1024*1024,422,'Solicitação excede a capacidade em bytes da transação Firestore.');
   });
   return {id:batchId};
@@ -461,7 +462,7 @@ async function finalizePdfs(req:Request,body:Data){
    const s=await loadSignature(db,b,member.memberId),i=b.manifest.documents.findIndex((d:Data)=>d.termId===target.termId);
    evidence[member.memberId]={name:s.name,role:s.role,time:s.time,key:s.keys[i],strokes:JSON.parse(s.drawingJson),outcome:s.decisions[i],manifestHash:b.manifestHash,drawingHash:s.drawingHash,method:s.method,revoked:!!memberState(b,member.memberId).revokedAt};
  }
- const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash},membersOf(b) as any,evidence);
+ const bytes=await consolidateTerm(await drive.read(refs.term),{batchId:b.manifest.batchId,version:b.manifest.version,termId:target.termId,termHash:target.termPdfHash,vistoResponsavel:target.snapshot.vistoResponsavel},membersOf(b) as any,evidence);
  const file=await drive.write(hash(b.manifest.batchId+':'+target.termId+':'+revision),bytes),rp=db.path('receiptPilotPdfRevisions',hash(b.manifest.batchId+':'+target.termId+':'+revision));
  return db.transaction(async tx=>{
    const [current,prior]=await tx.getMany([path,rp]),latest=verifyBatch(current?.data);
