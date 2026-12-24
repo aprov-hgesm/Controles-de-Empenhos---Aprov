@@ -30,6 +30,7 @@ export async function designationStore(db:FiscalFirestore,body:Data){
     const [live,existing]=await tx.getMany([path,metadata]);
     requireFiscal(live&&designationRevision(live.data)===revision,409,'Designação alterada. Atualize os e-mails antes de salvar.');
     requireFiscal((existing?.updateTime||null)===(body.version??null),409,'Os e-mails foram alterados em outra sessão. Atualize antes de salvar.');
+    if(existing&&canonicalJson(existing.data.emails)===canonicalJson(emails))return;
     tx.put(metadata,{commissionId:c.id,revision,emails,updatedAt:Date.now()});
   });
   const saved=await db.get(metadata);

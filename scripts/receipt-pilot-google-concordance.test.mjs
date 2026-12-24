@@ -66,5 +66,7 @@ test('new public evidence describes Google concordance and never calls it WebAut
  assert.match(ui,/NFs em remessas ativas/);
  assert.match(ui,/value=\{activeNFCount\}/);
  assert.match(ui,/m.email\|\|email\|\|emails\[0\]/);
- assert.match(ui,/testEmails:distinctAccounts/);
+ assert.match(ui,/!selectedValid\|\|!officialEmailsReady/);
+ assert.doesNotMatch(ui,/testEmails:/);
+ assert.match(ui,/!b.designationStale/);
 });
