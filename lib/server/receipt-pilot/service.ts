@@ -14,6 +14,7 @@ import { POST as downloadInvoice } from '../../../app/api/notas-fiscais/baixar-p
 import { HGESM_SECTOR_EMAIL } from '../../hgesmWorkspace';
 import { receiptSourceFingerprint, deriveInvoiceReceiptStatus } from './invoiceDocumentIdentity.mjs';
 import { receiptLinksIssued, planReceiptDispatch } from './dispatch.mjs';
+import {DISCARDED_FICTIONAL,discardFictionalRecord} from './discardFictional.mjs';
 import {designationRevision,designationKey,designationMembers,readDesignationEmails} from './designations.mjs';
 import {designationStore} from './designationStore';
 import { verifyArchiveIntegrity, matchesCertificateName } from './govArchive';
@@ -559,6 +560,20 @@ async function cancelRealInvoiceTest(req:Request,body:Data){
    return {cancelled:true};
  });
 }
+// Explicit founder action; no delete of files, invoice records, or evidence.
+async function discardFictionalTest(req:Request,body:Data){
+ const {db,identity}=await admin(req),path=lookup(db,'receiptPilotBatches',body.batchId);
+ return db.transaction(async tx=>{
+   const [record]=await tx.getMany([path]),b=verifyBatch(record?.data);
+   if(b.supersededBy===DISCARDED_FICTIONAL&&b.synthetic===true&&b.manifest.realInvoiceTest!==true)return {discarded:true};
+   const next=discardFictionalRecord(b,identity.uid,Date.now());
+   requireFiscal(next,409,'Somente testes inteiramente fictícios podem ser excluídos da lista.');
+   const locks=await tx.getMany(b.manifest.documents.map((d:Data)=>db.path('receiptPilotInvoiceLocks',hash(d.invoiceId))));
+   requireFiscal(locks.every(l=>!l),409,'Teste com reserva de NF não pode ser excluído.');
+   tx.put(path,next);
+   return {discarded:true};
+ });
+}
 async function activeInvoiceReceipt(db:FiscalFirestore,id:unknown){
  requireFiscal(safeId(id),422,'NF inválida.');
  const lock=await db.get(db.path('receiptPilotInvoiceLocks',hash(id)));
@@ -623,6 +638,7 @@ export async function execute(req:Request,body:Data){
     case 'designation-emails':case 'designation-save':return designationEmails(req,body);
     case 'create': return createBatch(req,body);
     case 'cancel-real-test':return cancelRealInvoiceTest(req,body);
+    case 'discard-fictional-test':return discardFictionalTest(req,body);
     case 'invoice-index':return invoiceReceiptIndex(req);
     case 'invoice-lock-status':{const {db}=await admin(req);return {active:!!await activeInvoiceReceipt(db,body.invoiceId)};}
     case 'invoice-current-pdf':return currentInvoicePdf(req,body);
