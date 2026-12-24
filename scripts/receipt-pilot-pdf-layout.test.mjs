@@ -71,6 +71,14 @@ test('existing generated TR final-page space is reused, originals untouched, onl
  const consolidated=await consolidateTerm(fullBase,{...context,termHash:pdfHash(fullBase)},members.slice(0,3),{[members[0].memberId]:evidence[members[0].memberId]});
  const doc=await PDFDocument.load(consolidated);
  assert.ok(textRuns(doc,doc.getPage(last)).some(r=>r.text==='6. ASSINATURAS E PARECER FINAL'),'signatures start on last TR page, not after mostly blank page');
+ const page=doc.getPage(last),raw=decodedPage(doc,page),heading=textRuns(doc,page).find(r=>r.text==='6. ASSINATURAS E PARECER FINAL');
+ assert.ok(Math.abs(heading.x-56.7)<.05,'same left margin as prior TR sections');
+ const hex=Buffer.from(heading.text,'latin1').toString('hex').toUpperCase();
+ const block=raw.match(new RegExp('BT\\n((?:(?!\\bET\\b)[\\s\\S])*?)<'+hex+'> Tj'))?.[1]||'';
+ assert.match(block,/0 0\.1568627450980392[\d]* 0\.5568627450980392[\d]* rg/);
+ assert.match(block,/\/Helvetica-Bold-[^ ]+ 10 Tf/);
+ assert.match(raw,/0\.850393700787401[\d]* w/);
+
  assert.deepEqual(urls(doc),[verificationUrl(evidence[members[0].memberId].key)]);
  assert.deepEqual(Buffer.from(fullBase),original);
 });
@@ -117,6 +125,9 @@ test('new renderer invalidates only active synthetic derivatives, never manifest
  const priorV2=legacy(['receipt-consolidated-renderer',2,members.map(m=>[m.memberId,states[m.memberId]?.signatureHash||null,null])]);
  assert.equal(receiptPdfRevision(members,states,{rendererVersion:2,synthetic:true,closed:true}),priorV2);
  assert.equal(receiptPdfRevision(members,states,{rendererVersion:2,synthetic:true}),revised);
+ const priorV3=legacy(['receipt-consolidated-renderer',3,members.map(m=>[m.memberId,states[m.memberId]?.signatureHash||null,null])]);
+ assert.equal(receiptPdfRevision(members,states,{rendererVersion:3,synthetic:true,closed:true}),priorV3);
+ assert.equal(receiptPdfRevision(members,states,{rendererVersion:3,synthetic:true}),revised);
  assert.equal(revised,receiptPdfRevision(members,{...states,[members[0].memberId]:{...states[members[0].memberId],govStatus:'pending'}},{synthetic:true}));
  assert.notEqual(revised,receiptPdfRevision(members,{...states,[members[0].memberId]:{...states[members[0].memberId],revokedAt:1}},{synthetic:true}));
  assert.equal(receiptPdfRevision(members,states,{synthetic:true,closed:true}),originalSigned);

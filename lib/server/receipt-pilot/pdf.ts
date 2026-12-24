@@ -231,7 +231,15 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  const title=(label:string,at=height-34)=>{
   y=at;
   y=centerText('HOMOLOGAÇÃO - SEM EFEITO OFICIAL',y,9,bold,RED)-8;
-  y=centerText(label,y,11,bold)-12;
+  if(label.startsWith('6. ASSINATURAS E PARECER FINAL')){
+   // Exact TR section style: Helvetica Bold 10pt, original BLUE, 20mm margins,
+   // and the same 0.3mm separator 1.5mm below the heading baseline.
+   const sectionBlue=rgb(BLUE[0]/255,BLUE[1]/255,BLUE[2]/255);
+   page.drawText(label,{x:margin,y,size:10,font:bold,color:sectionBlue});
+   const lineY=y-1.5*72/25.4;
+   page.drawLine({start:{x:margin,y:lineY},end:{x:right,y:lineY},thickness:.3*72/25.4,color:sectionBlue});
+   y-=26; // Preserve the spacing and pagination approved for v3.
+  }else y=centerText(label,y,11,bold)-12;
  };
  const drawWrapped=(v:string,x:number,top:number,max:number,size:number,weight=font,color=INK)=>{
   for(const line of wrapText(v,max,size,weight)){page.drawText(line,{x,y:top,size,font:weight,color});top-=size+3;}return top;
