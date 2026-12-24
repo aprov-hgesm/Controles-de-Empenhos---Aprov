@@ -13,7 +13,7 @@ test('founder-only release does not permit official batches; future institutiona
  const service=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
  assert.match(service,/requireFiscal\(allowPilotBatch\(synthetic,readPilotPolicy\(\)\),403/);
  const view=readFileSync('features/receipt-pilot/ReceiptAdmin.tsx','utf8');
- assert.match(view,/disabled=\{busy\|\|!designatedEnabled\|\|!commission\|\|!selected\.length\|\|!selectedValid\|\|!officialEmailsReady\}/);
+ assert.match(view,/disabled=\{busy\|\|!adminLoaded\|\|!designatedEnabled\|\|!commission\|\|!selected\.length\|\|!selectedValid\|\|!officialEmailsReady\}/);
 });
 
 test('Gmail sender from the approved founder grant is restricted to synthetic lots',()=>{
