@@ -9,6 +9,10 @@ import {randomUUID} from 'node:crypto';
 assert.equal(process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT,'demo-emprovex-security');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8080');
 assert.equal(process.env.PRISMA_FISCAL_EMULATOR,'1');
+// Explicit fixture-only policy after the isolated project and emulator assertions.
+process.env.EMPROVEX_RECEIPT_PILOT_ENABLED='1';
+process.env.EMPROVEX_RECEIPT_PILOT_GOOGLE_EMAILS='fixture1@gmail.com,fixture2@gmail.com';
+process.env.EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED='0';
 registerHooks({
  resolve(id,ctx,next){
   if(id.startsWith('.')&&ctx.parentURL?.startsWith('file:')){
@@ -32,7 +36,7 @@ assert.equal(parsePdfsig('Signature #1:\n - Signer Certificate Common Name: TEST
 const db=await FiscalFirestore.open({uid:'synthetic-owner',workspace:'receipt-pilot-demo',ug:'000001'});
 // Real Firestore adapter: save and reload using the same designation store as the API.
 const {designationStore}=await import('../lib/server/receipt-pilot/designationStore.ts');
-const {designationKey}=await import('../lib/server/receipt-pilot/designations.mjs');
+const {designationKey,bindDesignationForInstitution,designationBindingMatches}=await import('../lib/server/receipt-pilot/designations.mjs');
 const commission={id:'com-'+randomUUID(),mesReferencia:'2026-12',boletimNumero:'BI 220',boletimData:'2026-11-30',presidente:{postoGraduacao:'Tenente',nomeCompleto:'Pessoa Um'},auxiliares:[{postoGraduacao:'Sargento',nomeCompleto:'Pessoa Dois'},{postoGraduacao:'Sargento',nomeCompleto:'Pessoa Três'}]};
 const cp=db.path('comissoes',commission.id);
 await db.transaction(async tx=>{await tx.getMany([cp]);tx.put(cp,commission);});
@@ -49,6 +53,25 @@ await db.transaction(async tx=>{await tx.getMany([cp]);tx.put(cp,modified);});
 const recovered=await get();assert.equal(recovered.needsSave,true);assert.deepEqual(recovered.emails,['person1@example.com','person3@example.com','']);
 const final=await save(recovered,['person1@example.com','person3@example.com','person4@example.com']);
 assert.deepEqual((await get()).emails,final.emails);assert.deepEqual((await db.get(db.path('receiptPilotDesignations',designationKey(commission)))).data.emails,complete.emails);
+// Transition is tested using the actual store and isolated DB, never real accounts.
+process.env.EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED='1';
+const newMode=await get();assert.equal(newMode.official,true);assert.equal(newMode.needsSave,true);assert.deepEqual(newMode.emails,['','','']);
+const beforeOfficial=await db.get(db.path('receiptPilotDesignations',designationKey(modified)));
+assert.throws(()=>bindDesignationForInstitution(modified,beforeOfficial),/Confirme/);
+const official=await save(newMode,['real1@example.test','real2@example.test','real3@example.test']);
+const officialRow=await db.get(db.path('receiptPilotDesignations',designationKey(modified)));
+assert.equal(officialRow.data.institutional,true);assert.deepEqual((await get()).emails,official.emails);
+const bound=bindDesignationForInstitution(modified,officialRow);
+assert.equal(designationBindingMatches(bound.binding,modified,officialRow,official.emails.map(email=>({email})),true),true);
+await save(official,['real1@example.test','changed@example.test','real3@example.test']);
+assert.equal(designationBindingMatches(bound.binding,modified,await db.get(db.path('receiptPilotDesignations',designationKey(modified))),official.emails.map(email=>({email})),true),false);
+assert.deepEqual((await db.get(db.path('receiptPilotDesignations',designationKey(commission)))).data.emails,complete.emails);
+process.env.EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED='0';
+// Verify the real server-side one-document max query used by the existing TR counter.
+assert.equal(await db.highestTermoNumero(),0);
+const term1=db.path('invoices','fixture-term-1'),term2=db.path('invoices','fixture-term-2');
+await db.transaction(async tx=>{await tx.getMany([term1,term2]);tx.put(term1,{termoNumero:7});tx.put(term2,{termoNumero:17});});
+assert.equal(await db.highestTermoNumero(),17);
 const id=randomUUID(),p=db.path('receiptPilotBatches',id),e=db.path('receiptPilotEvidence',id),c=db.path('receiptPilotChallenges',id);
 const fixture={nf:'FAKE',ne:'FAKE-NE',supplier:'Synthetic only',date:'2026-12-22',total:12,commission:'Test',bi:'No BI',items:[{description:'Synthetic',unit:'UN',quantity:2,unitPrice:6,total:12}]};
 const pdf=generateTerm(fixture,id,id,1),file=prepareFile(db,id+'-term',pdf);

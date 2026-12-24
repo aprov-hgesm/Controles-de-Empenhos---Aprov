@@ -10,19 +10,19 @@ export type VistoResponsavel = 'FISCAL_ADMINISTRATIVO'|'ORDENADOR_DESPESAS';
 export type Snapshot = {
   nf:string; ne:string; supplier:string; date:string; total:number; commission:string; bi:string;
   items:{code?:string; description:string; unit:string; quantity:number; unitPrice:number; total:number}[];
-  sourceFingerprint?:string; neDate?:string; neTotal?:number; invoiceSupplier?:string; receiptNumber?:number|string; receiptYear?:number; vistoResponsavel?:VistoResponsavel;
+  sourceFingerprint?:string; neDate?:string; neTotal?:number; invoiceSupplier?:string; receiptNumber?:number|string; receiptYear?:number; vistoResponsavel?:VistoResponsavel; termPageCount?:number;
 };
 export type Outcome = {termId:string; result:string; note:string};
-export const resultLabel = (result:string) => ({confirmed:'Confirmado (homologação)',reservation:'Com ressalva',returned:'Devolvido',pending:'Pendente'}[result] || 'Pendente');
+export const resultLabel = (result:string,official=false) => ({confirmed:official?'Confirmado':'Confirmado (homologação)',reservation:'Com ressalva',returned:'Devolvido',pending:'Pendente'}[result] || 'Pendente');
 const money = (value:number) => value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const labelDate = (time:number) => new Date(time).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
 const bytes = (doc:jsPDF) => new Uint8Array(doc.output('arraybuffer'));
 
-function header(doc:jsPDF, title:string, subtitle:string) {
+function header(doc:jsPDF, title:string, subtitle:string,official=false) {
   doc.setFillColor(20,50,74); doc.rect(0,0,210,32,'F'); doc.setTextColor(255,255,255);
   doc.setFontSize(13); doc.setFont('helvetica','bold'); doc.text('EMPROVEX  |  HGeSM  •  UG 160416',12,10);
   doc.setFontSize(10); doc.text(doc.splitTextToSize(title,185),12,18);
-  doc.setFontSize(8); doc.text('HOMOLOGAÇÃO — SEM EFEITO OFICIAL',12,28);
+  doc.setFontSize(8); doc.text(official?'RELATÓRIO DE RECEBIMENTO':'HOMOLOGAÇÃO — SEM EFEITO OFICIAL',12,28);
   doc.setTextColor(35,45,55); doc.setFont('helvetica','normal'); doc.setFontSize(9);
   doc.text(doc.splitTextToSize(subtitle,185),12,39);
 }
@@ -34,28 +34,28 @@ function header(doc:jsPDF, title:string, subtitle:string) {
 const PRIMARY:[number,number,number]=[11,28,48], BLUE:[number,number,number]=[0,40,142], TEXT:[number,number,number]=[50,50,50];
 const brDate=(v?:string)=>v?.match(/^\d{4}-\d{2}-\d{2}/)?.[0].split('-').reverse().join('/')||v||'Não informada';
 const institutionalLines=['MINISTÉRIO DA DEFESA','EXÉRCITO BRASILEIRO','HOSPITAL GERAL DE SANTA MARIA'];
-function institutionalHeader(doc:jsPDF, title:string){
+function institutionalHeader(doc:jsPDF, title:string,official=false){
  let y=15;
  for(const [i,line] of institutionalLines.entries()){
   doc.setFont('helvetica','bold');doc.setFontSize(i===institutionalLines.length-1?10:9);doc.setTextColor(...PRIMARY);
   doc.text(line,105,y,{align:'center'});y+=6;
  }
  doc.setTextColor(...BLUE);doc.setFontSize(11);doc.text(doc.splitTextToSize(title,170),105,y+4,{align:'center'});
- doc.setTextColor(153,37,37);doc.setFontSize(9);doc.text('HOMOLOGAÇÃO — SEM EFEITO OFICIAL',105,y+12,{align:'center'});
+ if(!official){doc.setTextColor(153,37,37);doc.setFontSize(9);doc.text('HOMOLOGAÇÃO — SEM EFEITO OFICIAL',105,y+12,{align:'center'});}
  return y+20;
 }
-function standardPages(doc:jsPDF,footer:string){
+function standardPages(doc:jsPDF,footer:string,showPageCount=true){
  const n=doc.getNumberOfPages();
  for(let i=1;i<=n;i++){
   doc.setPage(i);doc.setDrawColor(220,220,220);doc.setLineWidth(.15);doc.line(20,282,190,282);
   doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(120,120,120);
-  doc.text(footer,20,287);doc.text('Página '+i+' de '+n,190,287,{align:'right'});
+  doc.text(footer,20,287);if(showPageCount)doc.text('Página '+i+' de '+n,190,287,{align:'right'});
  }
 }
-export function generateTerm(snapshot:Snapshot,batchId:string,termId:string,version:number) {
+export function generateTerm(snapshot:Snapshot,batchId:string,termId:string,version:number,official=false,onPageCount?:(pages:number)=>void) {
  const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
- const suffix=snapshot.receiptNumber&&snapshot.receiptYear?'Nº '+snapshot.receiptNumber+'/'+snapshot.receiptYear+' (referência)':'— CÓPIA DE TESTE';
- let y=institutionalHeader(doc,'TERMO DE RECEBIMENTO DE ARTIGOS DE QR '+suffix);
+ const suffix=snapshot.receiptNumber&&snapshot.receiptYear?'Nº '+snapshot.receiptNumber+'/'+snapshot.receiptYear+(official?'':' (referência)'):official?'— NF '+snapshot.nf:'— CÓPIA DE TESTE';
+ let y=institutionalHeader(doc,'TERMO DE RECEBIMENTO DE ARTIGOS DE QR '+suffix,official);
  const ensure=(height:number)=>{if(y+height>275){doc.addPage();y=20;}};
  const paragraph=(value:string,size=9,style:'normal'|'bold'='normal',indent=0)=>{
   doc.setFont('helvetica',style);doc.setFontSize(size);doc.setTextColor(...TEXT);
@@ -68,7 +68,7 @@ export function generateTerm(snapshot:Snapshot,batchId:string,termId:string,vers
   doc.text(title,20,y);y+=1.5;doc.setDrawColor(...BLUE);doc.setLineWidth(.3);doc.line(20,y,190,y);y+=4.5;
  };
  section('1. NOMEAÇÃO DA COMISSÃO');
- paragraph('Cópia de conferência para homologação do fluxo eletrônico do HGeSM. A composição abaixo identifica exclusivamente campos de teste. Não comprova designação, recebimento ou ateste de material.');
+ paragraph(official?'A Comissão de Recebimento de material do Hospital Geral de Santa Maria, nomeada por intermédio do Boletim Interno indicado abaixo, procede ao exame dos artigos constantes nos documentos relacionados.':'Cópia de conferência para homologação do fluxo eletrônico do HGeSM. A composição abaixo identifica exclusivamente campos de teste. Não comprova designação, recebimento ou ateste de material.');
  paragraph('Composição: '+snapshot.commission+' | BI: '+snapshot.bi,8);
  section('2. IDENTIFICAÇÃO DO MATERIAL');
  autoTable(doc,{startY:y,margin:{left:20,right:20,top:20,bottom:22},
@@ -84,7 +84,7 @@ export function generateTerm(snapshot:Snapshot,batchId:string,termId:string,vers
  paragraph('Nota Fiscal nº: '+snapshot.nf+'   |   Data de Emissão: '+brDate(snapshot.date)+'   |   Valor Total: '+money(snapshot.total));
  paragraph('Empresa Emitente: '+(snapshot.invoiceSupplier||snapshot.supplier));
  section('5. ASPECTOS A SEREM VERIFICADOS');
- paragraph('Campos não preenchidos na homologação; não há declaração de inspeção física.',8);
+ paragraph(official?'A conferência dos aspectos abaixo integra o parecer individual de cada membro, registrado eletronicamente.':'Campos não preenchidos na homologação; não há declaração de inspeção física.',8);
  const questions=[
  'A quantidade fornecida está de acordo com o previsto na Nota de Empenho e na NF?',
  'A marca do produto está de acordo com o descrito na Nota de Empenho?',
@@ -94,14 +94,15 @@ export function generateTerm(snapshot:Snapshot,batchId:string,termId:string,vers
  for(const [i,q] of questions.entries()){
   doc.setFontSize(9);ensure(Math.max(17,doc.splitTextToSize(q,165).length*5+8));
   paragraph(String.fromCharCode(97+i)+'. '+q);
-  doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(...BLUE);doc.text('[   ] SIM       [   ] NÃO       [   ] NÃO É O CASO',30,y);y+=6;
+  doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(...BLUE);doc.text(official?'Conferência individual registrada no parecer eletrônico.':'[   ] SIM       [   ] NÃO       [   ] NÃO É O CASO',30,y);y+=6;
  }
- paragraph('A seção 6 (assinaturas e parecer de teste) integra a via consolidada.',8);
- standardPages(doc,'Termo de Recebimento de Artigos de QR — homologação');
+ paragraph(official?'A seção 6 (assinaturas e parecer final) integra a via consolidada.':'A seção 6 (assinaturas e parecer de teste) integra a via consolidada.',8);
+ standardPages(doc,official?'Termo de Recebimento de Artigos de QR '+suffix:'Termo de Recebimento de Artigos de QR — homologação',!official);
+ onPageCount?.(doc.getNumberOfPages());
  return bytes(doc);
 }
 /** Build a real-document test copy: source bytes untouched and every copy marked. */
-export async function buildTestConsolidatedBase(term:Uint8Array,sources:Uint8Array[]){
+export async function buildTestConsolidatedBase(term:Uint8Array,sources:Uint8Array[],official=false){
   const doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.HelveticaBold);
   for(const source of [...sources,term]){
     const loaded=await PDFDocument.load(source);
@@ -109,7 +110,7 @@ export async function buildTestConsolidatedBase(term:Uint8Array,sources:Uint8Arr
       doc.addPage(page);
       const {width,height}=page.getSize();
       const size=Math.min(19,width/34);
-      page.drawText('HOMOLOGACAO - SEM EFEITO OFICIAL',{x:8,y:Math.max(12,height*.48),size,font,color:rgb(.75,.12,.12),opacity:.55,rotate:degrees(24)});
+      if(!official)page.drawText('HOMOLOGACAO - SEM EFEITO OFICIAL',{x:8,y:Math.max(12,height*.48),size,font,color:rgb(.75,.12,.12),opacity:.55,rotate:degrees(24)});
     }
   }
   return doc.save();
@@ -142,16 +143,16 @@ export async function signedTerm(original:Uint8Array, evidence:{name:string;role
 }
 
 export type ReportRow = { batchId:string; version:number; termId:string; snapshot:Snapshot; outcome:Outcome; time?:number; key?:string; name?:string; role?:string };
-export function generateReport(period:{from:string;to:string;kind:'weekly'|'fortnightly'|'monthly'}, rows:ReportRow[], reportId:string) {
+export function generateReport(period:{from:string;to:string;kind:'weekly'|'fortnightly'|'monthly'}, rows:ReportRow[], reportId:string,official=false) {
   const title={weekly:'Relatório Semanal',fortnightly:'Relatório Quinzenal',monthly:'Relatório Mensal'}[period.kind]+' da Comissão de Recebimento de Gêneros';
-  const doc=new jsPDF(); header(doc,title,`Período: ${period.from} a ${period.to} | Registro: ${reportId}`);
+  const doc=new jsPDF(); header(doc,title,`Período: ${period.from} a ${period.to} | Registro: ${reportId}`,official);
   const groups=['confirmed','reservation','returned','pending'];
   let y=52;
   for(const result of groups){
     const group=rows.filter(r=>r.outcome.result===result);
     if(!group.length)continue;
     if(y>245){doc.addPage();y=18;}
-    doc.setFont('helvetica','bold');doc.setFontSize(12);doc.text(resultLabel(result),12,y); y+=5;
+    doc.setFont('helvetica','bold');doc.setFontSize(12);doc.text(resultLabel(result,official),12,y); y+=5;
     autoTable(doc,{startY:y,head:[['NF / NE / fornecedor','BI / comissão / data','Item / unidade / quantidade','Valor','Lote / termo / assinatura']],
       body:group.flatMap(r=>r.snapshot.items.map((item,i)=>[
         i===0?`${r.snapshot.nf} / ${r.snapshot.ne}\n${r.snapshot.supplier}`:'',
@@ -178,7 +179,7 @@ export function verificationUrl(key:string){return 'https://emprovex.com.br/assi
 const INK=rgb(.08,.08,.08),ACCENT=rgb(0,.157,.557),MUTED=rgb(.30,.34,.40),RULE=rgb(.12,.12,.12),RED=rgb(.61,.15,.15);
 const safeText=(s:string)=>s.replace(/[\u2013\u2014]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[^\n\x20-\x7e\xa0-\xff]/g,'?');
 // Only recognize the known server-generated TR's final marker and footer, not arbitrary issuer pages.
-function signatureContinuationY(doc:PDFDocument):number|null{
+function signatureContinuationY(doc:PDFDocument,official=false):number|null{
  const page=doc.getPage(doc.getPageCount()-1),{width,height}=page.getSize();
  if(Math.abs(width-595.28)>1||Math.abs(height-841.89)>1||page.getRotation().angle!==0)return null;
  try{
@@ -187,23 +188,27 @@ function signatureContinuationY(doc:PDFDocument):number|null{
    const stream=doc.context.lookup(ref);
    if(!(stream instanceof PDFRawStream))continue;
    const raw=Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1');
-   const marker=raw.match(/([\d.]+)\s+([\d.]+)\s+Td\s*\(A seção 6 \\\(assinaturas e parecer de teste\\\) integra a via consolidada\.\) Tj\s*ET/);
+   const marker=raw.match(/([\d.]+)\s+([\d.]+)\s+Td\s*\(A seção 6 \\\(assinaturas e parecer (?:de teste|final)\\\) integra a via consolidada\.\) Tj\s*ET/);
    if(!marker)continue;
    // The marker is the last content before the standard footer. Allow only the
    // exact jsPDF footer layout (and the known later test watermark). Fail closed.
    const tail=raw.slice(marker.index!+marker[0].length);
-   if(!/^\s*[\d.]+ G\s*[\d.]+ w\s*[\d.]+ [\d.]+ m\s*[\d.]+ [\d.]+ l\s*S\s*BT[\s\S]*?\(Termo de Recebimento de Artigos de QR[^)]*homologação\) Tj\s*ET\s*BT[\s\S]*?\(Página \d+ de \d+\) Tj\s*ET/.test(tail))continue;
+   const knownFooter=/^\s*[\d.]+ G\s*[\d.]+ w\s*[\d.]+ [\d.]+ m\s*[\d.]+ [\d.]+ l\s*S\s*BT[\s\S]*?\(Termo de Recebimento de Artigos de QR[^)]*\) Tj\s*ET/;
+   if(!knownFooter.test(tail)||(!official&&!/\(Página \d+ de \d+\) Tj\s*ET/.test(tail)))continue;
    const y=Number(marker[2]);if(Math.abs(Number(marker[1])-56.69)>1||!Number.isFinite(y)||y<385||y>height-20)continue;
    return y-27;
   }
  }catch{/* Unknown content encoding: use a clean continuation page instead. */}
  return null;
 }
-export async function consolidateTerm(base:Uint8Array, context:{batchId:string;version:number;termId:string;termHash:string;vistoResponsavel?:VistoResponsavel}, members:MemberField[], evidence:Record<string,TermEvidence>){
+export async function consolidateTerm(base:Uint8Array, context:{batchId:string;version:number;termId:string;termHash:string;vistoResponsavel?:VistoResponsavel;official?:boolean;officialComplete?:boolean;termBasePages?:number}, members:MemberField[], evidence:Record<string,TermEvidence>){
  const doc=await PDFDocument.load(base),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
  const seal=await doc.embedPng(readFileSync(join(process.cwd(),'public/receipt/emprovex-signature-seal.png')));
  const margin=56.7,width=595.28,height=841.89,right=width-margin,span=right-margin,center=width/2,bottom=57;
- const continuation=signatureContinuationY(doc);
+ const official=context.official===true;
+ const basePages=doc.getPageCount();
+ const termBasePages=official&&Number.isInteger(context.termBasePages)&&context.termBasePages!>=1&&context.termBasePages!<=basePages?context.termBasePages!:1;
+ const continuation=signatureContinuationY(doc,official);
  let page=continuation===null?doc.addPage([width,height]):doc.getPage(doc.getPageCount()-1),y=0,existing=continuation!==null;
  function wrapText(input:string,max:number,size:number,weight=font){
   const result:string[]=[];
@@ -224,13 +229,13 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  const footer=()=>{
   if(existing)return; // Never overwrite the original generated term's footer.
   page.drawLine({start:{x:margin,y:40},end:{x:right,y:40},thickness:.4,color:rgb(.65,.65,.65)});
-  page.drawText('Termo de Recebimento de Artigos de QR - homologação',{x:margin,y:28,size:8,font,color:MUTED});
+  page.drawText(official?'Termo de Recebimento de Artigos de QR':'Termo de Recebimento de Artigos de QR - homologação',{x:margin,y:28,size:8,font,color:MUTED});
   const label='Pág. '+doc.getPageCount();
-  page.drawText(label,{x:right-font.widthOfTextAtSize(label,8),y:28,size:8,font,color:MUTED});
+  if(!official)page.drawText(label,{x:right-font.widthOfTextAtSize(label,8),y:28,size:8,font,color:MUTED});
  };
  const title=(label:string,at=height-34)=>{
   y=at;
-  y=centerText('HOMOLOGAÇÃO - SEM EFEITO OFICIAL',y,9,bold,RED)-8;
+  if(!official)y=centerText('HOMOLOGAÇÃO - SEM EFEITO OFICIAL',y,9,bold,RED)-8;
   if(label.startsWith('6. ASSINATURAS E PARECER FINAL')){
    // Exact TR section style: Helvetica Bold 10pt, original BLUE, 20mm margins,
    // and the same 0.3mm separator 1.5mm below the heading baseline.
@@ -255,7 +260,8 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  };
  const heading='6. ASSINATURAS E PARECER FINAL',evidenceHeading='REGISTROS DAS ASSINATURAS ELETRÔNICAS';
  title(heading,continuation??undefined);
- y=drawWrapped('Assinaturas eletrônicas de homologação, sem efeito de recebimento oficial. Os desenhos não equivalem a assinatura Gov.br.',margin,y,span,9)-12;
+ const confirmed=official&&context.officialComplete===true&&members.length>0&&members.every(m=>evidence[m.memberId]?.outcome.result==='confirmed'&&!evidence[m.memberId]?.revoked);
+ y=drawWrapped(official?(confirmed?'Diante dos exames realizados, a Comissão de Recebimento DECLARA que os artigos constantes na presente Nota Fiscal foram recebidos de acordo com as especificações exigidas.':'Parecer em acompanhamento: a conclusão do recebimento depende das assinaturas individuais, das respectivas declarações Gov.br e da resolução de eventuais ressalvas ou devoluções.'):'Assinaturas eletrônicas de homologação, sem efeito de recebimento oficial. Os desenhos não equivalem a assinatura Gov.br.',margin,y,span,official?8.5:9)-12;
  for(const m of members){
   const e=evidence[m.memberId],name=m.name.toUpperCase(),role=m.role+(e?.revoked?' - REGISTRO REVOGADO':'');
   // Approximately twice the former 54pt row interval; dedicated drawing space.
@@ -282,7 +288,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
   const date=labelDate(e.time);
   const parts=[{text:m.name.toUpperCase()+' | '+m.role,weight:bold,size:9.5,color:INK},
    {text:method+' · '+date+' (Brasília)',weight:font,size:9,color:INK},
-   {text:resultLabel(e.outcome.result)+(e.revoked?' | REGISTRO REVOGADO':'')+(e.outcome.note?' | Ressalva: '+e.outcome.note:''),weight:font,size:9,color:e.revoked?RED:MUTED}];
+   {text:resultLabel(e.outcome.result,official)+(e.revoked?' | REGISTRO REVOGADO':'')+(e.outcome.note?' | Ressalva: '+e.outcome.note:''),weight:font,size:9,color:e.revoked?RED:MUTED}];
   const height=Math.max(sealHeight+16,parts.reduce((n,part)=>n+wrapText(part.text,inner,part.size,part.weight).length*(part.size+3),0)+30);
   return {e,parts,height};
  });
@@ -307,12 +313,13 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  const manifest=Object.values(evidence)[0]?.manifestHash;
  // Audit identities remain in the immutable evidence and full PDF metadata.
  // Keep the printed page intelligible; the clickable code resolves to verifier details.
- doc.setKeywords(['EMPROVEX','HOMOLOGAÇÃO - SEM EFEITO OFICIAL','Remessa '+context.batchId,'Versão '+context.version,'Termo '+context.termId,'SHA-256 do termo base '+context.termHash,...(manifest?['SHA-256 do manifesto '+manifest]:[]),...Object.values(evidence).flatMap(e=>['Código '+e.key,'SHA-256 do desenho '+e.drawingHash])]);
+ doc.setKeywords(['EMPROVEX',official?'RECEBIMENTO INSTITUCIONAL':'HOMOLOGAÇÃO - SEM EFEITO OFICIAL','Remessa '+context.batchId,'Versão '+context.version,'Termo '+context.termId,'SHA-256 do termo base '+context.termHash,...(manifest?['SHA-256 do manifesto '+manifest]:[]),...Object.values(evidence).flatMap(e=>['Código '+e.key,'SHA-256 do desenho '+e.drawingHash])]);
  footer();
+ if(official){const first=basePages-termBasePages,total=doc.getPageCount()-first;for(let index=first;index<doc.getPageCount();index++){const p=doc.getPage(index),label='Página '+(index-first+1)+' de '+total;p.drawText(label,{x:right-font.widthOfTextAtSize(label,8),y:28,size:8,font,color:MUTED});}}
  return doc.save();
 }
 
-export function generateDeclaration(input:{batchId:string;version:number;id:string;member:MemberField;time:number;manifestHash:string;rows:{termId:string;nf:string;ne:string;supplier:string;termHash:string;key:string;outcome:Outcome}[]}){
+export function generateDeclaration(input:{batchId:string;version:number;id:string;member:MemberField;time:number;manifestHash:string;official?:boolean;rows:{termId:string;nf:string;ne:string;supplier:string;termHash:string;key:string;outcome:Outcome}[]}){
  const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
  // Stable PDF identity for retries of the SAME immutable signed declaration.
  // Do not re-render an already archived or issued document. The actual issuance
@@ -320,7 +327,7 @@ export function generateDeclaration(input:{batchId:string;version:number;id:stri
  doc.setFileId(createHash('sha256').update(input.id+':'+input.manifestHash).digest('hex').slice(0,32).toUpperCase());
  const stamp=new Date(input.time).toISOString().replace(/[-:T]/g,'').slice(0,14);
  doc.setCreationDate('D:'+stamp+"+00'00'");
- let y=institutionalHeader(doc,'DECLARAÇÃO INDIVIDUAL DE CONFIRMAÇÃO — GOV.BR');
+ let y=institutionalHeader(doc,'DECLARAÇÃO INDIVIDUAL DE CONFIRMAÇÃO — GOV.BR',input.official===true);
  doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(...PRIMARY);
  doc.text('Identificação do registro eletrônico',20,y);y+=3;
  doc.setDrawColor(...BLUE);doc.setLineWidth(.3);doc.line(20,y,190,y);y+=6;
@@ -331,19 +338,19 @@ export function generateDeclaration(input:{batchId:string;version:number;id:stri
  }
  y+=4;doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(...BLUE);doc.text('Documentos abrangidos ('+input.rows.length+')',20,y);y+=3;
  autoTable(doc,{startY:y,margin:{left:20,right:20,top:20,bottom:24},head:[['NF / NE / fornecedor','Identificação e verificação','Resultado']],
- body:input.rows.map(r=>[r.nf+' / '+r.ne+'\n'+r.supplier,'Termo: '+r.termId+'\nSHA-256: '+r.termHash+'\nCódigo: '+r.key,resultLabel(r.outcome.result)+(r.outcome.note?'\n'+r.outcome.note:'')]),
+ body:input.rows.map(r=>[r.nf+' / '+r.ne+'\n'+r.supplier,'Termo: '+r.termId+'\nSHA-256: '+r.termHash+'\nCódigo: '+r.key,resultLabel(r.outcome.result,input.official===true)+(r.outcome.note?'\n'+r.outcome.note:'')]),
  theme:'striped',headStyles:{fillColor:BLUE,textColor:255,fontSize:8,fontStyle:'bold'},
  styles:{fontSize:7.8,cellPadding:2.5,overflow:'linebreak',valign:'top',textColor:TEXT},
  columnStyles:{0:{cellWidth:44},1:{cellWidth:88},2:{cellWidth:38}},rowPageBreak:'avoid'});
  y=(doc as any).lastAutoTable.finalY+12;if(y>218){doc.addPage();y=20;}
  doc.setFontSize(9);doc.setFont('helvetica','normal');doc.setTextColor(...TEXT);
- const statement=doc.splitTextToSize('Confirmo os registros eletrônicos individuais listados nesta declaração, respeitando as ressalvas e devoluções. Este documento destina-se exclusivamente à homologação e não altera recebimentos fiscais, liquidação ou pagamento.',170);
+ const statement=doc.splitTextToSize(input.official===true?'Declaro que examinei os documentos acima relacionados e confirmo, individualmente, as assinaturas eletrônicas registradas no Emprovex, com os respectivos resultados, ressalvas ou devoluções. A assinatura Gov.br desta declaração vincula-se exclusivamente à remessa e aos registros identificados.':'Confirmo os registros eletrônicos individuais listados nesta declaração, respeitando as ressalvas e devoluções. Este documento destina-se exclusivamente à homologação e não altera recebimentos fiscais, liquidação ou pagamento.',170);
  doc.text(statement,20,y);y+=statement.length*4.5+6;
  // White, free signing area is deliberately left for the external Gov.br signature.
  doc.setDrawColor(180,180,180);doc.setLineWidth(.2);doc.line(48,y+19,162,y+19);
  doc.setFont('helvetica','bold');doc.setTextColor(...PRIMARY);doc.text(doc.splitTextToSize(input.member.name.toUpperCase(),154),105,y+25,{align:'center'});
  doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text('Campo reservado à assinatura Gov.br individual',105,y+30,{align:'center'});
- standardPages(doc,'Declaração individual de confirmação — homologação');
+ standardPages(doc,input.official===true?'Declaração individual de confirmação':'Declaração individual de confirmação — homologação');
  return bytes(doc);
 }
 

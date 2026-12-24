@@ -176,7 +176,7 @@ jobs:
           fi
           receipt=ops/cloud-run/receipt-pilot.json
           if [[ -f "$receipt" ]] && jq -e '.enabled == true' "$receipt" >/dev/null; then
-            jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark" and .mode == "founder-synthetic-only" and .gmailEnabled == true' "$receipt" >/dev/null
+            jq -e '.schemaVersion == 1 and .authorizationMode == "explicit_chat_request" and .authorizedBy == "Moriark" and (.mode == "founder-synthetic-only" or .mode == "founder-institutional") and .gmailEnabled == true' "$receipt" >/dev/null
             founder_uid="$(sed -nE 's/^- UID atual: `([A-Za-z0-9_-]{6,128})`.*/\1/p' docs/FOUNDER_PASSWORD_ONLY_CUTOVER_20261030.md)"
             [[ "$founder_uid" =~ ^[A-Za-z0-9_-]{6,128}$ ]] || exit 1
             echo "::add-mask::$founder_uid"
@@ -187,7 +187,11 @@ jobs:
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="PRISMA_UG" and .value=="160416")] | length)==1
             ' "${RUNNER_TEMP}/before.json" >/dev/null
             receipt_enabled=1
-            env_updates+=("EMPROVEX_RECEIPT_PILOT_ENABLED=1" "EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED=0" "EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED=0" "EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED=1")
+            receipt_mode="$(jq -r .mode "$receipt")"
+            receipt_designated=0
+            if [[ "$receipt_mode" == "founder-institutional" ]]; then receipt_designated=1; fi
+            echo "RECEIPT_MODE=$receipt_mode" >> "${GITHUB_ENV}"
+            env_updates+=("EMPROVEX_RECEIPT_PILOT_ENABLED=1" "EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED=$receipt_designated" "EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED=0" "EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED=1")
             # The founder provisioned version 1 directly in Secret Manager.
             # Reference only; the workflow never accesses the secret values.
             receipt_secret_args=(
@@ -234,9 +238,9 @@ jobs:
             env_filter="$env_filter"' | map(select(.name!="PRISMA_D4_ENABLED" and .name!="PRISMA_D4_FOUNDER_UID" and .name!="PRISMA_D4_OPERATIONAL" and .name!="PRISMA_D4_PREVIEW"))'
           fi
           if (( receipt_enabled )); then
-            jq -e '
+            jq -e --arg designated "$receipt_designated" '
               ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_ENABLED" and .value=="1")] | length)==1
-              and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED" and .value=="0")] | length)==1
+              and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_DESIGNATED_ENABLED" and .value==$designated)] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_WHATSAPP_ENABLED" and .value=="0")] | length)==1
               and ([.spec.template.spec.containers[0].env[]? | select(.name=="EMPROVEX_RECEIPT_PILOT_GMAIL_ENABLED" and .value=="1")] | length)==1
             ' "${RUNNER_TEMP}/after.json" >/dev/null
@@ -365,8 +369,8 @@ jobs:
           [[ "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "${PREVIEW_URL}/api/ops/receipt-pilot-preflight")" == 401 ]]
           [[ "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://emprovex.com.br' -H 'Content-Type: application/json' --data '{"action":"status"}' "${PREVIEW_URL}/api/comissoes-recebimento")" == 401 ]]
           curl -fSs --max-time 90 -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "${PREVIEW_URL}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-ready.json"
-          jq -e --arg revision "$REVISION" '.ready==true and .scope=="founder-synthetic-only" and .drive=="private" and .gmail=="verified" and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
-          echo "Receipt pilot: UID/workspace/UG, private Drive OAuth, Gmail sender and unauthenticated denial verified."
+          jq -e --arg revision "$REVISION" --arg mode "$RECEIPT_MODE" '.ready==true and .scope==$mode and .drive=="private" and (.gmail=="verified" or ($mode=="founder-institutional" and .gmail=="institutional-not-configured")) and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
+          echo "Receipt scope=$RECEIPT_MODE; private Drive and unauthenticated denial verified; Gmail=$(jq -r .gmail "${RUNNER_TEMP}/receipt-ready.json")."
 
       - name: Record the ready zero-traffic candidate
         shell: bash

@@ -3,6 +3,6 @@
   "enabled": true,
   "authorizationMode": "explicit_chat_request",
   "authorizedBy": "Moriark",
-  "mode": "founder-synthetic-only",
+  "mode": "founder-institutional",
   "gmailEnabled": true
 }

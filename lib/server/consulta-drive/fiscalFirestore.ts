@@ -77,6 +77,12 @@ export class FiscalFirestore {
     const res=await this.request('/'+path.split('/').map(encodeURIComponent).join('/'));
     return res.status===404?null:this.doc(await res.json(),this.prefix+'/'+path);
   }
+  async highestTermoNumero():Promise<number>{
+    const rows=stream(await (await this.request('/'+this.parent+':runQuery',{structuredQuery:{from:[{collectionId:'invoices'}],select:{fields:[{fieldPath:'termoNumero'}]},orderBy:[{field:{fieldPath:'termoNumero'},direction:'DESCENDING'}],limit:1}})).text());
+    const documents=rows.filter(r=>r.document).map(r=>r.document);requireFiscal(documents.length<=1,503,'Resposta de numeração inválida.');
+    if(!documents.length)return 0;const document=documents[0];requireFiscal(document.name.startsWith(this.prefix+'/'+this.parent+'/invoices/'),503,'Numeração fora da UG.');
+    const n=this.doc(document,document.name).data.termoNumero;requireFiscal(Number.isSafeInteger(n)&&n>=0,409,'Numeração histórica inválida.');return n;
+  }
   async transaction<T>(fn:(tx:FiscalTransaction)=>Promise<T>,options?:{retryContention:true}):Promise<T>{
     // Only opt in with a callback that has no side effects outside Firestore.
     // Never replay business conflicts, precondition failures or an unknown commit result.

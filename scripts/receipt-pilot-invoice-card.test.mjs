@@ -27,7 +27,7 @@ test('latest consolidated PDF checks lock, fingerprint and exact signature revis
  assert.match(service,/await finalizePdfs\(req,\{batchId:b.manifest.batchId,termId:term.termId\}\)/);
  assert.match(service,/signatureSet\(confirmed.b\)!==currentRevision/);
  assert.match(service,/await assertReceiptSourceCurrent\(db,id,term\);\s*const confirmed=await activeInvoiceReceipt/);
- assert.match(service,/requireFiscal\(b.synthetic===true,403/);
+ assert.match(service,/requireFiscal\(allowPilotBatch\(b.synthetic,readPilotPolicy\(\)\),403/);
  const actions=readFileSync('features/relatorios/hooks/useDocumentActions.ts','utf8');
  assert.ok(actions.indexOf("action:'invoice-lock-status'")<actions.indexOf('await ensureTermoRecebimentoAssignment('));
  assert.match(actions,/if\(status.active\)\{[\s\S]*?if\(mode==='traditional'\).*?return;[\s\S]*?detached=true;/);
@@ -77,9 +77,11 @@ test('rendered independent fields distinguish partial, complete and traditional 
  assert.match(avulsa,/Gerar termo avulso/);assert.match(avulsa,/sem alterar o termo registrado/);
  assert.doesNotMatch(avulsa,/Progresso da assinatura|assinaturas registradas/);
  const prepared=render({...info,linksIssued:false,signed:0,govArchived:0,lastSignedAt:0});assert.match(prepared,/Remessa preparada · links pendentes/);assert.match(prepared,/0\/4 assinaturas/);
- const partial=render(info);assert.match(partial,/3\/4 assinaturas/);assert.match(partial,/Aguardando assinaturas/);assert.match(partial,/próxima abertura atualiza/);assert.match(partial,/Baixar consolidado assinado/);assert.doesNotMatch(partial,/Gerar novamente|Mais ações/);
+ const partial=render(info);assert.match(partial,/3\/4 assinaturas/);assert.match(partial,/Aguardando assinaturas/);assert.match(partial,/próxima abertura atualiza/);assert.match(partial,/Baixar consolidado de teste/);assert.doesNotMatch(partial,/Gerar novamente|Mais ações/);
  const full=render({...info,signed:4,allSigned:true,allConfirmed:true,pdfReady:true});
  assert.match(full,/Homologação completa/);assert.match(full,/4\/4 assinaturas/);assert.match(full,/Não utilizar para liquidação\/SPED/);
+ const officialPartial=render({...info,synthetic:false,allSigned:true,allConfirmed:true});assert.doesNotMatch(officialPartial,/Comissão completa/);assert.match(officialPartial,/Baixar via atual/);
+ const officialFull=render({...info,synthetic:false,allSigned:true,allConfirmed:true,allDeclarations:true,govArchived:4});assert.match(officialFull,/Comissão completa/);assert.match(officialFull,/Baixar consolidado assinado/);
  const returned=render({...info,hasException:true});assert.match(returned,/Atenção: ressalva ou devolução/);
 });
 
