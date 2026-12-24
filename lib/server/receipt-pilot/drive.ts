@@ -23,20 +23,23 @@ export async function receiptDrive(){
    const u=new URL(url);requireFiscal(u.origin===host&&(u.pathname.startsWith('/drive/v3/')||u.pathname.startsWith('/upload/drive/v3/')),403,'Destino Drive inválido.');
    return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});
  };
- const about=await request(host+'/drive/v3/about?fields=user(emailAddress)');
- requireFiscal(about.ok&&(await about.json()).user?.emailAddress?.toLowerCase()===HGESM_SECTOR_EMAIL,403,'Conta institucional do Drive divergente.');
  async function metadata(id:string){
    requireFiscal(validId(id),422,'Identificador Drive inválido.');
-   const r=await request(driveRoot+'/'+id+'?fields=id,mimeType,trashed,parents,size,appProperties,owners(emailAddress)');
+   // Metadata and ACL are independent, read-only checks; neither is skipped.
+   const [r,p]=await Promise.all([
+    request(driveRoot+'/'+id+'?fields=id,mimeType,trashed,parents,size,appProperties,owners(emailAddress)'),
+    request(driveRoot+'/'+id+'/permissions?fields=nextPageToken,permissions(type,role,emailAddress,deleted)&pageSize=100')
+   ]);
    requireFiscal(r.ok,503,'Arquivo Drive indisponível.');
    const m=await r.json();
-   const p=await request(driveRoot+'/'+id+'/permissions?fields=nextPageToken,permissions(type,role,emailAddress,deleted)&pageSize=100');
    requireFiscal(p.ok,503,'Permissões Drive indisponíveis.');
    const acl=await p.json();
    requireFiscal(!acl.nextPageToken&&ownerOnly(acl.permissions)&&m.trashed===false&&m.owners?.length===1&&m.owners[0]?.emailAddress?.toLowerCase()===HGESM_SECTOR_EMAIL,409,'Drive de comissões não é privado.');
    return m;
  }
- const f=await metadata(folder);requireFiscal(f.mimeType==='application/vnd.google-apps.folder',409,'Pasta privada de comissões inválida.');
+ const [about,f]=await Promise.all([request(host+'/drive/v3/about?fields=user(emailAddress)'),metadata(folder)]);
+ requireFiscal(about.ok&&(await about.json()).user?.emailAddress?.toLowerCase()===HGESM_SECTOR_EMAIL,403,'Conta institucional do Drive divergente.');
+ requireFiscal(f.mimeType==='application/vnd.google-apps.folder',409,'Pasta privada de comissões inválida.');
  async function read(ref:DriveRef){
    requireFiscal(validId(ref.id)&&/^[a-f0-9]{64}$/.test(ref.sha256)&&Number.isInteger(ref.size)&&ref.size>5&&ref.size<=fileLimit,409,'Referência do PDF inválida.');
    const m=await metadata(ref.id);

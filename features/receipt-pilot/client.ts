@@ -33,8 +33,8 @@ export async function readUpload(file:File){
  return new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});
 }
 // One operation per PDF, with resumable server-side revision checks, not a fixed lot size.
-export async function finishConsolidatedPdfs(user:User,context:Record<string,unknown>,count:number,progress:(s:string)=>void){
- for(let i=0;i<=count;i++){const r=await requestPilot(user,{action:'finalize-pdfs',...context},false,false,60000);if(r.ready)return;progress('Atualizando consolidados: '+(i+1)+' de '+count);}
+export async function finishConsolidatedPdfs(user:User,context:Record<string,unknown>,count:number,progress:(s:string)=>void,shouldContinue=()=>true){
+ for(let i=0;i<=count;i++){if(!shouldContinue())return;const r=await requestPilot(user,{action:'finalize-pdfs',...context},false,false,60000);if(r.ready)return;progress('Atualizando consolidados: '+(i+1)+' de '+count);}
  throw new Error('Há vias pendentes por alteração simultânea. Atualize para continuar.');
 }
 

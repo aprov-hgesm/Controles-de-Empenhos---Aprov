@@ -314,6 +314,12 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
 
 export function generateDeclaration(input:{batchId:string;version:number;id:string;member:MemberField;time:number;manifestHash:string;rows:{termId:string;nf:string;ne:string;supplier:string;termHash:string;key:string;outcome:Outcome}[]}){
  const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
+ // Stable PDF identity for retries of the SAME immutable signed declaration.
+ // Do not re-render an already archived or issued document. The actual issuance
+ // timestamp is stored independently; this metadata uses the signature time.
+ doc.setFileId(createHash('sha256').update(input.id+':'+input.manifestHash).digest('hex').slice(0,32).toUpperCase());
+ const stamp=new Date(input.time).toISOString().replace(/[-:T]/g,'').slice(0,14);
+ doc.setCreationDate('D:'+stamp+"+00'00'");
  let y=institutionalHeader(doc,'DECLARAÇÃO INDIVIDUAL DE CONFIRMAÇÃO — GOV.BR');
  doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(...PRIMARY);
  doc.text('Identificação do registro eletrônico',20,y);y+=3;

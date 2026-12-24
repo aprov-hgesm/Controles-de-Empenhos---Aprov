@@ -100,3 +100,5 @@ import './receipt-pilot-google-concordance.test.mjs';
 import './receipt-pilot-designations.test.mjs';
 
 import "./receipt-pilot-designation-presentation.test.mjs";
+
+import "./receipt-pilot-declaration-speed.test.mjs";
