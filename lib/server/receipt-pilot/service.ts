@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FiscalFirestore,FiscalTransaction,FiscalError,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
 import { verifyReceiptPilotFounder,verifyReceiptPilotGoogleIdentity,bindReceiptPilotSigner } from './identity';
-import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicVerificationRecord } from './domain.mjs';
+import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicDeclarationRef, publicVerificationRecord } from './domain.mjs';
 import { assertRequestOrigin, normalizeDrawing, normalizeDecisions } from './passkey.mjs';
 import { generateTerm,consolidateTerm,buildTestConsolidatedBase,generateDeclaration,generateReport,pdfHash,type Snapshot,type ReportRow,type TermEvidence } from './pdf';
 import { receiptDrive,type DriveRef } from './drive';
@@ -504,7 +504,7 @@ async function getPdf(req:Request,body:Data){
 }
 async function verifyEvidence(req:Request,body:Data){
  requireFiscal(typeof body.code==='string'&&/^[a-f0-9]{64}$/.test(body.code),404,'Código indisponível.');
- const publicOnly=body.action==='verify-public';
+ const publicOnly=body.action==='verify-public'||body.action==='verify-public-declaration';
  let db:FiscalFirestore,authorizedFounder=false,google:any;
  if(publicOnly){db=await FiscalFirestore.open(scope(process.env.PRISMA_FUNDADOR_UID!));await activeScope(db);}
  else {try{({db}=await admin(req));authorizedFounder=true;}
@@ -519,7 +519,17 @@ async function verifyEvidence(req:Request,body:Data){
  const termIndex=b.manifest.documents.findIndex((doc:Data)=>doc.termId===e.termId);
  requireFiscal(e.signatureHash===state.signatureHash&&sig.keys[termIndex]===e.key&&canonicalJson(sig.decisions[termIndex])===canonicalJson(e.outcome)&&sig.name===e.name&&sig.role===e.role&&sig.time===e.time&&sig.method===e.method&&sig.declarationHash===e.declarationHash&&sig.drawingHash===e.drawingHash&&sig.decisionsHash===e.decisionsHash&&(!d||d.id===e.declarationId&&d.keys.includes(e.key)&&d.signatureHash===state.signatureHash),409,'Vínculo da declaração divergente.');
  if(declarationArchived(d))requireFiscal(d?.archive?.sha256===state.archiveHash,409,'Declaração arquivada divergente.');
- if(publicOnly)return publicVerificationRecord(e,b,state,d);
+ if(body.action==='verify-public')return publicVerificationRecord(e,b,state,d);
+ if(body.action==='verify-public-declaration'){
+   const ref=publicDeclarationRef(e,b,state,d);
+   requireFiscal(ref,404,'Declaração assinada indisponível, pendente ou revogada.');
+   const bytes=await (await receiptDrive()).read(ref);
+   // A withdrawal, replacement or revocation during Drive delivery must not disclose the old PDF.
+   const [latestRecord,latestDeclaration]=await Promise.all([db.get(lookup(db,'receiptPilotBatches',e.batchId)),db.get(declarationPath(db,b,e.memberId))]);
+   const latest=verifyBatch(latestRecord?.data),current=publicDeclarationRef(e,latest,memberState(latest,e.memberId),latestDeclaration?.data);
+   requireFiscal(current&&canonicalJson(current)===canonicalJson(ref),404,'Declaração assinada indisponível, pendente ou revogada.');
+   return pdfResponse(bytes,'Declaracao_Gov_br_assinada.pdf');
+ }
  const archived=declarationArchived(d)&&!state.revokedAt;
  if(body.action==='verify-declaration'){
    requireFiscal(archived&&d?.archive,404,'Declaração pendente ou revogada.');
@@ -675,7 +685,7 @@ export async function execute(req:Request,body:Data){
     case 'pdf':return getPdf(req,body);
     case 'report-list':case 'report-create':case 'report-download':return reports(req,body);
     case 'declaration-generate':case 'declaration-download':case 'declaration-upload':case 'declaration-validate':case 'declaration-reject':case 'declaration-sped':return declarations(req,body);
-    case 'verify-public':case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
+    case 'verify-public':case 'verify-public-declaration':case 'verify':case 'verify-declaration':return verifyEvidence(req,body);
     case 'revoke':return revokeMember(req,body);
     default:requireFiscal(false,400,'Ação desconhecida.');
   }
