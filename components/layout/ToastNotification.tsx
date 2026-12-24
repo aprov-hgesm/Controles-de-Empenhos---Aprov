@@ -7,6 +7,8 @@ interface ToastNotificationProps {
   toast: {
     message: string;
     type: 'success' | 'error' | 'info';
+    durationMs?: number;
+    sequence?: number;
   } | null;
   onClose: () => void;
 }
@@ -55,7 +57,7 @@ export function ToastNotification({ toast, onClose }: ToastNotificationProps) {
     <AnimatePresence mode="wait">
       {toast && (
         <motion.div
-          key={`${toast.type}:${toast.message}`}
+          key={toast.sequence ?? `${toast.type}:${toast.message}`}
           role={toast.type === 'error' ? 'alert' : 'status'}
           aria-live={toast.type === 'error' ? 'assertive' : 'polite'}
           aria-atomic="true"
@@ -122,7 +124,7 @@ export function ToastNotification({ toast, onClose }: ToastNotificationProps) {
               transition={
                 shouldReduceMotion
                   ? { duration: 0 }
-                  : { duration: TOAST_DURATION_SECONDS, ease: 'linear' }
+                  : { duration: toast.durationMs === undefined ? TOAST_DURATION_SECONDS : toast.durationMs / 1000, ease: 'linear' }
               }
             />
           </div>
