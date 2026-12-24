@@ -332,7 +332,7 @@ export async function signGoogle(req:Request,body:Data){
   const evidencePaths=keys.map((key:string)=>db.path('receiptPilotEvidence',key));
   let drawing,outcomes;
   try{drawing=normalizeDrawing(body.drawing);outcomes=normalizeDecisions(body.decisions,b.manifest);}
-  catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Desenho ou concordância inválidos.');}
+  catch(e){requireFiscal(false,422,e instanceof Error?e.message:'Desenho ou assinatura eletrônica inválidos.');}
   const [existing,...existingEvidence]=await tx.getMany([sigPath,...evidencePaths]);
   if(state.time){
    // The exact same authenticated request after an uncertain network response is idempotent.
