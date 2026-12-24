@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { FiscalFirestore,FiscalTransaction,FiscalError,requireFiscal,type Data } from '../consulta-drive/fiscalFirestore';
+import { FiscalFirestore,FiscalTransaction,FiscalError,requireFiscal,type Data,type Stored } from '../consulta-drive/fiscalFirestore';
 import { verifyReceiptPilotFounder,verifyReceiptPilotGoogleIdentity,bindReceiptPilotSigner } from './identity';
 import { readPilotPolicy, sealHashedManifest, createInvitationSecret, assertInvitation, termSignatureKey, PILOT_MEMBER_ID, isPilotMemberId, makeRealTestMembers, testMemberEmailAllowed, PILOT_WORKSPACE_ID, PILOT_UG, canonicalJson, declarationKey, sealMembers, allowPilotBatch, receiptGmailFrom, declarationArchived, publicDeclarationRef, publicVerificationRecord } from './domain.mjs';
 import { assertRequestOrigin, normalizeDrawing, normalizeDecisions } from './passkey.mjs';
@@ -20,6 +20,7 @@ import { receiptLinksIssued, planReceiptDispatch } from './dispatch.mjs';
 import {DISCARDED_FICTIONAL,discardFictionalRecord} from './discardFictional.mjs';
 import {designationRevision,designationKey,designationMembers,readDesignationEmails,bindDesignationForTest,designationBindingMatches} from './designations.mjs';
 import {designationStore} from './designationStore';
+import {projectReceiptProgress} from './backupProgress.mjs';
 import { verifyArchiveIntegrity, matchesCertificateName } from './govArchive';
 import { sendAdminDigestViaGmail, verifyAdminDigestGmailSender } from '../adminDigestGmail';
 
@@ -164,10 +165,8 @@ async function supportingPdf(db:FiscalFirestore,req:Request,doc:InvoicePdfDocume
  requireFiscal(length===doc.size&&bytes.subarray(0,5).toString()==='%PDF-'&&pdfHash(bytes)===storage.sha256,409,'Integridade do anexo não confirmada.');
  return bytes;
 }
-async function realTestBase(db:FiscalFirestore,req:Request,invoice:Invoice,original:Uint8Array,term:Uint8Array){
- const ne=await registeredEmpenhoPdf(db,new Request(req.url,{method:'POST',headers:req.headers,body:JSON.stringify({empenho:invoice.empenhoId})}));
- requireFiscal(ne.ok,409,'PDF da NE indisponível para o consolidado de teste.');
- const sources=[new Uint8Array(await ne.arrayBuffer()),original];
+async function realTestBase(db:FiscalFirestore,req:Request,invoice:Invoice,original:Uint8Array,term:Uint8Array,nePdf:()=>Promise<Uint8Array>){
+ const sources=[await nePdf(),original];
  if(invoice.espelhoNotaFiscalPdf)sources.push(await supportingPdf(db,req,invoice.espelhoNotaFiscalPdf,invoice,'invoice-mirror'));
  if(invoice.certificadoAutenticidadePdf)sources.push(await supportingPdf(db,req,invoice.certificadoAutenticidadePdf,invoice,'invoice-authenticity'));
  for(const d of invoice.outrosDocumentosPdf||[])sources.push(await supportingPdf(db,req,d,invoice,'invoice-other'));
@@ -187,6 +186,25 @@ export async function createBatch(req:Request,body:Data) {
   const commissionId=previous?previous.commissionId:body.commissionId;
   requireFiscal((synthetic&&!realInvoiceTest) || (Array.isArray(input)&&input.length>=1&&input.every(safeId)&&new Set(input).size===input.length),422,'Selecione as NFs do lote, sem duplicatas.');
   const sourceVersions=new Map<string,string|undefined>(),locks:string[]=[];
+  // Request-local single-flight for a shared NE; no persistent cache or extra reads.
+  const empenhoRows=new Map<string,Promise<Stored|null>>();
+  const nePdfs=new Map<string,Promise<Uint8Array>>();
+  function reusedEmpenho(path:string){
+   let found=empenhoRows.get(path);if(!found){found=db.get(path);empenhoRows.set(path,found);}return found;
+  }
+  function reusedNePdf(invoice:Invoice,pinned:Stored){
+   const key=pinned.path+':'+pinned.updateTime;
+   let found=nePdfs.get(key);
+   if(found){nePdfs.delete(key);nePdfs.set(key,found);return found;}
+   // Bound memory to four source PDFs (the existing preparation concurrency).
+   if(nePdfs.size>=4){const oldest=nePdfs.keys().next().value;if(oldest)nePdfs.delete(oldest);}
+   found=(async()=>{
+    const res=await registeredEmpenhoPdf(db,new Request(req.url,{method:'POST',headers:req.headers,body:JSON.stringify({empenho:invoice.empenhoId})}),pinned);
+    requireFiscal(res.ok,409,'PDF da NE indisponível para o consolidado de teste.');
+    return new Uint8Array(await res.arrayBuffer());
+   })();
+   nePdfs.set(key,found);return found;
+  }
   function pin(path:string,version:string|undefined){requireFiscal(!sourceVersions.has(path)||sourceVersions.get(path)===version,409,'Fonte alterada durante a preparação; reabra o lote.');sourceVersions.set(path,version);}
   const records:{termId:string;invoiceId:string;originalPdfHash:string;termPdfHash:string;snapshot:Snapshot}[]=[],fileRefs:Data={};
   const drive=await receiptDrive();
@@ -235,7 +253,7 @@ export async function createBatch(req:Request,body:Data) {
       requireFiscal(n,404,'NF indisponível.');
       const invoice=n.data as Invoice;
       requireFiscal((invoice.recordKey||invoice.id)===id&&isEligible(invoice)&&(!invoice.fiscalUg||invoice.fiscalUg===PILOT_UG),409,'NF não está apta à comissão.');
-      const ep=lookup(db,'empenhos',invoice.empenhoId),ne=await db.get(ep);requireFiscal(ne,409,'Empenho indisponível.');
+      const ep=lookup(db,'empenhos',invoice.empenhoId),ne=await reusedEmpenho(ep);requireFiscal(ne,409,'Empenho indisponível.');
       const empenho=ne.data as Empenho;
       requireFiscal(empenho.id===invoice.empenhoId&&Array.isArray(invoice.items)&&invoice.items.length>0&&classRequiresTermoRecebimento(empenho.classification,classDefinitions),409,'Itens inválidos ou comissão dispensada.');
       const location=getInvoiceOperationalLocation(invoice);
@@ -248,7 +266,7 @@ export async function createBatch(req:Request,body:Data) {
       const termId=randomUUID(),originalPdf=await sourcePdf(db,req,id,invoice),termPdf=generateTerm(snapshot,batchId,termId,version);
       let consolidated:Uint8Array=termPdf;
       if(realInvoiceTest){
-        try{consolidated=await realTestBase(db,req,invoice,originalPdf,termPdf);}
+        try{consolidated=await realTestBase(db,req,invoice,originalPdf,termPdf,()=>reusedNePdf(invoice,ne));}
         catch(error){const status=error instanceof FiscalError?error.status:503;throw new FiscalError(status,receiptPdfDiagnostic({nf:invoice.id,ne:invoice.empenhoId,kind:'PDF da NE ou anexos',status,reason:error instanceof FiscalError?error.message:undefined}));}
       }
       await prepare(termId,id,snapshot,originalPdf,consolidated);
@@ -740,6 +758,13 @@ export async function execute(req:Request,body:Data){
   switch(body.action){
     case 'status': {await admin(req);return {enabled:true};}
     case 'admin-list': {const {db}=await admin(req);return {emails:readPilotPolicy().emails,designatedEnabled:readPilotPolicy().designated,batches:await db.transaction(async tx=>{const rows=await tx.list('receiptPilotBatches');const batches=[];for(const r of rows){const b=verifyBatch(r.data);batches.push({...publicBatch(b),designationStale:!b.supersededBy&&!(await designationCurrent(db,b,tx))});}return batches;})};}
+    case 'backup-progress': {
+      const {db}=await admin(req);
+      return db.transaction(async tx=>{
+        const rows=await tx.list('receiptPilotBatches');
+        return projectReceiptProgress(rows.map(r=>({id:r.path.split('/').pop(),data:r.data})),async (relative:string)=>(await tx.getMany([db.parent+'/'+relative]))[0]);
+      });
+    }
     case 'designation-emails':case 'designation-save':return designationEmails(req,body);
     case 'create': return createBatch(req,body);
     case 'cancel-real-test':return cancelRealInvoiceTest(req,body);

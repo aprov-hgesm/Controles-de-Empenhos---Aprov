@@ -1,12 +1,15 @@
 // Retrieve original NE bytes by record ID. This path is intentionally emulator-only.
 import {createHash} from 'node:crypto';
-import {FiscalFirestore,fiscalEmulator,requireFiscal} from './fiscalFirestore';
+import {FiscalFirestore,fiscalEmulator,requireFiscal,type Stored} from './fiscalFirestore';
 import {fiscalStorage} from './fiscalPdf';
-export async function registeredEmpenhoPdf(db:FiscalFirestore,request:Request){
+export async function registeredEmpenhoPdf(db:FiscalFirestore,request:Request,pinnedRecord?:Stored){
   // Access is confined to the caller's already-authorized fiscal scope; original digest is mandatory.
   const body=await request.json().catch(()=>null);
   requireFiscal(typeof body?.empenho==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(body.empenho),422,'Empenho inválido.');
-  const row=await db.get(db.path('empenhos',body.empenho)),doc=row?.data.notaEmpenhoPdf,storage=doc?.storage;
+  const path=db.path('empenhos',body.empenho);
+  // Only already-authorized, server-loaded records from this exact path may be reused.
+  if(pinnedRecord)requireFiscal(pinnedRecord.path===path&&typeof pinnedRecord.updateTime==='string',403,'Vínculo de empenho divergente.');
+  const row=pinnedRecord||await db.get(path),doc=row?.data.notaEmpenhoPdf,storage=doc?.storage;
   requireFiscal(row?.data.id===body.empenho&&doc&&storage?.provider==='google-drive'&&storage.status==='active'&&
     storage.workspaceId===db.scope.workspace&&/^[A-Za-z0-9_-]{1,200}$/.test(storage.objectKey)&&
     typeof storage.folderKey==='string'&&/^[a-f0-9]{64}$/.test(storage.sha256)&&

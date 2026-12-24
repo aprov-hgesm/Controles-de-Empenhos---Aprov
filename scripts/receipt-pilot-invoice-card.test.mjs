@@ -45,7 +45,9 @@ test('latest consolidated PDF checks lock, fingerprint and exact signature revis
  assert.doesNotMatch(view,/<ItemsContainer[^>]*\sopen=/);
 
  assert.match(view,/receiptRemessa \? 'Use o consolidado assinado abaixo'/);
- assert.match(view,/setInterval\(onFocus,20000\)/);
+ assert.match(view,/hasActive\?60000:300000/);
+ assert.match(view,/Atualizar assinaturas da Comissão/);
+ assert.match(view,/document.visibilityState==='hidden'/);
  const card=readFileSync('features/receipt-pilot/InvoiceReceiptCard.tsx','utf8');
  assert.match(card,/Somente homologação. Não utilizar para liquidação\/SPED/);
  assert.match(card,/action:'invoice-current-pdf'/);
