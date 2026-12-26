@@ -201,11 +201,23 @@ test('P0 Cloud Run: arquivos JS/CSS de versões antigas permanecem disponíveis 
   assert.match(promotion, /3ebef08104e37cca\.css/);
   assert.ok(promotion.indexOf('prod-static.headers') <
     promotion.indexOf('finished=1'), 'Rollback permanece ativo até validar JS e CSS no domínio');
-  assert.match(extraction, /gcloud run revisions list/);
-  assert.match(extraction, /docker pull/);
+  assert.match(stage, /gcloud run revisions describe "\$active_revision"/);
+  assert.match(stage, /select\(\.percent == 100\)/);
+  assert.match(stage, /actions\/cache\/restore@v4/);
+  assert.match(stage, /key: \$\{\{ env\.ACTIVE_STATIC_CACHE_KEY \}\}/);
+  assert.match(stage, /actions\/cache\/save@v4/);
+  assert.match(stage, /key: \$\{\{ env\.NEW_STATIC_CACHE_KEY \}\}/);
+  assert.doesNotMatch(stage, /restore-keys:/);
+  assert.doesNotMatch(extraction, /gcloud run revisions list/);
+  assert.equal((extraction.match(/docker pull /g) || []).length, 1);
+  assert.match(extraction, /docker pull "\$ACTIVE_IMAGE"/);
+  assert.match(extraction, /cmp -s "\$manifest"/);
+  assert.match(extraction, /sha256sum/);
+  assert.match(extraction, /docker image inspect "\$IMAGE_TAG"/);
   assert.match(extraction, /docker cp/);
-  assert.match(extraction, /test -s "\$target_dir\/chunks\/app\/admin\/page-90bf4e32d0dfc3aa\.js"/);
-  assert.match(extraction, /test -s "\$target_dir\/css\/3ebef08104e37cca\.css"/);
+  assert.match(extraction, /\[\[ -s "\$target_dir\/chunks\/app\/admin\/page-90bf4e32d0dfc3aa\.js" \]\]/);
+  assert.match(extraction, /\[\[ -s "\$target_dir\/css\/3ebef08104e37cca\.css" \]\]/);
+  assert.match(extraction, /bytes <= 350000000/);
   assert.match(overlay, /COPY --chown=node:node legacy-next-static\/ \/app\/\.next\/static\//);
   assert.match(dockerfile, /COPY --chown=node:node --from=builder \/app\/\.next\/static \.\/\.next\/static/);
   assert.match(source('.dockerignore'), /gha-creds-\*\.json/);
