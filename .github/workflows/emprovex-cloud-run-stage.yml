@@ -64,6 +64,10 @@ jobs:
           echo "CANDIDATE_TAG=s${short}" >> "${GITHUB_ENV}"
           echo "REV_SUFFIX=g${short}-${GITHUB_RUN_NUMBER}" >> "${GITHUB_ENV}"
 
+      - name: Check static compatibility transport without cloud access
+        shell: bash
+        run: bash scripts/ops/test-retain-legacy-next-assets.sh
+
       - name: Build the existing production Dockerfile (no Google credentials)
         shell: bash
         run: |
@@ -98,6 +102,24 @@ jobs:
           jq -c '[.status.traffic[]? | select((.percent // 0) > 0) | {revisionName,percent}] | sort_by(.revisionName)' "${RUNNER_TEMP}/before.json" > "${RUNNER_TEMP}/before-traffic.json"
           test "$(jq '[.status.traffic[]? | select((.percent // 0) > 0) | .percent] | add // 0' "${RUNNER_TEMP}/before.json")" -eq 100
 
+      - name: Resolve exact active production image for static compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          active_revision="$(jq -er '[.status.traffic[]? | select(.percent == 100) | .revisionName] | if length == 1 then .[0] else error("Expected one active revision") end' "${RUNNER_TEMP}/before.json")"
+          active_image="$(gcloud run revisions describe "$active_revision" --project="$PROJECT" --region="$REGION" --format='value(spec.containers[0].image)')"
+          [[ "$active_image" == "${IMAGE_BASE}@sha256:"* && "${active_image##*@sha256:}" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          echo "ACTIVE_IMAGE=$active_image" >> "$GITHUB_ENV"
+          echo "ACTIVE_STATIC_CACHE_KEY=emprovex-static-v1-${active_image##*@sha256:}" >> "$GITHUB_ENV"
+
+      - name: Restore public static assets of active production image
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            legacy-next-static
+            legacy-next-static.manifest
+          key: ${{ env.ACTIVE_STATIC_CACHE_KEY }}
+
       - name: Preserve prior Next.js CSS and JS in this immutable image (P0)
         shell: bash
         run: |
@@ -109,7 +131,7 @@ jobs:
             --file ops/cloud-run/Dockerfile.legacy-static \
             --build-arg EMPROVEX_SOURCE_IMAGE="${IMAGE_TAG}" \
             --tag "${IMAGE_TAG}" .
-          rm -rf -- legacy-next-static
+          rm -rf -- legacy-next-static legacy-next-static.manifest
 
       - name: Push immutable SHA-tagged image to Artifact Registry
         shell: bash
@@ -371,6 +393,22 @@ jobs:
           curl -fSs --max-time 90 -H "Authorization: Bearer $RECEIPT_ID_TOKEN" "${PREVIEW_URL}/api/ops/receipt-pilot-preflight" > "${RUNNER_TEMP}/receipt-ready.json"
           jq -e --arg revision "$REVISION" --arg mode "$RECEIPT_MODE" '.ready==true and .scope==$mode and .drive=="private" and (.gmail=="verified" or ($mode=="founder-institutional" and .gmail=="institutional-not-configured")) and .revision==$revision' "${RUNNER_TEMP}/receipt-ready.json" >/dev/null
           echo "Receipt scope=$RECEIPT_MODE; private Drive and unauthenticated denial verified; Gmail=$(jq -r .gmail "${RUNNER_TEMP}/receipt-ready.json")."
+
+      - name: Prepare compact public static archive from local validated candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ops/retain-legacy-next-assets.sh snapshot
+          echo "NEW_STATIC_CACHE_KEY=emprovex-static-v1-${IMAGE_DIGEST##*@sha256:}" >> "$GITHUB_ENV"
+
+      - name: Save candidate static assets for next release
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            legacy-next-static
+            legacy-next-static.manifest
+          key: ${{ env.NEW_STATIC_CACHE_KEY }}
 
       - name: Record the ready zero-traffic candidate
         shell: bash
