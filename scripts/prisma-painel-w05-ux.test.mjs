@@ -16,3 +16,46 @@ test('valores decimais sem arredondamento e rascunhos só da mesma revisão',()=
   assert.deepEqual(keepDrafts(drafts,[row]),drafts); assert.deepEqual(keepDrafts(drafts,[{...row,revisao:2}]),{});
   assert.deepEqual(keepDrafts(drafts,[{...row,estado:'rejeitada'}]),{});
 });
+
+test('cadastro assistido: preços fracionários habilitam somente o total fiscal exato',async()=>{
+ const {fiscalLineTotalCents,fiscalTotalMatches,fiscalCentsString,fiscalBalanceString}=await import('../lib/consulta-drive/fiscalMoney.mjs');
+ const lines=[{quantity:'10',price:'1139.9999'},{quantity:'10',price:'1189.0000'},{quantity:'5',price:'1499.9999'},{quantity:'5',price:'789.9900'},{quantity:'10',price:'999.9000'}];
+ const cents=fiscalLineTotalCents(lines);
+ assert.equal(cents,4473895n);
+ assert.equal(fiscalCentsString(cents),'44738.95');
+ assert.equal(fiscalTotalMatches(cents,'44738.95'),true);
+ assert.equal(fiscalTotalMatches(cents,'44738.94'),false);
+ assert.equal(fiscalTotalMatches(cents,'44738.9501'),false);
+ assert.equal(fiscalLineTotalCents([{quantity:'1.0000000001',price:'0.005'}]),1n);
+ assert.equal(fiscalLineTotalCents([{quantity:'1',price:'0.005'},{quantity:'1',price:'0.005'}]),2n);
+ assert.equal(fiscalLineTotalCents([{quantity:'1e2',price:'1'}]),null);
+ assert.equal(fiscalBalanceString('0.3','0.1'),'0.2');
+ assert.equal(fiscalBalanceString('0.1','0.3'),'');
+
+ // Render the actual React entry point (synthetic data; no network or database).
+ const {registerHooks}=await import('node:module');
+ const {existsSync,readFileSync}=await import('node:fs');
+ const {fileURLToPath}=await import('node:url');
+ const ts=(await import('typescript')).default;
+ const {createElement}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const hooks=registerHooks({
+  resolve(id,ctx,next){if(id.startsWith('.')&&ctx.parentURL?.startsWith('file:')){
+   const u=new URL(id,ctx.parentURL);if(!/\.(?:ts|tsx|mjs|js|json)$/.test(u.pathname)&&existsSync(fileURLToPath(u)+'.ts'))return next(u.href+'.ts',ctx);
+  }return next(id,ctx);},
+  load(url,ctx,next){if(url.endsWith('/AssistedInvoiceForm.tsx'))return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(fileURLToPath(url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText};return next(url,ctx);}
+ });
+ try{
+  const {AssistedInvoiceForm}=await import('../features/consulta-drive/painel/AssistedInvoiceForm.tsx');
+  const ne={id:'2026NE999',supplier:'Fornecedor fictício',revision:1,items:lines.map((l,i)=>({id:String(i),name:'Item '+i,unit:'UN',price:l.price,balance:l.quantity}))};
+  const data={numero:'1',emissao:'2026-01-01',emitente:'11111111000191',correcao:{serie:'1'},danfe:true,total:'44738.95',neInformada:ne.id,conflitos:[],empenhosRevisao:[ne],itens:lines.map(l=>({descricao:'Item',unidade:'UN',quantidade:l.quantity,preco:l.price})),candidatos:lines.map((l,i)=>({empenho:ne.id,linha:i+1,item:String(i),situacao:'compativel'}))};
+  const render=(r,busy=false)=>renderToStaticMarkup(createElement(AssistedInvoiceForm,{row:r,busy,onSave(){},onView(){},onDownload(){},onReject(){}}));
+  const submit=r=>r.match(/<button type="submit"[^>]*>/)?.[0];
+  assert.ok(submit(render(data)));
+  assert.doesNotMatch(submit(render(data)),/\sdisabled=""/);
+  assert.match(render(data),/R\$ 44\.738,95/);
+  assert.match(submit(render({...data,total:'44738.94'})),/\sdisabled=""/);
+  assert.match(submit(render({...data,empenhosRevisao:[{...ne,items:ne.items.map((i,n)=>n===0?{...i,balance:'9'}:i)}]})),/\sdisabled=""/);
+  assert.match(submit(render(data,true)),/\sdisabled=""/);
+ }finally{hooks.deregister();}
+});
