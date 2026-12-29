@@ -100,7 +100,7 @@ const app=initializeApp({projectId:'demo-emprovex-security',apiKey:'fake-key',au
 const auth=getAuth(app);connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});await signInAnonymously(auth);
 const client=getFirestore(app);connectFirestoreEmulator(client,'127.0.0.1',8080);
 try{
- for(const path of [p,e,c,file.chunks[0].path,db.path('receiptPilotMemberSignatures',id),db.path('receiptPilotDeclarations',id),db.path('receiptPilotPdfRevisions',id),db.path('receiptPilotDesignations',designationKey(modified))]){
+ for(const path of [p,e,c,file.chunks[0].path,db.path('receiptPilotMemberSignatures',id),db.path('receiptPilotDeclarations',id),db.path('receiptPilotPdfRevisions',id),db.path('receiptPilotDesignations',designationKey(modified)),db.path('receiptPilotPreparations',id)]){
   await assert.rejects(getDoc(doc(client,path)),error=>error.code==='permission-denied');
   await assert.rejects(setDoc(doc(client,path),{forged:true}),error=>error.code==='permission-denied');
  }

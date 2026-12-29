@@ -8,7 +8,7 @@ export async function requestPilot(user:User,body:Record<string,unknown>,pdf=fal
   try{
     const res=await fetch('/api/comissoes-recebimento',{method:'POST',cache:'no-store',signal:controller?.signal,
       headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json',...(runtime?{'X-Emprovex-Drive-Token':runtime.session.accessToken}:{})},body:JSON.stringify(body)});
-    if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||'Operação indisponível.');}
+    if(!res.ok){const e=await res.json().catch(()=>null);throw new Error(e?.erro||([502,503,504].includes(res.status)?'O servidor não confirmou a operação. Atualize a lista antes de repetir; a remessa pode ter sido preparada.':'Operação indisponível.'));}
     return await (pdf?res.blob():res.json());
   }catch(error){
     if(controller?.signal.aborted)throw new Error('O servidor demorou para responder. Confira a conexão e atualize o estado da remessa antes de tentar novamente.');

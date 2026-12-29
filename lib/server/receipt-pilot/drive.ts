@@ -23,7 +23,7 @@ export async function receiptDrive(){
    const u=new URL(url);requireFiscal(u.origin===host&&(u.pathname.startsWith('/drive/v3/')||u.pathname.startsWith('/upload/drive/v3/')),403,'Destino Drive inválido.');
    return fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000)});
  };
- async function metadata(id:string){
+ async function metadata(id:string,allowTrashed=false){
    requireFiscal(validId(id),422,'Identificador Drive inválido.');
    // Metadata and ACL are independent, read-only checks; neither is skipped.
    const [r,p]=await Promise.all([
@@ -34,7 +34,7 @@ export async function receiptDrive(){
    const m=await r.json();
    requireFiscal(p.ok,503,'Permissões Drive indisponíveis.');
    const acl=await p.json();
-   requireFiscal(!acl.nextPageToken&&ownerOnly(acl.permissions)&&m.trashed===false&&m.owners?.length===1&&m.owners[0]?.emailAddress?.toLowerCase()===HGESM_SECTOR_EMAIL,409,'Drive de comissões não é privado.');
+   requireFiscal(!acl.nextPageToken&&ownerOnly(acl.permissions)&&(m.trashed===false||allowTrashed&&m.trashed===true)&&m.owners?.length===1&&m.owners[0]?.emailAddress?.toLowerCase()===HGESM_SECTOR_EMAIL,409,'Drive de comissões não é privado.');
    return m;
  }
  const [about,f]=await Promise.all([request(host+'/drive/v3/about?fields=user(emailAddress)'),metadata(folder)]);
@@ -63,5 +63,16 @@ export async function receiptDrive(){
    requireFiscal(created.ok,503,'Não foi possível arquivar PDF privado no Drive.');
    const ref={id:(await created.json()).id,sha256,size:raw.length,key};await read(ref);return ref;
  }
- return {read,write};
+ // Only explicitly cancelled preparation copies may reach this method; require
+ // the same private institutional folder, immutable key/hash and recorded size.
+ async function trash(ref:DriveRef){
+   requireFiscal(validId(ref.id)&&/^[a-f0-9]{64}$/.test(ref.sha256)&&/^[a-f0-9]{64}$/.test(ref.key)&&Number.isSafeInteger(ref.size)&&ref.size>5,409,'Referência inválida para limpeza.');
+   const check=(m:any)=>requireFiscal(m.mimeType==='application/pdf'&&m.parents?.length===1&&m.parents[0]===folder&&m.appProperties?.receiptKey===ref.key&&m.appProperties?.sha256===ref.sha256&&Number(m.size)===ref.size,409,'Cópia fora do vínculo privado.');
+   const m=await metadata(ref.id,true);check(m);
+   if(m.trashed===true)return;
+   const result=await request(driveRoot+'/'+ref.id+'?fields=id,trashed',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});
+   requireFiscal(result.ok,503,'Não foi possível mover a cópia para a lixeira.');
+   const latest=await metadata(ref.id,true);check(latest);requireFiscal(latest.trashed===true,503,'Limpeza não confirmada.');
+ }
+ return {read,write,trash};
 }
