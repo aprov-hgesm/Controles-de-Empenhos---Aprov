@@ -9,7 +9,7 @@ import {verifyDefinitivePdf,fiscalStorage} from './fiscalPdf';
 import {draftReady,draftBytes,confirmDraft,correctDraft,operationalInboxEnabled,type OriginalReader} from './fiscalIntake';
 import {discardPending} from './pendingReset';
 import {normalizeSupplierCnpj} from '../../invoiceIdentity';
-const scale=BigInt(10)**BigInt(10);
+import {fiscalLineTotalCents,fiscalTotalMatches,fiscalBalanceString} from '../../consulta-drive/fiscalMoney.mjs';
 function exact(v:unknown){const s=String(v);requireFiscal(/^\d{1,15}(?:\.\d{1,10})?$/.test(s),422,'Quantidade ou preço inválido.');const [a,b='']=s.split('.');return BigInt(a+b.padEnd(10,'0'));}
 export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOriginals?:()=>Promise<OriginalReader>,preview=false):PanelSource{
   const check=(scope:Scope)=>requireFiscal(scope.uid===db.scope.uid&&scope.workspace===db.scope.workspace&&scope.ug===db.scope.ug,403,'Acesso fora da UG.');
@@ -37,7 +37,7 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
           const confirmavel=q.data.state==='recebida'&&ready&&(result.resultado==='unico'||q.data.automaticException===true&&result.candidatos.some(c=>c.situacao==='compativel'));
           if(q.data.draft===true&&!q.data.automaticException)conflitos.push('Pré-cadastro: confira o PDF original e a série antes da confirmação.');
           if(!confirmavel&&q.data.state!=='confirmada'&&q.data.state!=='rejeitada')conflitos.push('Conferir identidade, evidência e saldo antes de cadastrar.');
-          const empenhosRevisao=!preview&&readyMode&&q.data.automaticException===true&&q.data.draft===true&&!['confirmada','rejeitada'].includes(q.data.state)?empenhos.filter(e=>!!m.emitente&&normalizeSupplierCnpj(e.supplierCnpj)===normalizeSupplierCnpj(m.emitente)&&['Ativo','Urgente','Sem Movimentação'].includes(e.status)&&Number.isSafeInteger(e.revision)&&Array.isArray(e.items)).map(e=>({id:e.id,supplier:e.supplier,revision:e.revision!,items:e.items.map(i=>({id:i.id,name:i.name,unit:i.unit,price:str(i.unitPrice),balance:str(Math.max(0,Number(i.quantity)-Number(i.received)))}))})):undefined;
+          const empenhosRevisao=!preview&&readyMode&&q.data.automaticException===true&&q.data.draft===true&&!['confirmada','rejeitada'].includes(q.data.state)?empenhos.filter(e=>!!m.emitente&&normalizeSupplierCnpj(e.supplierCnpj)===normalizeSupplierCnpj(m.emitente)&&['Ativo','Urgente','Sem Movimentação'].includes(e.status)&&Number.isSafeInteger(e.revision)&&Array.isArray(e.items)).map(e=>({id:e.id,supplier:e.supplier,revision:e.revision!,items:e.items.map(i=>({id:i.id,name:i.name,unit:i.unit,price:str(i.unitPrice),balance:fiscalBalanceString(i.quantity,i.received)}))})):undefined;
           return {empenhosRevisao,excluivel:!preview&&q.data.state!=='confirmada'&&!q.data.recordKey,reabrivel:readyMode&&q.data.automaticException===true&&q.data.state==='rejeitada'&&q.data.draft===true&&q.data.inputProvider==='drive-private-package'&&typeof q.data.definitiveFileId==='string',automaticException:q.data.automaticException===true,chave:q.path.split('/').at(-1)!,numero:str(m.numero)||'Não identificado',serie:str(m.serie),emitente:str(m.emitente),emissao:str(m.data),total:str(m.total),
             correcao:q.data.draft===true&&readyMode&&!['confirmada','rejeitada'].includes(q.data.state)?{emitente:str(m.emitente),destinatario:str(m.destinatario),serie:str(m.serie),numero:str(m.numero),data:str(m.data),total:str(m.total),itens:itens.map(i=>({description:i.descricao,unit:i.unidade,quantity:i.quantidade,price:i.preco}))}:undefined,
             origem:str(q.data.origin),gmailThreadId,neInformada:referencias.join(', ')||undefined,digest:str(q.data.inputSha||q.data.pdf?.storage?.sha256),corte:new Date().toISOString(),itens,resultado:preview?result.resultado:confirmavel?result.resultado:'revisao',
@@ -99,8 +99,8 @@ export function firestoreFiscalPanel(db:FiscalFirestore,request:Request,openOrig
       // The authenticated operator allocates quantities against the canonical NE.
       // Supplier units and labels remain in extractedMetadata for audit, not as
       // a veto over manual allocation. Exact NF total and NE balance remain mandatory.
-      const total=lines.reduce((sum,l)=>sum+exact(l.quantity)*exact(l.price),BigInt(0));
-      requireFiscal(total===exact(meta.total)*scale,422,'O total dos itens deve conferir com o valor da NF.');
+      const total=fiscalLineTotalCents(lines);
+      requireFiscal(fiscalTotalMatches(total,meta.total),422,'O total dos itens deve conferir com o valor da NF.');
       const originals=await originalReader();
       await correctDraft(db,id,revision,{...meta,itens:lines,reviewed:true,seriesVerified:true},'Itens e quantidades vinculados pelo usuário conforme o empenho.',originals,true);
       const result=await confirmDraft(db,request,id,revision+1,empenho,empenhoRevision,originals);
