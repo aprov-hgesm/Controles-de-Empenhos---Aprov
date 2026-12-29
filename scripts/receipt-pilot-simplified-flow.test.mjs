@@ -36,7 +36,8 @@ test('member upload rechecks its own live invitation; operator independently upl
  assert.match(service,/requireFiscal\(!body.token\|\|body.action==='declaration-upload'/);
  assert.match(service,/if\(checked\)await checked\(tx\)/);
  assert.match(service,/uploadOrigin:body.token\?'member':'operator',status:'archived'/);
- assert.ok(service.indexOf('await verifyArchiveIntegrity(original,signed)')<service.indexOf("status:'archived'"));
+ const legacy=service.slice(service.indexOf('async function declarations(req'),service.indexOf('async function finalizePdfs'));
+ assert.ok(legacy.indexOf('await verifyArchiveIntegrity(original,signed)')<legacy.indexOf("status:'archived'"));
  assert.match(service,/if\(body.action==='verify-public'\)return publicVerificationRecord/);
  assert.match(service,/if\(body.action==='verify-public-declaration'\)/);
  assert.ok(service.indexOf('const ref=publicDeclarationRef(e,b,state,d)')<service.indexOf('const bytes=await (await receiptDrive()).read(ref)'));

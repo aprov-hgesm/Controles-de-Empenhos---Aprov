@@ -267,7 +267,10 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
   // Approximately twice the former 54pt row interval; dedicated drawing space.
   const needed=56+wrapText(name,span,10,bold).length*13+wrapText(role,span,9).length*12+26;
   if(y-needed<bottom)newPage(heading+' (continuação)');
-  if(e){
+  if(e?.method==='gov-direct'){
+   centerText('Declaração Gov.br vinculada',y-13,10,bold,e.revoked?RED:ACCENT);
+   centerText(labelDate(e.time)+' (Brasília)',y-27,8,font,MUTED);
+  }else if(e){
    for(const stroke of e.strokes)for(let k=1;k<stroke.length;k++){
     const pos=(p:number[])=>({x:center-76+p[0]*152/1000,y:y-4-p[1]*38/1000});
     page.drawLine({start:pos(stroke[k-1]),end:pos(stroke[k]),thickness:1.15,color:e.revoked?MUTED:INK});
@@ -284,7 +287,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  const sealWidth=104,sealHeight=seal.height*sealWidth/seal.width,bodyX=margin+sealWidth+14,inner=right-bodyX;
  const records=signed.map(m=>{
   const e=evidence[m.memberId];
-  const method=e.method==='google-declaration'?'Assinatura eletrônica · Google verificado':'Google + Passkey (registro histórico)';
+  const method=e.method==='gov-direct'?'Recebimento atestado via declaração Gov.br':e.method==='google-declaration'?'Assinatura eletrônica · Google verificado':'Google + Passkey (registro histórico)';
   const date=labelDate(e.time);
   const parts=[{text:m.name.toUpperCase()+' | '+m.role,weight:bold,size:9.5,color:INK},
    {text:method+' · '+date+' (Brasília)',weight:font,size:9,color:INK},
@@ -305,7 +308,7 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
   page.drawImage(seal,{x:margin,y:y-(r.height+sealHeight)/2+4,width:sealWidth,height:sealHeight,opacity:r.e.revoked?.45:1});
   let by=y-8;
   for(const part of r.parts)by=drawWrapped(part.text,bodyX,by,inner,part.size,part.weight,part.color);
-  link('Verificar assinatura e declaração Gov.br',r.e.key,bodyX,by-1,9);
+  link(r.e.method==='gov-direct'?'Verificar declaração Gov.br':'Verificar assinatura e declaração Gov.br',r.e.key,bodyX,by-1,9);
   // Retain complete code for paper/manual verification without displaying hash noise.
   drawWrapped('Código: '+r.e.key,bodyX,by-14,inner,7.5,font,MUTED);
   rule(y-r.height+2);y-=r.height+7;
@@ -313,13 +316,13 @@ export async function consolidateTerm(base:Uint8Array, context:{batchId:string;v
  const manifest=Object.values(evidence)[0]?.manifestHash;
  // Audit identities remain in the immutable evidence and full PDF metadata.
  // Keep the printed page intelligible; the clickable code resolves to verifier details.
- doc.setKeywords(['EMPROVEX',official?'RECEBIMENTO INSTITUCIONAL':'HOMOLOGAÇÃO - SEM EFEITO OFICIAL','Remessa '+context.batchId,'Versão '+context.version,'Termo '+context.termId,'SHA-256 do termo base '+context.termHash,...(manifest?['SHA-256 do manifesto '+manifest]:[]),...Object.values(evidence).flatMap(e=>['Código '+e.key,'SHA-256 do desenho '+e.drawingHash])]);
+ doc.setKeywords(['EMPROVEX',official?'RECEBIMENTO INSTITUCIONAL':'HOMOLOGAÇÃO - SEM EFEITO OFICIAL','Remessa '+context.batchId,'Versão '+context.version,'Termo '+context.termId,'SHA-256 do termo base '+context.termHash,...(manifest?['SHA-256 do manifesto '+manifest]:[]),...Object.values(evidence).flatMap(e=>['Código '+e.key,...(e.method==='gov-direct'?[]:['SHA-256 do desenho '+e.drawingHash])])]);
  footer();
  if(official){const first=basePages-termBasePages,total=doc.getPageCount()-first;for(let index=first;index<doc.getPageCount();index++){const p=doc.getPage(index),label='Página '+(index-first+1)+' de '+total;p.drawText(label,{x:right-font.widthOfTextAtSize(label,8),y:28,size:8,font,color:MUTED});}}
  return doc.save();
 }
 
-export function generateDeclaration(input:{batchId:string;version:number;id:string;member:MemberField;time:number;manifestHash:string;official?:boolean;rows:{termId:string;nf:string;ne:string;supplier:string;termHash:string;key:string;outcome:Outcome}[]}){
+export function generateDeclaration(input:{batchId:string;version:number;id:string;member:MemberField;time:number;manifestHash:string;official?:boolean;direct?:boolean;rows:{termId:string;nf:string;ne:string;supplier:string;termHash:string;key:string;outcome:Outcome;items?:Snapshot['items'];total?:number;bi?:string}[]}){
  const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
  // Stable PDF identity for retries of the SAME immutable signed declaration.
  // Do not re-render an already archived or issued document. The actual issuance
@@ -327,13 +330,13 @@ export function generateDeclaration(input:{batchId:string;version:number;id:stri
  doc.setFileId(createHash('sha256').update(input.id+':'+input.manifestHash).digest('hex').slice(0,32).toUpperCase());
  const stamp=new Date(input.time).toISOString().replace(/[-:T]/g,'').slice(0,14);
  doc.setCreationDate('D:'+stamp+"+00'00'");
- let y=institutionalHeader(doc,'DECLARAÇÃO INDIVIDUAL DE CONFIRMAÇÃO — GOV.BR',input.official===true);
+ let y=institutionalHeader(doc,input.direct?'DECLARAÇÃO INDIVIDUAL DE RECEBIMENTO — GOV.BR':'DECLARAÇÃO INDIVIDUAL DE CONFIRMAÇÃO — GOV.BR',input.official===true);
  doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(...PRIMARY);
  doc.text('Identificação do registro eletrônico',20,y);y+=3;
  doc.setDrawColor(...BLUE);doc.setLineWidth(.3);doc.line(20,y,190,y);y+=6;
  doc.setFontSize(10);const memberLines=doc.splitTextToSize(input.member.name+' — '+input.member.role,170);doc.text(memberLines,20,y);y+=memberLines.length*4.5+5.5;
  doc.setFont('helvetica','normal');doc.setFontSize(8.7);doc.setTextColor(...TEXT);
- for(const value of ['Data/hora do registro (Brasília): '+labelDate(input.time),'Remessa: '+input.batchId+' | versão '+input.version,'Declaração: '+input.id,'Manifesto SHA-256: '+input.manifestHash]){
+ for(const value of [(input.direct?'Remessa preparada em (Brasília): ':'Data/hora do registro (Brasília): ')+labelDate(input.time),'Remessa: '+input.batchId+' | versão '+input.version,'Declaração: '+input.id,'Manifesto SHA-256: '+input.manifestHash]){
   const lines=doc.splitTextToSize(value,170);doc.text(lines,20,y);y+=lines.length*4.6;
  }
  y+=4;doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(...BLUE);doc.text('Documentos abrangidos ('+input.rows.length+')',20,y);y+=3;
@@ -342,15 +345,23 @@ export function generateDeclaration(input:{batchId:string;version:number;id:stri
  theme:'striped',headStyles:{fillColor:BLUE,textColor:255,fontSize:8,fontStyle:'bold'},
  styles:{fontSize:7.8,cellPadding:2.5,overflow:'linebreak',valign:'top',textColor:TEXT},
  columnStyles:{0:{cellWidth:44},1:{cellWidth:88},2:{cellWidth:38}},rowPageBreak:'avoid'});
- y=(doc as any).lastAutoTable.finalY+12;if(y>218){doc.addPage();y=20;}
+ y=(doc as any).lastAutoTable.finalY+12;
+ if(input.direct){
+  if(y>235){doc.addPage();y=20;}
+  doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(...BLUE);doc.text('Relação de artigos e valores',20,y);y+=3;
+  autoTable(doc,{startY:y,margin:{left:20,right:20,top:20,bottom:24},head:[['NF / NE / BI','Artigo / unidade / quantidade','Valor']],
+   body:input.rows.flatMap(r=>(r.items||[]).map((item,i)=>[i===0?r.nf+' / '+r.ne+'\n'+(r.bi||''):'',item.description+' / '+item.unit+' / '+item.quantity+'\nUnit.: '+money(item.unitPrice),money(item.total)])),theme:'striped',headStyles:{fillColor:BLUE,textColor:255,fontSize:8},styles:{fontSize:8,cellPadding:2,overflow:'linebreak'},rowPageBreak:'avoid',columnStyles:{0:{cellWidth:48},1:{cellWidth:92},2:{cellWidth:30}}});
+  y=(doc as any).lastAutoTable.finalY+10;
+ }
+ if(y>218){doc.addPage();y=20;}
  doc.setFontSize(9);doc.setFont('helvetica','normal');doc.setTextColor(...TEXT);
- const statement=doc.splitTextToSize(input.official===true?'Declaro que examinei os documentos acima relacionados e confirmo, individualmente, as assinaturas eletrônicas registradas no Emprovex, com os respectivos resultados, ressalvas ou devoluções. A assinatura Gov.br desta declaração vincula-se exclusivamente à remessa e aos registros identificados.':'Confirmo os registros eletrônicos individuais listados nesta declaração, respeitando as ressalvas e devoluções. Este documento destina-se exclusivamente à homologação e não altera recebimentos fiscais, liquidação ou pagamento.',170);
+ const statement=doc.splitTextToSize(input.direct?'Declaro, na condição de membro da Comissão de Recebimento designada, que examinei os artigos e os termos de recebimento identificados acima e atesto individualmente o recebimento em conformidade de todos os documentos listados. Minha assinatura eletrônica avançada nesta declaração abrange exclusivamente os termos e a versão da remessa identificados. Caso haja divergência, não assine esta declaração e comunique o Aprovisionamento.':input.official===true?'Declaro que examinei os documentos acima relacionados e confirmo, individualmente, as assinaturas eletrônicas registradas no Emprovex, com os respectivos resultados, ressalvas ou devoluções. A assinatura Gov.br desta declaração vincula-se exclusivamente à remessa e aos registros identificados.':'Confirmo os registros eletrônicos individuais listados nesta declaração, respeitando as ressalvas e devoluções. Este documento destina-se exclusivamente à homologação e não altera recebimentos fiscais, liquidação ou pagamento.',170);
  doc.text(statement,20,y);y+=statement.length*4.5+6;
  // White, free signing area is deliberately left for the external Gov.br signature.
  doc.setDrawColor(180,180,180);doc.setLineWidth(.2);doc.line(48,y+19,162,y+19);
  doc.setFont('helvetica','bold');doc.setTextColor(...PRIMARY);doc.text(doc.splitTextToSize(input.member.name.toUpperCase(),154),105,y+25,{align:'center'});
  doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text('Campo reservado à assinatura Gov.br individual',105,y+30,{align:'center'});
- standardPages(doc,input.official===true?'Declaração individual de confirmação':'Declaração individual de confirmação — homologação');
+ standardPages(doc,input.direct?'Declaração individual de recebimento':input.official===true?'Declaração individual de confirmação':'Declaração individual de confirmação — homologação');
  return bytes(doc);
 }
 

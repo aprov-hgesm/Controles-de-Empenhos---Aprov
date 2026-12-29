@@ -26,13 +26,18 @@ registerHooks({
 const {FiscalFirestore}=await import('../lib/server/consulta-drive/fiscalFirestore.ts');
 const {prepareFile,checkNewFiles,writeFiles,readFile}=await import('../lib/server/receipt-pilot/storage.ts');
 const {generateTerm,signedTerm,generateReport,consolidateTerm,generateDeclaration}=await import('../lib/server/receipt-pilot/pdf.ts');
-const {verifyArchiveIntegrity,matchesCertificateName,parsePdfsig}=await import('../lib/server/receipt-pilot/govArchive.ts');
+const {verifyArchiveIntegrity,matchesCertificateName,parsePdfsig,directGovSignature,declarationContentFingerprint,verifyDirectGovArchive}=await import('../lib/server/receipt-pilot/govArchive.ts');
 const {ownerOnly}=await import('../lib/server/receipt-pilot/drive.ts');
 assert(ownerOnly([{type:'user',role:'owner',emailAddress:'aprov1hgesm@gmail.com'}]));
 assert(!ownerOnly([{type:'user',role:'owner',emailAddress:'aprov1hgesm@gmail.com'},{type:'anyone',role:'reader'}]));
 assert(matchesCertificateName('TESTE FICTICIO:12345678900','Teste Fictício'));
 assert(!matchesCertificateName('OUTRO TESTE','Teste Fictício'));
 assert.equal(parsePdfsig('Signature #1:\n - Signer Certificate Common Name: TESTE FICTICIO\n - Signature Validation: Signature is Valid.\n - Total document signed\n').signatureCount,1);
+// Direct Gov.br parsing is not a trust claim. Only the actual pinned chain
+// verifier may promote trustVerified to true and register evidence.
+const directParsed=directGovSignature('Signature #1:\n - Signer Certificate Common Name: TESTE FICTICIO\n - Signing Time: Dec 29 2026 15:00:00\n - Signature Validation: Signature is Valid.\n - Total document signed\n');
+assert.equal(directParsed.trustVerified,false);assert.equal(directParsed.signingTime,Date.parse('2026-12-29T15:00:00Z'));
+assert.throws(()=>directGovSignature('Signature #1:\n - Signature Validation: Signature is Invalid.\n'));
 const db=await FiscalFirestore.open({uid:'synthetic-owner',workspace:'receipt-pilot-demo',ug:'000001'});
 // Real Firestore adapter: save and reload using the same designation store as the API.
 const {designationStore}=await import('../lib/server/receipt-pilot/designationStore.ts');
@@ -93,6 +98,8 @@ const consolidated=await consolidateTerm(pdf,{batchId:id,version:1,termId:id,ter
 assert.equal((await PDFDocument.load(consolidated)).getPageCount(),(await PDFDocument.load(pdf)).getPageCount()+1);
 const decl=generateDeclaration({batchId:id,version:1,id:'a'.repeat(64),member:members[0],time:Date.now(),manifestHash:'a'.repeat(64),rows:[{termId:id,nf:'FAKE',ne:'FAKE',supplier:'Fixture',termHash:'a'.repeat(64),key:'b'.repeat(64),outcome:{termId:id,result:'confirmed',note:''}}]});
 assert.equal(Buffer.from(decl.slice(0,5)).toString(),'%PDF-');
+assert.equal(await declarationContentFingerprint(Buffer.from(decl),false),await declarationContentFingerprint(Buffer.from(decl),false));
+await assert.rejects(verifyDirectGovArchive(Buffer.from(decl),Buffer.from(decl)));
 const report=generateReport({from:'2026-12-20',to:'2026-12-26',kind:'weekly'},[{batchId:id,version:1,termId:id,snapshot:fixture,outcome:{termId:id,result:'reservation',note:'test'}}],id);
 assert.equal(Buffer.from(report.slice(0,5)).toString(),'%PDF-');
 await assert.rejects(verifyArchiveIntegrity(Buffer.from(report),Buffer.concat([Buffer.from(report),Buffer.from('/ByteRange [0 1]')])));

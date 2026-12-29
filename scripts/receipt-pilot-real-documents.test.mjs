@@ -28,11 +28,13 @@ test('real document homologation never writes fiscal location and closes the res
  const prepare=source.slice(source.indexOf('export async function createBatch'),source.indexOf('export async function issueInvite'));
  const invite=source.slice(source.indexOf('export async function issueInvite'),source.indexOf('export async function signGoogle'));
  assert.doesNotMatch(prepare,/localizacaoAtual:'COMISSAO'|comissaoDate:new Date/);
- assert.match(invite,/if\(!alreadyIssued&&\(!b.synthetic\|\|b.manifest.realInvoiceTest\)\)/);
- assert.match(invite,/if\(dispatch==='move'\)sendPaths.set/);
+ const dispatch=source.slice(source.indexOf('async function receiptDispatchPaths'),source.indexOf('async function finishPreparedReceipt'));
+ assert.match(invite,/receiptDispatchPaths\(db,tx,b,alreadyIssued,issuedAt\)/);
+ assert.match(dispatch,/if\(!alreadyIssued&&\(!b.synthetic\|\|b.manifest.realInvoiceTest\)\)/);
+ assert.match(dispatch,/if\(dispatch==='move'\)sendPaths.set/);
  assert.match(invite,/for\(const \[invoicePath,invoice\] of sendPaths\)tx.put/);
  assert.match(invite,/firstInvitedAt:issuedAt/);
- assert.match(invite,/receiptSourceFingerprint\(invoice,ne\)===docs\[i\].snapshot.sourceFingerprint/);
+ assert.match(dispatch,/receiptSourceFingerprint\(invoice,ne\)===docs\[i\].snapshot.sourceFingerprint/);
  assert.match(invite,/await db.transaction/);
  assert.match(source,/linksIssued:receiptLinksIssued\(b\)/);
  assert.match(source,/for\(const lock of locks\)tx.delete\(lock\)/);

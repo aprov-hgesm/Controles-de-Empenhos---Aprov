@@ -106,3 +106,5 @@ import "./receipt-pilot-declaration-speed.test.mjs";
 import "./receipt-pilot-backup-progress.test.mjs";
 
 import "./receipt-pilot-institutional.test.mjs";
+
+import "./receipt-pilot-gov-direct.test.mjs";

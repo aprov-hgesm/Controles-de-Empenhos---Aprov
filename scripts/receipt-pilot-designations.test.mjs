@@ -23,7 +23,8 @@ test('edition never transfers a removed member address to a new name; preserves 
 test('official and homologation manifests use saved normalized accounts and pin metadata.',()=>{
  const source=readFileSync('lib/server/receipt-pilot/service.ts','utf8');
  assert.match(source,/pin\(metadataPath,metadata\?\.updateTime\)/);
- assert.match(source,/requireFiscal\(addresses.every\(Boolean\)/);
+ assert.match(source,/requireFiscal\(direct\|\|addresses.every\(Boolean\)/);
+ assert.match(source,/direct\?bindDesignationForDirect\(c\):bindDesignationForInstitution\(c,metadata\)/);
  assert.match(source,/email:addresses\[i\]/);
  assert.match(source,/const bound=bindDesignationForTest\(c,metadata\)/);
  assert.match(source,/makeRealTestMembers[^;]+bound\.emails/);
