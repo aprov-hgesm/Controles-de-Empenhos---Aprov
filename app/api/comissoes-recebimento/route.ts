@@ -13,7 +13,7 @@ async function boundedJson(req:Request){
   finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
   const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if(!body||typeof body!=='object'||Array.isArray(body))throw new FiscalError(400,'Solicitação inválida.');
-  if(body.action!=='declaration-upload'&&count>1_000_000)throw new FiscalError(413,'Solicitação muito grande.');
+  if(!['declaration-upload','direct-declaration-upload'].includes(body.action)&&count>1_000_000)throw new FiscalError(413,'Solicitação muito grande.');
   return body;
 }
 export async function POST(req:Request){
@@ -28,6 +28,6 @@ export async function POST(req:Request){
     return result instanceof Response?result:Response.json(result,{headers});
   }catch(e){
     const status=e instanceof ApiSecurityError?e.httpStatus:e instanceof FiscalError||e instanceof FounderAuthError?e.status:400;
-    return Response.json({erro:e instanceof FiscalError||e instanceof ApiSecurityError||e instanceof FounderAuthError?e.message:'Operação de homologação não autorizada ou não concluída.'},{status,headers});
+    return Response.json({erro:e instanceof FiscalError||e instanceof ApiSecurityError||e instanceof FounderAuthError?e.message:'Operação não autorizada ou não concluída.'},{status,headers});
   }
 }
