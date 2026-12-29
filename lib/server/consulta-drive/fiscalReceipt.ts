@@ -7,6 +7,7 @@ import { buildNextEmpenho,assertEmpenhoRevision } from '../../empenhoConcurrency
 import { conciliar, conciliarEntradaFiscal } from '../../consulta-drive/conciliacao';
 import { FiscalFirestore,FiscalError,requireFiscal,type Data } from './fiscalFirestore';
 import {recoverableServiceDraft,pendingIdentityReason} from './serviceRecovery';
+import {roundFiscalLineCents} from './notaPreparada.mjs';
 
 type FiscalLine={description:string;unit:string;quantity:string;price:string;itemId?:string};
 export type FiscalMeta={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;seriesVerified:boolean;reviewed:boolean;itens:FiscalLine[]};
@@ -152,20 +153,23 @@ export async function confirmFiscalReceipt(db:FiscalFirestore,input:ReceiptInput
     const result=intakeSource?conciliarEntradaFiscal({cnpj:meta.emitente,linhas:source},eligible,intakeSource.references):conciliar({cnpj:meta.emitente,linhas:source},eligible);
     requireFiscal(result.candidatos.some(c=>c.empenhoId===current.id&&c.situacao==='compativel'),409,'Vínculo do empenho exige revisão.');
     requireFiscal(result.resultado==='unico',409,'Itens, unidades, preços ou saldo exigem revisão.');
-    const mapping=result.candidatos.find(c=>c.empenhoId===current.id)!.mapeamento,quantities=new Map<string,bigint>();
+    const mapping=result.candidatos.find(c=>c.empenhoId===current.id)!.mapeamento,quantities=new Map<string,bigint>(),subtotals=new Map<string,bigint>();
     let total=BigInt(0);
     for(let i=0;i<meta.itens.length;i++){
       const line=meta.itens[i],map=mapping.find(m=>m.linha===i+1);
       requireFiscal(map&&(!line.itemId||line.itemId===map.itemId),409,'Mapeamento de item divergente.');
-      const qty=exact(line.quantity),price=exact(line.price),product=qty*price;
-      requireFiscal(product%factor===BigInt(0),422,'Subtotal exige revisão de precisão.');
-      total+=product/factor;quantities.set(map.itemId,(quantities.get(map.itemId)||BigInt(0))+qty);
+      const qty=exact(line.quantity),price=exact(line.price);
+      // Same exact half-up cent rounding used by validarNotaPreparada. No tolerance
+      // on unit prices or whole-document totals: only round the original line.
+      const subtotal=roundFiscalLineCents(qty,price)*factor/BigInt(100);
+      total+=subtotal;quantities.set(map.itemId,(quantities.get(map.itemId)||BigInt(0))+qty);
+      subtotals.set(map.itemId,(subtotals.get(map.itemId)||BigInt(0))+subtotal);
     }
     requireFiscal(total===exact(meta.total),409,'Total da NF diverge da soma dos itens.');
     const invoiceItems=[...quantities].map(([itemId,quantity])=>{
       const item=current.items.find(i=>i.id===itemId)!;const price=exact(item.unitPrice);
       requireFiscal(exact(item.received)+quantity<=exact(item.quantity),409,'Saldo insuficiente.');
-      return {itemId,quantity:num(quantity),unitPrice:num(price),subtotal:num(quantity*price/factor)};
+      return {itemId,quantity:num(quantity),unitPrice:num(price),subtotal:num(subtotals.get(itemId)!)};
     });
     const items=current.items.map(i=>({...i,received:num(exact(i.received)+(quantities.get(i.id)||BigInt(0)))}));
     const now=new Date().toISOString();
