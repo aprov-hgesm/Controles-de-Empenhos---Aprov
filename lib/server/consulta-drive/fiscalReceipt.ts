@@ -7,7 +7,7 @@ import { buildNextEmpenho,assertEmpenhoRevision } from '../../empenhoConcurrency
 import { conciliar, conciliarEntradaFiscal } from '../../consulta-drive/conciliacao';
 import { FiscalFirestore,FiscalError,requireFiscal,type Data } from './fiscalFirestore';
 import {recoverableServiceDraft,pendingIdentityReason} from './serviceRecovery';
-import {roundFiscalLineCents} from './notaPreparada.mjs';
+import {roundFiscalLineCents} from '../../consulta-drive/fiscalMoney.mjs';
 
 type FiscalLine={description:string;unit:string;quantity:string;price:string;itemId?:string};
 export type FiscalMeta={emitente:string;destinatario:string;serie:string;numero:string;data:string;total:string;seriesVerified:boolean;reviewed:boolean;itens:FiscalLine[]};
