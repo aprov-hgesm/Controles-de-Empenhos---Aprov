@@ -112,6 +112,7 @@ test('rendered NF cards put the NUP input and actual action under the correct he
  const empty=()=>null;
  const noop=()=>{};
  const imports={
+   '../domain/invoiceDocumentFilter':load('features/notas-fiscais/domain/invoiceDocumentFilter.ts'),
    '../../../lib/invoiceIdentity':load('lib/invoiceIdentity.ts'),
    '../../../lib/invoiceHotHistory':history,
    '../../../lib/empenhoClasses':load('lib/empenhoClasses.ts'),
@@ -127,6 +128,13 @@ test('rendered NF cards put the NUP input and actual action under the correct he
   const invoice={id:'999',empenhoId:'2026NE999',supplier:'Fornecedor de teste',issueDate:'2026-12-01',registeredAt:'2026-12-10',totalValue:750,items:[],localizacaoAtual:location,spedNup:location==='ORDENADOR_DESPESAS'?'64594.015046/2026-11':undefined};
   const context={nfSubTab:'acompanhar',nfTramitacaoFilter:'Todos',nfSearch:'',nfMonthFilter:'Todos',nfEmpenhoFilter:'Todos',nfSortOrder:'recentes',nfQuantities:{},nfDate:'',nfNumber:'',nfPdfFile:null,selectedNFCommitmentId:'',editingInvoice:null,invoices:[invoice],empenhos:[{...emp,classification,supplier:invoice.supplier}],empenhoClasses:classes,comissoes:[],uniqueNfMonths:[],formatDateOnly:x=>x||'',formatDateTime:x=>x||'',user:null,setInvoices:noop,setNfTramitacaoFilter:noop,showToast:noop};
   const html=renderToStaticMarkup(React.createElement(View,{context,founderOdEnabled:founder,commissionMigrated:founder}));
+  if (founder) {
+   assert.match(html,/data-testid="nf-document-filters"/);
+   assert.match(html,/Sem termo de recebimento/);
+   assert.match(html,/Sem espelho SISCOFIS/);
+  } else {
+   assert.doesNotMatch(html,/data-testid="nf-document-filters"/);
+  }
   const odIndex=html.indexOf('data-testid="invoice-od-card"'), treasuryIndex=html.indexOf('data-testid="invoice-treasury-card"'), itemsIndex=html.indexOf('Itens Conciliados',treasuryIndex);
   return {od:odIndex>=0?html.slice(odIndex,treasuryIndex):'',treasury:html.slice(treasuryIndex,itemsIndex)};
  }
