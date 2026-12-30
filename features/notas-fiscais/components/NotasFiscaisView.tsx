@@ -19,6 +19,7 @@ import type { Comissao, ComissaoVistoResponsavel, Empenho, Invoice } from '../..
 import { classRequiresTermoRecebimento, type EmpenhoClassDefinition } from '../../../lib/empenhoClasses';
 import { loadAllInvoicesHistory, loadAllInvoicesHistoryForDisplay, loadInvoiceCollectionSummaryCounts } from '../../../lib/historicalInvoiceQueries';
 import { getInvoiceOdHistory, getInvoiceSpedPlacement, mergeInvoiceCollections, type InvoiceSpedAction } from '../../../lib/invoiceHotHistory';
+import { matchesInvoiceDocumentFilter, type InvoiceDocumentFilter } from '../domain/invoiceDocumentFilter';
 import { useVisualMode } from '../../../components/visual-mode/VisualModeProvider';
 
 export interface NotasFiscaisViewContext {
@@ -133,6 +134,9 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
   const [nfSeries, setNfSeries] = useState('');
   React.useEffect(() => { setNfSeries(''); }, [nfSubTab, selectedNFCommitmentId, editingInvoice]);
   const [visibleInvoiceCount, setVisibleInvoiceCount] = useState(24);
+  const [documentFilter, setDocumentFilter] = useState<InvoiceDocumentFilter>('all');
+  // Mesma delimitação da conta fundadora; não persiste preferências nem altera documentos.
+  const activeDocumentFilter = founderOdEnabled ? documentFilter : 'all';
   // O PDF em rascunho pertence à sessão operacional, não à aba montada.
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
   const [processingInvoiceId, setProcessingInvoiceId] = useState<string | null>(null);
@@ -294,7 +298,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
   // seguem calculados sobre o conjunto integral para evitar perda de dados.
   React.useEffect(() => {
     setVisibleInvoiceCount(24);
-  }, [nfSubTab, nfSearch, nfMonthFilter, nfEmpenhoFilter, nfTramitacaoFilter, nfSortOrder, mode]);
+  }, [nfSubTab, nfSearch, nfMonthFilter, nfEmpenhoFilter, nfTramitacaoFilter, nfSortOrder, mode, activeDocumentFilter]);
 
   const filteredInvoices = React.useMemo(() => {
     const term = deferredNfSearch.toLowerCase();
@@ -331,7 +335,8 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
           matchesTramitacao = currentLocation === 'TESOURARIA';
         }
 
-        return matchesSearch && matchesMonth && matchesEmpenho && matchesTramitacao;
+        return matchesSearch && matchesMonth && matchesEmpenho && matchesTramitacao
+          && matchesInvoiceDocumentFilter(invoice, requiresTR, activeDocumentFilter);
       })
       .sort((a, b) => {
         const timeA = invoiceDerived.byKey.get(getInvoiceRecordKey(a))?.timestamp
@@ -356,6 +361,7 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
     nfSortOrder,
     nfTramitacaoFilter,
     founderOdEnabled,
+    activeDocumentFilter,
   ]);
   const visibleInvoices = mode === 'essencial'
     ? filteredInvoices.slice(0, visibleInvoiceCount)
@@ -634,6 +640,38 @@ export function NotasFiscaisView({ context, commissionMigrated=false, founderOdE
                         </select>
                       </div>
                     </div>
+                    {founderOdEnabled && (
+                      <div className="pt-3 border-t border-gray-100 space-y-2" data-testid="nf-document-filters">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] font-extrabold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5" /> Documentação
+                          </span>
+                          {activeDocumentFilter !== 'all' && (
+                            <span className="text-xs font-semibold text-gray-600" aria-live="polite">
+                              {historyRequired && !historyLoaded
+                                ? 'Aguardando histórico…'
+                                : `${filteredInvoices.length} ${filteredInvoices.length === 1 ? 'NF encontrada' : 'NFs encontradas'}${historyRequired && historyTruncated ? ' (histórico parcial)' : ''}`}
+                            </span>
+                          )}
+                        </div>
+                        <div role="group" aria-label="Filtrar documentação" className="flex flex-wrap items-center gap-2">
+                          {([
+                            ['all', 'Todas'],
+                            ['missing-term', 'Sem termo de recebimento'],
+                            ['missing-mirror', 'Sem espelho SISCOFIS'],
+                            ['missing-both', 'Sem ambos'],
+                            ['missing-any', 'Sem um ou ambos'],
+                          ] as const).map(([value, label]) => (
+                            <button key={value} type="button" aria-pressed={activeDocumentFilter === value}
+                              onClick={() => setDocumentFilter(value)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${activeDocumentFilter === value ? 'bg-[#00288e] text-white border-[#00288e] shadow-sm' : 'bg-gray-50 hover:bg-blue-50 text-gray-700 border-gray-200 hover:border-blue-200'}`}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-gray-500">Combine com a tramitação, mês e empenho. Termos dispensados não entram como ausentes.</p>
+                      </div>
+                    )}
                   </div>
 
                   {historyLoaded && historyTruncated && (
